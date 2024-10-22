@@ -32,6 +32,7 @@ from onadata.apps.logger.models.submission_review import SubmissionReview
 from onadata.apps.logger.models.survey_type import SurveyType
 from onadata.apps.logger.models.xform import (
     XFORM_TITLE_LENGTH,
+    SoftDeleteManager,
     XForm,
     clear_merged_dataset_caches,
 )
@@ -765,6 +766,7 @@ class Instance(models.Model, InstanceBaseClass):
     )
 
     tags = TaggableManager()
+    objects = SoftDeleteManager()
 
     class Meta:
         app_label = "logger"

@@ -10,6 +10,8 @@ import os
 from django.contrib.auth import get_user_model
 from django.db import models
 
+from onadata.libs.models.base_model import SoftDeleteManager
+
 
 def get_original_filename(filename):
     """Returns the filename removing the hashed random string added to it when we have
@@ -84,6 +86,8 @@ class Attachment(models.Model):
         null=True,
         on_delete=models.SET_NULL,
     )
+
+    objects = SoftDeleteManager()
 
     class Meta:
         app_label = "logger"
