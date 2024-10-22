@@ -299,9 +299,7 @@ class TestMetaDataViewSet(TestAbstractViewSet):
         self.xform.soft_delete()
         # Confirm that all metadata was deleted
         response2 = self.view(request)
-        self.assertEqual(response2.status_code, 200)
-        self.assertEqual(len(response2.data), 0)
-        self.assertEqual(response2.data, [])
+        self.assertEqual(response2.status_code, 404)
 
     def test_octet_stream_csv_file_upload_to_metadata_is_accepted(self):
         """A CSV uploaded with ``application/octet-stream`` is accepted.

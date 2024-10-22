@@ -44,11 +44,19 @@ class TestProject(TestAbstractModels, TestBase):
         """
         self._publish_markdown(md, self.user, id_string="a", project=project)
         project.soft_delete()
+        self.assertFalse(Project.objects.filter(pk=project.pk).exists())
+        self.assertFalse(XForm.objects.filter(project=project).exists())
         self.assertEqual(
-            1, Project.objects.filter(pk=project.pk, deleted_at__isnull=False).count()
+            1,
+            Project.objects.all_with_deleted()
+            .filter(pk=project.pk, deleted_at__isnull=False)
+            .count(),
         )
         self.assertEqual(
-            1, XForm.objects.filter(project=project, deleted_at__isnull=False).count()
+            1,
+            XForm.objects.all_with_deleted()
+            .filter(project=project, deleted_at__isnull=False)
+            .count(),
         )
 
     def test_project_detetion_reverts_when_an_exception_raised(self):
