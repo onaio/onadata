@@ -26,6 +26,7 @@ from onadata.apps.api.tools import get_baseviewset_class
 from onadata.libs.data import strtobool
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.drf import lock_row, locked
+from onadata.libs.stepup.owners import content_owners
 from onadata.libs.stepup.policy import (
     ADMIN_ROLE_NAMES,
     GATE_CHANGE_WEBHOOK,
@@ -188,6 +189,7 @@ class MetaDataViewSet(
                     lambda: data_type == TEXTIT
                     and _changes_textit(content_object, data_value),
                 ),
+                owners=content_owners(content_object),
             )
 
         with transaction.atomic():
@@ -212,6 +214,7 @@ class MetaDataViewSet(
                     ),
                     lambda: _change_redirects_textit(instance, data_type, data_value),
                 ),
+                owners=content_owners(instance.content_object),
             )
 
         return self.gated_update(
@@ -236,6 +239,7 @@ class MetaDataViewSet(
                         lambda: _change_redirects_textit(instance),
                     ),
                 ),
+                owners=content_owners(instance.content_object),
             )
             if refusal is not None:
                 return refusal

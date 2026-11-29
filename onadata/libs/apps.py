@@ -20,6 +20,7 @@ class LibsConfig(AppConfig):
             check_federated_step_up_binds_by_email,
             check_federated_step_up_gates_email,
             check_oauth_approval_can_step_up,
+            check_org_two_factor_policy_is_gated,
             check_removed_enrolment_password_setting,
             check_step_up_actions_are_known,
             check_step_up_has_two_factor_enabled,
@@ -40,5 +41,6 @@ class LibsConfig(AppConfig):
             check_federated_step_up_gates_email,
             check_federated_step_up_binds_by_email,
             check_oauth_approval_can_step_up,
+            check_org_two_factor_policy_is_gated,
         ):
             register(check, STEP_UP_CHECK_TAG)

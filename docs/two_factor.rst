@@ -91,8 +91,8 @@ can gate.
 A gated request can also get these answers:
 
 - **403** with ``"error": "enrol_required"``. The user has no second factor,
-  and the deployment does not let such users through. Tell the user to enrol
-  an authenticator.
+  and the deployment or the organisation does not let such users through.
+  Tell the user to enrol an authenticator.
 - **503** with ``"error": "step_up_unavailable"``. The deployment is in
   federated mode, but no provider is configured, or the provider has no
   endpoints. ``GET /api/v1/stepup/start`` gives the same answer. Start and
@@ -365,6 +365,8 @@ Audience                       Action
 ``form-require-auth``          ``require_auth`` turned off on ``/api/v1/forms/{pk}``
 ``disable-form-encryption``    the encryption of a form turned off with
                                ``enable_kms_encryption`` on ``/api/v1/forms/{pk}``
+``org-two-factor-policy``      a change to ``two_factor_required_actions`` on
+                               ``/api/v1/orgs/{org}`` or ``/api/v2/orgs/{org}``
 =============================  ====================================================
 
 The meta permissions of a form can turn an editor, data-entry or read-only
@@ -431,6 +433,36 @@ In local mode, the gate lets a user with no second factor through by default
 the gate refuses such a user with ``enrol_required``. A federated deployment
 cannot see the factors of its users, so it always sends a challenge.
 
+An organisation can require a second factor for gated actions on the things
+that it owns. This requirement applies whatever ``NO_FACTOR_POLICY`` says. To
+set it, an owner sets ``two_factor_required_actions`` on
+``/api/v1/orgs/{org}`` or ``/api/v2/orgs/{org}``. The value is a list of
+audiences, or ``["all"]``. The value ``["all"]`` selects each audience that can
+touch a thing that an organisation owns, and audiences that are added later.
+
+An owner cannot list the account audiences. These are ``privacy-consent``,
+``regenerate-api-key``, ``regenerate-odk-token``, ``change-email``,
+``change-password``, ``change-username`` and ``authorize-oauth-app``. The
+read-only field ``two_factor_action_choices`` lists the audiences that this
+deployment gates and that an organisation can require. Only the owners and
+managers of the organisation get these two fields. Only owners can change
+them.
+
+In local mode, the gate then refuses a user with no second factor, with
+**403** and ``"error": "enrol_required"``. This occurs if the action touches a
+project, form, team or setting that such an organisation owns. A transfer
+counts the account that it leaves and the account that it goes to. A team
+change counts the owners of each project and form that the team owns or
+manages. This applies if a user joins a team, if a team moves, or if a team
+gets new members. The roles of the team go with it.
+
+If a request makes more than one gated change, the gate refuses the request
+if the organisation requires any of them. Each requirement that is not empty
+also covers ``org-two-factor-policy``. Thus, the members that a requirement
+binds cannot remove it without a factor. The requirement applies only to
+actions that the deployment gates. A user with a factor gets the usual
+challenge. Federated mode does not change.
+
 .. raw:: html
 
 	<pre class="prettyprint">GET /api/v1/user/capabilities</pre>
@@ -480,6 +512,9 @@ all results.
 -  ``stepup.W009``. ``authorize-oauth-app`` is gated, but the OAuth pages
    cannot run a challenge. Thus, they refuse each approval that the gate
    challenges.
+-  ``stepup.W010``. Organisation actions are gated, but
+   ``org-two-factor-policy`` is not. Thus, a user can clear the two-factor
+   requirement of an organisation without a second factor.
 
 Sign in
 -------
