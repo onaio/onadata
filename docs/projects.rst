@@ -407,6 +407,10 @@ Update Project Information
 	<pre class="prettyprint">
 	<b>PUT</b> /api/v1/projects/<code>{pk}</code> or <b>PATCH</b> /api/v1/projects/<code>{pk}</code></pre></pre>
 
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 ^^^^^^^^
 ::
@@ -458,6 +462,10 @@ You can share a project with a user or multiple users by ``PUT`` a payload with
 	<pre class="prettyprint">
 	<b>PUT</b> /api/v1/projects/<code>{pk}</code>/share
 	</pre>
+
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example 1: Sharing with a specific user
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -534,6 +542,10 @@ To [re]assign an existing form to a project you need to ``POST`` a payload of ``
 .. raw:: html
 
 	<pre class="prettyprint"><b>POST</b> /api/v1/projects/<code>{pk}</code>/forms</pre>
+
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^^
@@ -856,6 +868,10 @@ create an account.
 
 	<pre class="prettyprint"><b>POST</b> /api/v1/projects/{pk}/invitations</pre>
 
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 ^^^^^^^
 
@@ -918,6 +934,9 @@ Update a project invitation
     <b>PUT</b> /api/v1/projects/{pk}/invitations
     </pre>
 
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^

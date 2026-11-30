@@ -132,6 +132,8 @@ JSON, for example, ``{"country": "KE"}`` will set the country to ``KE``.
 
    <pre class="prettyprint"><b>PATCH</b> /api/v1/profiles/{username}</pre>
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 ^^^^^^^
 
@@ -166,6 +168,8 @@ Response
 Partial update for email requires password confirmation
 -------------------------------------------------------
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 ^^^^^^^
 
@@ -187,6 +191,8 @@ update ``b`` with value ``Beeh``, we would use this endpoing and add an
 .. raw:: html
 
    <pre class="prettyprint"><b>PATCH</b> /api/v1/profiles/{username}</pre>
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^
@@ -220,6 +226,8 @@ Response
 
 Change authenticated user’s password
 ------------------------------------
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^

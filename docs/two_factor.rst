@@ -1,16 +1,115 @@
-Two-Factor Authentication
+Two-factor authentication
 *************************
 
-Where a deployment enables it, an account can protect sign-in with a second
-factor: an authenticator app (TOTP), backed by single-use recovery codes.
-Every endpoint below acts on the authenticated caller and nobody else -- none
-accepts a username, so none can be pointed at another user's second factor.
+A deployment can let an account protect its sign-in with a second factor. The
+second factor is an authenticator app (TOTP). Single-use recovery codes
+replace the app if the user loses it.
 
-All endpoints live under ``/api/v1/totp`` and answer **404** on deployments
-that have not enabled two-factor (``ENABLE_TWO_FACTOR``). On deployments where
-an identity provider owns the second factor instead of Ona, the management
-endpoints refuse with **409** and ``"error": "not_managed_here"`` -- check
-``status`` before offering any of these controls.
+Each endpoint on this page acts on the authenticated caller only. No endpoint
+accepts a username. Thus, no caller can change the second factor of another
+user.
+
+All endpoints are under ``/api/v1/totp``. If a deployment does not enable
+two-factor (``ENABLE_TWO_FACTOR``), they answer **404**. On some deployments,
+an identity provider owns the second factor, not Ona. There, the management
+endpoints answer **409** with ``"error": "not_managed_here"``. Read the
+``status`` answer before you show any of these controls.
+
+.. _handle-step-up-challenge:
+
+Handle a step-up challenge
+--------------------------
+
+A deployment can gate a sensitive action. A gated action needs a step-up
+grant. A grant is a single-use token that proves a fresh second factor for one
+action. The table in `Step-up for account actions`_ shows the actions that a
+deployment can gate.
+
+To do an action that a deployment can gate, do these steps:
+
+1. Send the request with no grant. If the deployment does not gate the
+   action, the request succeeds.
+2. If the answer is **401** with ``"error": "step_up_required"``, read
+   ``audience`` and ``dialect`` from the body. ``audience`` names the action
+   that the grant must unlock.
+3. Get a grant for that ``audience``. The ``dialect`` tells you how.
+
+   - ``local-totp``. Send a current ``code`` and the ``audience`` to
+     ``POST /api/v1/totp/verify``. The answer contains the grant.
+   - ``oidc``. Send the user to the ``authorizationUrl`` in the body. The
+     identity provider proves the factor and returns the grant through
+     ``/api/v1/stepup/callback``. A browser must open this popup from the
+     click of the user, because browsers block a popup from a later response.
+     To get the URL before the gated request, call
+     ``GET /api/v1/stepup/start?audience=...``.
+
+4. Send the same request again with the grant. Put the grant in a ``grant``
+   field in the body. If the request has no body, put the grant in the
+   ``X-Step-Up-Grant`` header.
+
+Do not put the grant in the query string. The server does not read a grant
+from the query string. A grant that is not valid gets the same **401**.
+
+The request that presents a grant spends it. A spent grant also covers a
+second gate on the same action in the same request. A new team or
+organisation member is a special case. If both ``grant-org-admin`` and
+``share-team-admin`` gate the change, one grant for the first gated audience
+covers it.
+
+This example changes the email address in local mode. An email change also
+needs the current ``password``. First, send the change with no grant::
+
+    curl -X PATCH https://api.ona.io/api/v1/profiles/demo -H "Authorization: Token TOKEN_KEY" -H "Content-Type: application/json" -d '{"email": "new@example.com", "password": "PASSWORD"}'
+
+Response (**401**)::
+
+    {"error": "step_up_required", "audience": "change-email", "dialect": "local-totp"}
+
+Prove a code for that ``audience``::
+
+    curl -X POST https://api.ona.io/api/v1/totp/verify -d "code=123456" -d "audience=change-email" -H "Authorization: Token TOKEN_KEY"
+
+Response (**200**)::
+
+    {"verified": true, "grant": "..."}
+
+Send the same change again, with the grant in the body::
+
+    curl -X PATCH https://api.ona.io/api/v1/profiles/demo -H "Authorization: Token TOKEN_KEY" -H "Content-Type: application/json" -d '{"email": "new@example.com", "password": "PASSWORD", "grant": "..."}'
+
+The answer is **200** with the updated profile.
+
+No route shows which actions a deployment gates. Each deployment selects them
+in ``STEP_UP["ACTIONS"]``. ``GET /api/v1/user/capabilities`` does not report
+them. Thus, a client must handle this **401** on each write that a deployment
+can gate.
+
+A gated request can also get these answers:
+
+- **403** with ``"error": "enrol_required"``. The user has no second factor,
+  and the deployment does not let such users through. Tell the user to enrol
+  an authenticator.
+- **503** with ``"error": "step_up_unavailable"``. The deployment is in
+  federated mode, but no provider is configured, or the provider has no
+  endpoints. ``GET /api/v1/stepup/start`` gives the same answer.
+- **400** with ``"error": "one_gated_change_per_request"`` and an
+  ``audiences`` list. The request makes more than one gated change, and one
+  grant cannot cover two gates. Change the values one at a time. The server
+  refuses the request before it spends the grant.
+- **400** for a request that is not valid. The server validates the request
+  before it spends the grant, so the grant stays valid. Correct the request
+  and send it again with the same grant.
+- **403** from a server-rendered page. These pages cannot run a challenge, so
+  they refuse a gated change that has no grant. If ``authorize-oauth-app`` is
+  gated, the OAuth pages refuse each user that the gate challenges. These are
+  the pages:
+
+  - the settings page at ``/{username}/settings``
+  - the password page at ``/accounts/password/change/``
+  - the form pages at ``/{username}/forms/{id_string}/edit``,
+    ``/{username}/forms/{id_string}/perms`` and
+    ``/{username}/forms/{id_string}/addservice``
+  - the OAuth pages at ``/o/authorize/`` and ``/o/applications/``
 
 Status
 ------
@@ -19,8 +118,8 @@ Status
 
 	<pre class="prettyprint">GET /api/v1/totp/status</pre>
 
-Reports the account's second factor and recovery-code state, and which
-controls this deployment can honour.
+Returns the state of the second factor and the recovery codes of the account.
+It also shows which controls this deployment supports.
 
 ::
 
@@ -42,25 +141,25 @@ Response::
         "recoveryCodes": {"generated": true, "remaining": 8}
     }
 
-``managedBy`` is ``"idp"`` and every capability ``false`` where an identity
-provider owns the factor; a client should not offer controls reported
-unavailable -- the server refuses them regardless.
+If an identity provider owns the factor, ``managedBy`` is ``"idp"`` and each
+capability is ``false``. Do not show a control that the answer reports as not
+available. The server refuses it in all cases.
 
-Enrolling an authenticator
---------------------------
+Enrol an authenticator
+----------------------
 
-Enrolment is a two-step handshake: start it to receive the secret, then
-confirm it by echoing a code from the app, which proves the secret was
-captured correctly. Both steps demand a signed-in session -- an API key is
-refused, so a leaked key cannot change how its owner signs in.
+Enrolment has two steps. First, start it to get the secret. Then, confirm it
+with a code from the app. The code proves that the app stored the secret
+correctly. Both steps need a signed-in session. The server refuses an API key,
+so a leaked key cannot change how its owner signs in.
 
 .. raw:: html
 
 	<pre class="prettyprint">POST /api/v1/totp/enroll/start</pre>
 
-A first enrolment must carry the account's password. Replacing an existing
-authenticator instead demands a current ``code`` (or a ``grant`` from
-``verify``), the same proof disabling requires.
+A first enrolment needs the account password. To replace a current
+authenticator, send a current ``code`` or a ``grant`` from ``verify``.
+``disable`` needs the same proof.
 
 ::
 
@@ -74,17 +173,18 @@ Response (**201**)::
         "secretBase32": "JBSWY3DPEHPK3PXP"
     }
 
-One secret in three renderings: a QR image to scan, the provisioning URI, and
-the base32 secret to type by hand. Starting again replaces the pending
-attempt. A wrong password answers **403** with ``"reason":
-"password_required"``; an account with no usable password is refused with
-``"reason": "no_password_set"``. Password guesses here spend the login form's
-lockout allowance -- this endpoint is not a separate brute-force budget.
-The current password asked for by an email change on
-``/api/v1/profiles/{username}`` and by ``/accounts/password/change/`` spends
-the same allowance, so repeated mistakes there also lock the login form for
-``LOCKOUT_TIME``. ``POST /api/v1/profiles/{username}/change_password`` keeps
-its own counter.
+The answer gives one secret in three forms. They are a QR image to scan, the
+``otpauth://`` URI, and the base32 secret to type by hand. A new start replaces
+the enrolment that is not confirmed. A wrong password gets **403** with
+``"reason": "password_required"``. If the account has no usable password, the
+answer is ``"reason": "no_password_set"``.
+
+Password guesses here spend the lockout allowance of the login form. This
+endpoint does not have a separate limit for guesses. Two other routes ask for
+the current password and spend the same allowance. They are an email change
+on ``/api/v1/profiles/{username}`` and ``/accounts/password/change/``. Thus,
+repeated mistakes there also lock the login form for ``LOCKOUT_TIME``.
+``POST /api/v1/profiles/{username}/change_password`` keeps its own counter.
 
 .. raw:: html
 
@@ -101,36 +201,36 @@ Response (**200**)::
         "codes": ["mfrggzdfmztwq2lk", "..."]
     }
 
-Confirming activates the authenticator and returns ten fresh recovery codes.
-Answers **409** when there is no pending enrolment to confirm, and **403**
-when the code is wrong.
+The confirmation activates the authenticator and returns ten new recovery
+codes. If no enrolment waits for confirmation, the answer is **409**. If the
+code is wrong, the answer is **403**.
 
 Recovery codes
 --------------
 
-Each code signs the user in once when the authenticator is lost. The set is
-replaced wholesale, never appended to, so the remaining count reported by
-``status`` stays honest.
+Each code signs the user in one time if the user loses the authenticator. A
+new set replaces the full set. The server never adds codes to a set. Thus, the
+count of unspent codes that ``status`` reports stays correct.
 
 .. raw:: html
 
 	<pre class="prettyprint">POST /api/v1/totp/recovery/generate</pre>
 
-Replaces the set and returns the new codes (**201**). The previous codes stop
-working. Demands a current ``code`` or ``grant``.
+This route replaces the set and returns the new codes (**201**). The old codes
+become invalid. The route needs a current ``code`` or ``grant``.
 
 .. raw:: html
 
 	<pre class="prettyprint">POST /api/v1/totp/recovery</pre>
 
-Returns the codes that have not been spent yet (**200**), for a user who has
-lost their printout without invalidating a set that is still good. Demands a
-current ``code`` or ``grant``; answers **404** when no set has been
-generated. POST rather than GET so the proof travels in the body, never in a
-URL or an access log.
+This route returns the codes that are not spent (**200**). Use it if a user
+lost the printout. It does not cancel a set that is still good. The route
+needs a current ``code`` or ``grant``. If the user did not generate a set, the
+answer is **404**. The route uses POST, not GET, so the proof is in the body.
+The proof never goes into a URL or an access log.
 
-Disabling
----------
+Disable two-factor
+------------------
 
 .. raw:: html
 
@@ -144,10 +244,10 @@ Response (**200**)::
 
     {"enrolled": false}
 
-Removes every device the login view could challenge on. Demands a current
-``code`` -- a recovery code counts, so a lost authenticator can still be
-turned off -- or a ``grant``. Idempotent: an account with no second factor
-answers the same way.
+This route removes each device that the login view can challenge. It needs a
+current ``code`` or a ``grant``. A recovery code counts as a ``code``, so a
+user who lost the authenticator can still turn it off. The route is
+idempotent. An account with no second factor gets the same answer.
 
 Step-up verification
 --------------------
@@ -156,9 +256,9 @@ Step-up verification
 
 	<pre class="prettyprint">POST /api/v1/totp/verify</pre>
 
-Checks a code without changing anything, and mints a short-lived grant for
-one named operation -- for clients that verify first and act second, since a
-TOTP code is spent the moment it is checked.
+This route checks a code and changes nothing. It returns a short-lived grant
+for one named operation. Thus, a client can verify first and act second. This
+is necessary because the server spends a TOTP code when it checks the code.
 
 ::
 
@@ -168,161 +268,155 @@ Response (**200**)::
 
     {"verified": true, "grant": "..."}
 
-``audience`` names the operation the grant unlocks and must be one the
-deployment recognises: an operation above, an action ``STEP_UP`` can gate,
-or one listed in ``TWO_FACTOR_STEP_UP_AUDIENCES``. Unknown values answer
-**400**. The grant is single-use, expires after
-``STEP_UP_GRANT_TTL`` seconds (default 300), and is honoured only by the
-operation it was minted for. ``method`` optionally pins which factor the code
-must prove -- ``totp`` or ``recovery`` -- and defaults to accepting either.
+``audience`` names the operation that the grant unlocks. The deployment must
+know the audience. It knows the operations above (``enroll-start``,
+``disable``, ``recovery-generate`` and ``recovery-view``). It also knows each
+action that ``STEP_UP`` can gate, and each audience in
+``TWO_FACTOR_STEP_UP_AUDIENCES``. An unknown value gets **400**.
+
+The grant is single-use. It expires after ``STEP_UP_GRANT_TTL`` seconds
+(default 300). Only the operation that the grant is for accepts it.
+``method`` is optional. It sets the factor that the code must prove, ``totp``
+or ``recovery``. If you omit ``method``, the code can prove either factor. An
+unknown ``method`` gets **400**.
 
 Step-up for account actions
 ---------------------------
 
-A deployment can demand a fresh second factor for sensitive account actions
-too. Each is opted into by its audience in ``STEP_UP["ACTIONS"]``; none is
-gated by default.
+A deployment can also require a fresh second factor for sensitive account
+actions. To gate an action, add its audience to ``STEP_UP["ACTIONS"]``. By
+default, no action is gated. `Handle a step-up challenge`_ tells how a client
+gets a grant and sends it.
 
-==========================  ====================================================
-Audience                    Action
-==========================  ====================================================
-``regenerate-api-key``      ``GET /api/v1/user/regenerate_auth_token``
-``regenerate-odk-token``    ``POST /api/v1/user/odk_token``
-``change-password``         ``POST /api/v1/profiles/{username}/change_password``
-``change-email``            changing ``email`` on ``/api/v1/profiles/{username}``
-``require-auth-toggle``     changing ``require_auth`` on the same route, or on
-                            ``/api/v1/orgs/{org}``
-``privacy-consent``         changing the consent record in profile ``metadata``
-``grant-org-admin``         making someone an owner or manager on
-                            ``/api/v1/orgs/{org}/members`` or ``/api/v2/orgs/{org}/members``,
-                            or adding them to the organisation's Owners team
-``rotate-org-key``          ``POST /api/v1/orgs/{org}/rotate-key``
-``change-username``         changing ``username`` on ``/api/v1/profiles/{username}``
-``change-webhook``          adding a webhook on ``/api/v1/restservices``, or changing
-                            where one sends; changing a form's ``textit`` settings
-                            on ``/api/v1/metadata``
-``share-form-admin``        sharing a form with the owner or manager role through
-                            ``/api/v1/forms/{pk}/share``; writing a form's
-                            ``xform_meta_perms`` on ``/api/v1/metadata`` so a slot
-                            newly names owner or manager, or so applying it makes
-                            a current user one; moving a form through
-                            ``/api/v1/projects/{pk}/forms`` where its meta
-                            permissions make the project's users owners or
-                            managers of it, unless ``transfer-project`` covers
-                            the move
-``share-project-admin``     sharing a project with the owner or manager role
-                            through ``/api/v1/projects/{pk}/share``
-``invite-project-admin``    inviting someone to a project as owner or manager
-                            through ``/api/v1/projects/{pk}/invitations``
-``share-team-admin``        sharing a project with a team as owner or manager
-                            through ``/api/v1/teams/{pk}/share``, or any team share
-                            whose re-applied meta permissions make someone one;
-                            adding a user to a team that owns or manages a project
-                            or form, directly or through a form's meta
-                            permissions, through ``/api/v1/teams/{pk}/members``;
-                            adding or re-adding a member on
-                            ``/api/v1/orgs/{org}/members`` or
-                            ``/api/v2/orgs/{org}/members`` where the projects
-                            shared with them make them an owner or manager
-``publish-data``            making a form's or project's data public; moving a
-                            private form into a public project; turning on a
-                            form's ``public_link`` on ``/api/v1/metadata``;
-                            creating a dataview in a public project, or changing
-                            the project, columns or query of one there, over a
-                            form whose data is not public; creating a merged
-                            dataset in a public project from such forms
-``transfer-project``        moving a project to another account by changing its
-                            ``owner``; moving a form into another account's
-                            project through ``/api/v1/projects/{pk}/forms``, or
-                            by changing its ``owner`` or ``project`` on
-                            ``/api/v1/forms/{pk}``; creating a merged dataset in
-                            another account's project from a form
-``authorize-oauth-app``     approving an OAuth application at ``/o/authorize/``,
-                            or registering one under ``/o/applications/``
-``form-require-auth``       turning off ``require_auth`` on ``/api/v1/forms/{pk}``
-``disable-form-encryption`` turning off a form's encryption with
-                            ``enable_kms_encryption``
-==========================  ====================================================
+=============================  ====================================================
+Audience                       Action
+=============================  ====================================================
+``regenerate-api-key``         ``GET /api/v1/user/regenerate_auth_token``
+``regenerate-odk-token``       ``POST /api/v1/user/odk_token``
+``change-password``            ``POST /api/v1/profiles/{username}/change_password``
+``change-email``               a change to ``email`` on ``/api/v1/profiles/{username}``
+``require-auth-toggle``        a change to ``require_auth`` on the same route, or on
+                               ``/api/v1/orgs/{org}``
+``privacy-consent``            a change to the consent record in profile ``metadata``
+``grant-org-admin``            a change that makes a user an owner or manager on
+                               ``/api/v1/orgs/{org}/members`` or ``/api/v2/orgs/{org}/members``;
+                               a change that adds a user to the Owners team of the
+                               organisation
+``rotate-org-key``             ``POST /api/v1/orgs/{org}/rotate-key``
+``change-username``            a change to ``username`` on ``/api/v1/profiles/{username}``
+``change-webhook``             a new webhook on ``/api/v1/restservices``, or a change
+                               to the place where a webhook sends; a change to the
+                               ``textit`` settings of a form on ``/api/v1/metadata``
+``share-form-admin``           a share of a form with the owner or manager role
+                               through ``/api/v1/forms/{pk}/share``; a write of the
+                               ``xform_meta_perms`` of a form on ``/api/v1/metadata``,
+                               if a slot newly names owner or manager, or if the
+                               write makes a current user one; a move of a form
+                               through ``/api/v1/projects/{pk}/forms``, if its meta
+                               permissions make the users of the project owners or
+                               managers of the form, unless ``transfer-project``
+                               covers the move
+``share-project-admin``        a share of a project with the owner or manager role
+                               through ``/api/v1/projects/{pk}/share``
+``invite-project-admin``       an invitation to a project as owner or manager
+                               through ``/api/v1/projects/{pk}/invitations``
+``share-team-admin``           a share of a project with a team as owner or manager
+                               through ``/api/v1/teams/{pk}/share``, or a team share
+                               whose re-applied meta permissions make a user one; a
+                               new member, through ``/api/v1/teams/{pk}/members``,
+                               of a team that owns or manages a project or form,
+                               directly or through the meta permissions of a form;
+                               a move of a team to another organisation on
+                               ``/api/v1/teams/{pk}``; a new or re-added member on
+                               ``/api/v1/orgs/{org}/members`` or
+                               ``/api/v2/orgs/{org}/members``, if the projects
+                               shared with the member make them an owner or manager
+``publish-data``               a change that makes the data of a form or project
+                               public; a move of a private form into a public
+                               project; ``public_link`` turned on for a form on
+                               ``/api/v1/metadata``; a new dataview in a public
+                               project, or a change to the project, columns or
+                               query of a dataview there, over a form whose data
+                               is not public; a new merged dataset in a public
+                               project from such forms; a new link on
+                               ``/api/v1/open-data``, or a change that reactivates
+                               a link or points an active link at another form
+``transfer-project``           a move of a project to another account by a change
+                               to its ``owner``; a move of a form into the project
+                               of another account through
+                               ``/api/v1/projects/{pk}/forms``, or by a change to its
+                               ``owner`` or ``project`` on ``/api/v1/forms/{pk}``; a
+                               new merged dataset in the project of another account
+                               from a form
+``authorize-oauth-app``        the approval of an OAuth application at
+                               ``/o/authorize/``; the registration of an application
+                               under ``/o/applications/``, or a change to its
+                               redirect URIs or client type
+``form-require-auth``          ``require_auth`` turned off on ``/api/v1/forms/{pk}``
+``disable-form-encryption``    the encryption of a form turned off with
+                               ``enable_kms_encryption`` on ``/api/v1/forms/{pk}``
+=============================  ====================================================
 
-A form's meta permissions can turn an editor, data-entry or read-only share
-into an owner or manager one. The ``share-*`` and ``invite-*`` gates count the
-role a share ends up granting, so an editor share on such a form is gated like
-an owner share.
+The meta permissions of a form can turn an editor, data-entry or read-only
+share into an owner or manager share. The ``share-*`` and ``invite-*`` gates
+count the role that a share gives in the end. Thus, an editor share on such a
+form gets the same gate as an owner share.
 
-The token gates protect replacing a token, which breaks every integration
-that holds the old one. They do not hide the current tokens: a signed-in
-session can still read the API token from ``GET /api/v1/user`` and the ODK
-token from ``GET /api/v1/user/odk_token``.
+The token gates protect the replacement of a token. A replacement breaks each
+integration that holds the old token. The gates do not hide the current
+tokens. A signed-in session can still read the API token from
+``GET /api/v1/user``. It can also read the ODK token from
+``GET /api/v1/user/odk_token``.
 
-Gate ``grant-org-admin`` alongside the organisation gates. Without it, a
-stolen owner session can appoint the attacker's own account as an owner, and
-that account then passes every gate with its own factor. For the same
-reason, gate the four ``share-*`` and ``invite-*`` audiences together, and
-``transfer-project``.
+Gate ``grant-org-admin`` together with the organisation gates. If you do not,
+a stolen owner session can make the account of the attacker an owner. That
+account then passes each gate with its own factor. For the same reason, gate
+the four ``share-*`` and ``invite-*`` audiences together. Gate
+``transfer-project`` with them.
 
-The profile gates fire only when a value actually changes, so writing back an
-unchanged profile is not challenged. The settings page at
-``/{username}/settings`` and the password page at
-``/accounts/password/change/`` write the same values; they cannot run a
-challenge, so they refuse a gated change with **403**. So do the OAuth pages
-at ``/o/authorize/`` and ``/o/applications/``: with ``authorize-oauth-app``
-gated, every user the gate challenges is refused when approving or
-registering an application.
+The profile gates apply only if a value changes. Thus, a write of an unchanged
+profile gets no challenge.
 
-A gated request without a grant answers **401**::
+``STEP_UP["MODE"]`` sets where the user proves the factor:
 
-    {"error": "step_up_required", "audience": "change-email", "dialect": "local-totp"}
+-  ``local`` (default). Ona owns the factor. The ``dialect`` of the challenge
+   is ``local-totp``.
+-  ``federated``. An identity provider owns the factor. The ``dialect`` is
+   ``oidc``. The provider returns to ``/api/v1/stepup/callback``. The callback
+   checks the token against the ``STEP_UP`` block of the provider entry in
+   ``OPENID_CONNECT_AUTH_SERVERS`` (see ona-oidc). The ``REDIRECT_URI`` of
+   that block must point at this callback.
 
-The caller earns a grant for ``audience`` and repeats the request with it: as a
-``grant`` field in the body or, for a request with no body, in the
-``X-Step-Up-Grant`` header -- never in the query string. Each grant is spent by
-the request that presents it, so a single request changing two gated values is
-refused; change them one at a time. Adding a team or organisation member is
-the exception: when it is gated by both ``grant-org-admin`` and
-``share-team-admin``, one grant for the first gated audience covers it. A
-grant also covers the same action gated again within the request that spent
-it. A request is validated before its grant is spent, so one that would be
-rejected anyway answers **400** and keeps the grant.
-
-``STEP_UP["MODE"]`` decides where the factor is proved:
-
--  ``local`` (default) -- Ona owns the factor. The challenge's ``dialect`` is
-   ``local-totp``: prove a code at ``POST /api/v1/totp/verify`` with
-   ``audience`` set, and present the grant it returns.
--  ``federated`` -- an identity provider owns the factor. The ``dialect`` is
-   ``oidc`` and the challenge carries an ``authorizationUrl`` to send the user
-   to. ``GET /api/v1/stepup/start?audience=...`` returns the same URL before the
-   gated request is made, for a browser that must open it from a click. The
-   provider returns to ``/api/v1/stepup/callback``, which checks the token
-   against the ``STEP_UP`` block of the provider's entry in
-   ``OPENID_CONNECT_AUTH_SERVERS`` (see ona-oidc). That block's
-   ``REDIRECT_URI`` must point at this callback. A browser landing there gets
-   a page that posts ``{"type": "oidc-step-up", "verified": true, "grant":
-   "..."}`` to its opener at ``STEP_UP_POPUP_ORIGIN``; any other caller gets
-   ``{"grant": "..."}``, or **403** ``step_up_failed`` with a ``reason``. When
-   no provider is configured, or it lacks its endpoints, a gated request and
-   ``start`` both answer **503** with ``"error": "step_up_unavailable"``.
+   If a browser opens the callback, it gets a page. The page posts
+   ``{"type": "oidc-step-up", "verified": true, "grant": "..."}`` to its
+   opener at ``STEP_UP_POPUP_ORIGIN``. Other callers get ``{"grant": "..."}``,
+   or **403** ``step_up_failed`` with a ``reason``. ``start`` answers **400**
+   with ``not_gated`` for an audience that is not gated. It answers **400**
+   with ``not_federated`` in local mode.
 
    The callback matches the token to the signed-in user by email. It checks
-   ``email_verified`` only when the provider's entry sets
-   ``CHECK_EMAIL_VERIFIED`` or ``REQUIRE_VERIFIED_EMAIL``, and both are off by
-   default. With both off, an attacker who has the user's password can sign
-   in at the provider as an account holding the user's address, unverified,
-   and pass step-up with their own factor. Turn ``CHECK_EMAIL_VERIFIED`` on
-   wherever users can add an address they don't own at the provider. A
-   refused token answers ``step_up_failed`` with reason ``email_unverified``.
+   ``email_verified`` only if the provider entry sets
+   ``CHECK_EMAIL_VERIFIED`` or ``REQUIRE_VERIFIED_EMAIL``. Both are off by
+   default. If both are off, an attacker can use the password of the user to
+   sign in. At the provider, the attacker can use an account with the address
+   of the user. The provider does not have to verify that address. The
+   attacker then passes step-up with their own factor.
 
-In local mode, a user with no second factor is let through by default
-(``STEP_UP["NO_FACTOR_POLICY"] = "skip_gate"``); ``deny_prompt_enrol`` refuses
-them with **403** and ``"error": "enrol_required"`` instead. A federated
-deployment cannot see its users' factors, so it always challenges.
+   If users can add an address that they do not own at the provider, turn on
+   ``CHECK_EMAIL_VERIFIED``. A refused token gets ``step_up_failed`` with
+   reason ``email_unverified``.
+
+In local mode, the gate lets a user with no second factor through by default
+(``STEP_UP["NO_FACTOR_POLICY"] = "skip_gate"``). With ``deny_prompt_enrol``,
+the gate refuses such a user with ``enrol_required``. A federated deployment
+cannot see the factors of its users, so it always sends a challenge.
 
 .. raw:: html
 
 	<pre class="prettyprint">GET /api/v1/user/capabilities</pre>
 
-Reports which credential controls apply on this deployment, so a client can
-leave out the ones that do not::
+Returns the credential controls that apply on this deployment. A client can
+then hide the controls that do not apply::
 
     {
         "password": {"change": true},
@@ -336,87 +430,90 @@ leave out the ones that do not::
         "identityProvider": ""
     }
 
-Startup checks report a step-up configuration that cannot work as
+The startup checks report a step-up configuration that will not work as
 intended:
 
--  ``stepup.E001`` (error) -- ``STEP_UP`` is not a dict, or its ``ACTIONS``
-   is not a list of action names. Step-up reads such a setting as gating
-   nothing
--  ``stepup.E002`` (error) -- ``STEP_UP["ACTIONS"]`` names an action no gate
-   checks, in either mode. A misspelt action leaves the intended one ungated
--  ``stepup.W001`` -- actions are gated, but ``skip_gate`` lets users with no
-   factor through
--  ``stepup.W003`` -- ``STEP_UP["MODE"]`` is neither ``local`` nor
-   ``federated``
--  ``stepup.W004`` -- actions are gated in local mode with
-   ``ENABLE_TWO_FACTOR`` off, so nobody can earn a grant
--  ``stepup.W005`` -- ``TWO_FACTOR_ENROLMENT_REQUIRES_PASSWORD`` is still set.
-   It has been removed: enrolling a first device always needs the account
-   password
--  ``stepup.W006`` -- federated actions are gated but ``change-email`` is not.
-   Step-up identifies the user by email, so an ungated email change gets
-   around every gate
--  ``stepup.W007`` -- federated step-up identifies the user by a field other
-   than email, such as the username, which a user can change without
-   step-up
--  ``stepup.W008`` -- ``STEP_UP["NO_FACTOR_POLICY"]`` is neither
-   ``skip_gate`` nor ``deny_prompt_enrol``; it refuses users with no factor
--  ``stepup.W009`` -- ``authorize-oauth-app`` is gated, but the OAuth pages
-   cannot run a challenge, so approvals the gate challenges are refused
+-  ``stepup.E001`` (error). ``STEP_UP`` is not a dict, or its ``ACTIONS`` is
+   not a list of action names. Step-up then gates nothing.
+-  ``stepup.E002`` (error). ``STEP_UP["ACTIONS"]`` names an action that no
+   gate checks, in either mode. A misspelt action leaves the intended action
+   ungated.
+-  ``stepup.W001``. Actions are gated, but ``skip_gate`` lets users with no
+   factor through.
+-  ``stepup.W003``. ``STEP_UP["MODE"]`` is not ``local`` or ``federated``.
+   Step-up then uses federated mode.
+-  ``stepup.W004``. Actions are gated in local mode, but ``ENABLE_TWO_FACTOR``
+   is off. Thus, no user can get a grant.
+-  ``stepup.W005``. ``TWO_FACTOR_ENROLMENT_REQUIRES_PASSWORD`` is still set.
+   The setting is removed and has no effect. The enrolment of a first device
+   always needs the account password.
+-  ``stepup.W006``. Federated actions are gated, but ``change-email`` is not.
+   Step-up identifies the user by email, so an ungated email change can
+   defeat each gate.
+-  ``stepup.W007``. Federated step-up identifies the user by a field other
+   than email, such as the username. A user can change that field without
+   step-up.
+-  ``stepup.W008``. ``STEP_UP["NO_FACTOR_POLICY"]`` is not ``skip_gate`` or
+   ``deny_prompt_enrol``. Step-up then refuses users with no factor.
+-  ``stepup.W009``. ``authorize-oauth-app`` is gated, but the OAuth pages
+   cannot run a challenge. Thus, they refuse each approval that the gate
+   challenges.
 
-Signing in
-----------
+Sign in
+-------
 
-With a factor enrolled, the login page at ``/account/login/`` challenges for
-a current code (or a recovery code) after the password step. Failed code
-entries spend the same lockout allowance as failed passwords
-(``MAX_LOGIN_ATTEMPTS`` within ``LOCKOUT_TIME``), so the second factor is not
-a separate guessing budget.
+If a user has a factor, the login page at ``/account/login/`` asks for a
+current code or a recovery code after the password step. Failed code entries
+spend the same lockout allowance as failed passwords (``MAX_LOGIN_ATTEMPTS``
+in ``LOCKOUT_TIME``). Thus, the second factor does not give a separate limit
+for guesses.
 
 Security events
 ---------------
 
-Second-factor changes leave a trace. These actions are written to the
-security audit log:
+The server records each change to the second factor. It writes these actions
+to the security audit log:
 
--  ``two-factor-enrolled`` -- an authenticator was confirmed
--  ``two-factor-disabled`` -- the second factor was removed
--  ``two-factor-verification-failed`` -- a code check failed, on any endpoint
-   above or on the login page's code steps
--  ``two-factor-recovery-codes-generated`` -- the recovery set was replaced
--  ``two-factor-recovery-codes-viewed`` -- the unspent set was re-read
+-  ``two-factor-enrolled``. A user confirmed an authenticator.
+-  ``two-factor-disabled``. A user removed the second factor.
+-  ``two-factor-verification-failed``. A code check failed, on an endpoint
+   above or on a code step of the login page.
+-  ``two-factor-recovery-codes-generated``. A user replaced the recovery set.
+-  ``two-factor-recovery-codes-viewed``. A user read the unspent set again.
 
-The account owner is emailed when an authenticator is enrolled, when
-two-factor is disabled, and when the recovery set is replaced -- whoever made
-the change, the owner finds out. Repeated failed code checks also alert the
-owner: one email per window after ``TWO_FACTOR_FAILURE_ALERT_THRESHOLD``
-failures within ``TWO_FACTOR_FAILURE_ALERT_WINDOW`` seconds (defaults 10 and
-1800; a threshold of 0 disables the alert). Events are recorded, material is
-not: no codes, secrets or grants appear in log entries or emails.
+The server sends an email to the account owner when a user enrols an
+authenticator, disables two-factor, or replaces the recovery set. The owner
+gets this email, whoever made the change.
+
+Repeated failed code checks also alert the owner. The server sends one email
+for each window after ``TWO_FACTOR_FAILURE_ALERT_THRESHOLD`` failures in
+``TWO_FACTOR_FAILURE_ALERT_WINDOW`` seconds. The defaults are 10 and 1800. A
+threshold of 0 disables the alert. The log entries and the emails record
+events only. They never contain codes, secrets or grants.
 
 Deployment settings
 -------------------
 
--  ``ENABLE_TWO_FACTOR`` -- gates every endpoint above; default ``False``
--  ``TWO_FACTOR_STEP_UP_AUDIENCES`` -- extra operations ``verify`` may mint
-   a grant for, beyond every audience above; default empty
--  ``STEP_UP_GRANT_TTL`` -- grant lifetime in seconds; default 300
--  ``STEP_UP`` -- ``ACTIONS``, ``MODE`` and ``NO_FACTOR_POLICY``, described
-   above
--  ``STEP_UP_POPUP_ORIGIN`` -- the origin the federated callback page posts
-   the grant to; required for a browser to complete a federated step-up
--  ``STEP_UP_IDP_NAME`` -- the provider name ``capabilities`` reports as
-   ``identityProvider``
--  ``EU_CONSENT_METADATA_PATH`` -- the keys leading to the consent record in
-   profile ``metadata``; default ``("eu_citizen_consent",)``
--  ``CORS_ALLOW_HEADERS`` -- includes ``x-step-up-grant`` by default; a
-   deployment that overrides it must keep that header for browser callers on
-   another origin
--  ``TWO_FACTOR_FAILURE_ALERT_THRESHOLD`` / ``TWO_FACTOR_FAILURE_ALERT_WINDOW``
-   -- repeated-failure alerting, described above
--  ``TWO_FACTOR_REMEMBER_COOKIE_AGE`` -- how long "don't ask again on this
-   device" holds at login; unset it to challenge on every sign-in
+-  ``ENABLE_TWO_FACTOR``. Turns on each endpoint above. Default ``False``.
+-  ``TWO_FACTOR_STEP_UP_AUDIENCES``. More operations that ``verify`` can make
+   a grant for, in addition to each audience above. Default empty.
+-  ``STEP_UP_GRANT_TTL``. The lifetime of a grant in seconds. Default 300.
+-  ``STEP_UP``. Holds ``ACTIONS``, ``MODE`` and ``NO_FACTOR_POLICY``, as
+   described above.
+-  ``STEP_UP_POPUP_ORIGIN``. The origin that the federated callback page
+   posts the grant to. A browser needs it to complete a federated step-up.
+-  ``STEP_UP_IDP_NAME``. The provider name that ``capabilities`` reports as
+   ``identityProvider``.
+-  ``EU_CONSENT_METADATA_PATH``. The keys that lead to the consent record in
+   profile ``metadata``. Default ``("eu_citizen_consent",)``.
+-  ``CORS_ALLOW_HEADERS``. Includes ``x-step-up-grant`` by default. If a
+   deployment overrides it, keep that header for browser callers on another
+   origin.
+-  ``TWO_FACTOR_FAILURE_ALERT_THRESHOLD`` / ``TWO_FACTOR_FAILURE_ALERT_WINDOW``.
+   The alert for repeated failures, as described above.
+-  ``TWO_FACTOR_REMEMBER_COOKIE_AGE``. How long "don't ask again on this
+   device" lasts at login. To ask for the factor at each sign-in, unset it.
 
-Grants live in the cache, as do the lockout and repeated-failure counters, so
-the deployment must run a cache shared across workers (Redis or memcached); a
-per-process cache would fragment all three and weaken them.
+The cache holds the grants, the lockout counters and the repeated-failure
+counters. Thus, the deployment must use a cache that all workers share (Redis
+or memcached). A per-process cache splits all three and makes them weaker.

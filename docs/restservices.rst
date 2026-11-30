@@ -105,6 +105,10 @@ Add a Rest Service to a form
 
 	<pre class="prettyprint">POST /api/v1/restservices</pre>
 
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 *Payload*
 ::
 
@@ -156,6 +160,10 @@ Adding TextIt
 
 	<pre class="prettyprint">POST /api/v1/restservices</pre>
 
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 *Payload*
 ::
 
@@ -197,6 +205,10 @@ Adding Google Sheet Sync
 .. raw:: html
 
 	<pre class="prettyprint">POST /api/v1/restservices</pre>
+
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 *Payload*
 ::

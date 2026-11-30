@@ -233,6 +233,8 @@ Response
 Set Form Information
 --------------------
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 You can use ``PUT`` or ``PATCH`` http methods to update or set form data elements.
 If you are using ``PUT``, you have to provide the `uuid, description, downloadable, owner, public, public_data, title` fields. With ``PATCH`` you only need to provide at least one of the fields.
 
@@ -1188,6 +1190,8 @@ You can share a form with a specific username or a list of usernames using `POST
 
     <pre class="prettyprint">
     <b>POST</b> /api/v1/forms/<code>{pk}</code>/share</pre>
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^

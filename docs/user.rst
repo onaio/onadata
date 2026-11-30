@@ -57,6 +57,7 @@ reset invalidates the user's existing API and temporary tokens.
 
 Authenticated users can change their own password via
 ``POST /api/v1/profiles/{username}/change_password``.
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Expire temporary token
 ======================
