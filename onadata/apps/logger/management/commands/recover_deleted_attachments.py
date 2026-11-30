@@ -8,7 +8,7 @@ Sample usage: python manage.py recover_deleted_attachments --form 1
 """
 from django.core.management.base import BaseCommand
 
-from onadata.apps.logger.models import Instance
+from onadata.apps.logger.models import Instance, XForm
 
 
 def recover_deleted_attachments(form_id: str, stdout=None):
@@ -18,8 +18,11 @@ def recover_deleted_attachments(form_id: str, stdout=None):
     :param: (str) form_id: Unique identifier for an XForm object
     :param: (sys.stdout) stdout: Python standard output. Default: None
     """
-    instances = Instance.objects.filter(xform__id=form_id, deleted_at__isnull=True)
-    for instance in instances:
+    xform = XForm.objects.get(pk=form_id)
+    instance_qs = Instance.objects.filter(xform=xform, deleted_at__isnull=True)
+    for instance in instance_qs.iterator(chunk_size=500):
+        # Share one XForm so its parsed survey is reused across submissions
+        instance.xform = xform
         expected_attachments = instance.get_expected_media()
         if not instance.attachments.filter(deleted_at__isnull=True).count() == len(
             expected_attachments
