@@ -3,6 +3,15 @@ Changelog for Onadata
 
 ``* represents releases that introduce new migrations``
 
+v5.31.8(2026-11-30)
+--------------------
+- feat: add opt-in pagination without counts
+  [@ukanga]
+  `PR #3359 https://github.com/onaio/onadata/pull/3359`
+- fix: pin patched ODK Validate in Docker images
+  [@ukanga]
+  `PR #3358 https://github.com/onaio/onadata/pull/3358`
+
 v5.31.7(2026-11-26)
 --------------------
 - fix: keep form manifest working when a media link has no file extension
