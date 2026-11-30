@@ -717,6 +717,7 @@ class TestXForm(TestBase):
         |        | video           | video1       | Video        |
         |        | file            | file1        | File         |
         |        | image           | image1       | Image        |
+        |        | audit           | audit        |              |
         """
 
         xform = self._publish_markdown(md, self.user, id_string="media_test")
@@ -729,6 +730,7 @@ class TestXForm(TestBase):
         self.assertIn("video1", media_xpaths)
         self.assertIn("file1", media_xpaths)
         self.assertIn("image1", media_xpaths)
+        self.assertIn("meta/audit", media_xpaths)
 
         # Verify background-audio is specifically detected
         bg_audio_elements = xform.get_survey_elements_of_type("background-audio")
