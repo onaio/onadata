@@ -35,6 +35,7 @@ from onadata.libs.stepup.policy import (
     GATE_SHARE_PROJECT_ADMIN,
 )
 from onadata.libs.stepup.sharing import admin_roles_granted, grants_admin_role
+from onadata.libs.tests.stepup.test_challenge import FEDERATED_SERVER
 
 PROJECT_VIEWSET = "onadata.apps.api.viewsets.project_viewset"
 XFORM_VIEWSET = "onadata.apps.api.viewsets.xform_viewset"
@@ -77,6 +78,11 @@ class StepUpGateTestCase(TestAbstractViewSet):
         """Refused with a challenge naming this test case's audience."""
         self.assertEqual(response.status_code, 401, response.data)
         self.assertEqual(response.data["audience"], self.audience)
+        self.assertEqual(
+            response["WWW-Authenticate"],
+            f'StepUp error="step_up_required", audience="{self.audience}", '
+            'dialect="local-totp"',
+        )
 
     def assert_spent(self, grant):
         """The gate consumed ``grant``, so the request went through it."""
@@ -195,6 +201,36 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 204)
         check.assert_not_called()
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.project))
+
+
+@override_settings(
+    STEP_UP={"MODE": "federated", "ACTIONS": [GATE_SHARE_PROJECT_ADMIN]},
+    OPENID_CONNECT_AUTH_SERVERS=FEDERATED_SERVER,
+)
+class TestFederatedChallengeHeader(StepUpGateTestCase):
+    """A federated challenge names its audience and dialect in the header.
+    The authorization URL stays in the body."""
+
+    audience = GATE_SHARE_PROJECT_ADMIN
+
+    def test_a_gated_request_gets_the_oidc_challenge_header(self):
+        self._project_create()
+        alice = self._user("alice")
+        view = ProjectViewSet.as_view({"put": "share"})
+        request = self.factory.put(
+            "/", data={"username": "alice", "role": OwnerRole.name}, **self.extra
+        )
+
+        response = view(request, pk=self.project.pk)
+
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(
+            response["WWW-Authenticate"],
+            f'StepUp error="step_up_required", audience="{self.audience}", '
+            'dialect="oidc"',
+        )
+        self.assertIn("authorizationUrl", response.data)
+        self.assertFalse(OwnerRole.user_has_role(alice, self.project))
 
 
 @gating(
@@ -318,6 +354,81 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertTrue(spend_grant(self.user.pk, self.audience, grant))
         self.assertFalse(self.project.invitations.exists())
+
+    def _assert_refused_before_the_gate(self, send, message):
+        """``send(headers)`` gets the same 400 without a grant, where the
+        gate would answer 401, and with one, which it leaves unspent."""
+        response = send({})
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data, [message])
+        grant = self._grant()
+
+        response = send(self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data, [message])
+        self.assertTrue(spend_grant(self.user.pk, self.audience, grant))
+
+    def test_a_duplicate_invitation_keeps_the_grant(self, send):
+        invitation = self._pending(EditorRole.name)
+        self.assert_challenged(self._create(OwnerRole.name, email="kim@example.com"))
+
+        self._assert_refused_before_the_gate(
+            lambda headers: self._create(OwnerRole.name, headers),
+            "Invitation already exists.",
+        )
+
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.role, EditorRole.name)
+        self.assertEqual(self.project.invitations.count(), 1)
+        send.assert_not_called()
+
+    def test_inviting_an_existing_user_keeps_the_grant(self, send):
+        alice = self._user("alice")
+        self.assert_challenged(self._create(OwnerRole.name))
+
+        self._assert_refused_before_the_gate(
+            lambda headers: self._create(OwnerRole.name, headers, email=alice.email),
+            "User already exists",
+        )
+
+        self.assertFalse(self.project.invitations.exists())
+        send.assert_not_called()
+
+    def test_redirecting_to_an_existing_user_keeps_the_grant(self, send):
+        alice = self._user("alice")
+        invitation = self._pending(ManagerRole.name)
+        self.assert_challenged(
+            self._update(invitation, ManagerRole.name, email="kim@example.com")
+        )
+
+        self._assert_refused_before_the_gate(
+            lambda headers: self._update(
+                invitation, ManagerRole.name, headers, email=alice.email
+            ),
+            "User already exists",
+        )
+
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.email, "jane@example.com")
+        send.assert_not_called()
+
+    def test_updating_an_accepted_invitation_keeps_the_grant(self, send):
+        invitation = self.project.invitations.create(
+            email="jane@example.com",
+            role=EditorRole.name,
+            status=ProjectInvitation.Status.ACCEPTED,
+        )
+        self.assert_challenged(self._create(OwnerRole.name, email="kim@example.com"))
+
+        self._assert_refused_before_the_gate(
+            lambda headers: self._update(invitation, OwnerRole.name, headers),
+            "Only pending invitations can be updated",
+        )
+
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.role, EditorRole.name)
+        send.assert_not_called()
 
     def test_the_admin_check_runs_only_where_gated(self, _send):
         with patch(

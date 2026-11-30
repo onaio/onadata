@@ -63,6 +63,11 @@ class TestRequiresStepUp(_GateHarness):
         self.assertIsNotNone(refusal)
         self.assertEqual(refusal.status_code, 401)
         self.assertEqual(refusal.data["error"], "step_up_required")
+        self.assertEqual(
+            refusal["WWW-Authenticate"],
+            'StepUp error="step_up_required", audience="require-auth-toggle", '
+            'dialect="local-totp"',
+        )
 
     @override_settings(STEP_UP=GATED)
     def test_a_grant_for_this_action_passes(self):
@@ -108,6 +113,7 @@ class TestRequiresStepUp(_GateHarness):
 
         self.assertEqual(refusal.status_code, 403)
         self.assertEqual(refusal.data["error"], "enrol_required")
+        self.assertFalse(refusal.has_header("WWW-Authenticate"))
 
     @override_settings(STEP_UP={**GATED, "NO_FACTOR_POLICY": "deny_prompt_enroll"})
     def test_a_misspelt_policy_refuses_rather_than_skips(self):
@@ -133,6 +139,18 @@ class TestFederatedGate(_GateHarness):
         self.assertEqual(refusal.data["dialect"], "oidc")
         self.assertIn("authorizationUrl", refusal.data)
 
+    def test_the_challenge_header_names_the_audience_and_dialect(self):
+        """The authorization URL stays in the body only."""
+        refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
+
+        self.assertEqual(refusal.status_code, 401)
+        self.assertEqual(
+            refusal["WWW-Authenticate"],
+            'StepUp error="step_up_required", audience="require-auth-toggle", '
+            'dialect="oidc"',
+        )
+        self.assertIn("authorizationUrl", refusal.data)
+
     def test_a_valid_grant_still_lets_the_action_through(self):
         """The gate still honours a valid grant in federated mode."""
         grant = issue_grant(self.user.pk, "require-auth-toggle")
@@ -155,6 +173,7 @@ class TestUnavailableStepUp(_GateHarness):
         self.assertIsNotNone(refusal)
         self.assertEqual(refusal.status_code, 503)
         self.assertEqual(refusal.data, {"error": "step_up_unavailable"})
+        self.assertFalse(refusal.has_header("WWW-Authenticate"))
 
 
 @override_settings(STEP_UP=GATED)

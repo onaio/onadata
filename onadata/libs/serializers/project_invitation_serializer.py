@@ -75,15 +75,28 @@ class ProjectInvitationSerializer(serializers.ModelSerializer):
         project_activation_url = get_project_invitation_url(self.context["request"])
         send_project_invitation_email_async.delay(invitation_id, project_activation_url)
 
-    def create(self, validated_data):
-        if ProjectInvitation.objects.filter(
-            email=validated_data["email"],
-            project=validated_data["project"],
-            status=ProjectInvitation.Status.PENDING,
-        ).exists():
-            raise serializers.ValidationError(_("Invitation already exists."))
+    def check_can_save(self):
+        """Refuse an invitation that cannot be saved. Call it after
+        ``is_valid()`` and before any step a refused request must not reach;
+        ``save()`` does not repeat it.
 
-        self._validate_email_exists(validated_data["email"])
+        These errors stay out of ``validate()`` so their body stays a list.
+        """
+        email = self.validated_data["email"]
+        if self.instance is None:
+            if ProjectInvitation.objects.filter(
+                email=email,
+                project=self.validated_data["project"],
+                status=ProjectInvitation.Status.PENDING,
+            ).exists():
+                raise serializers.ValidationError(_("Invitation already exists."))
+        elif self.instance.status != ProjectInvitation.Status.PENDING:
+            raise serializers.ValidationError(
+                _("Only pending invitations can be updated")
+            )
+        self._validate_email_exists(email)
+
+    def create(self, validated_data):
         instance = super().create(validated_data)
         instance.invited_by = self.context["request"].user
         instance.save()
@@ -92,13 +105,6 @@ class ProjectInvitationSerializer(serializers.ModelSerializer):
         return instance
 
     def update(self, instance, validated_data):
-        # only a pending invitation can be updated
-        if instance.status != ProjectInvitation.Status.PENDING:
-            raise serializers.ValidationError(
-                _("Only pending invitations can be updated")
-            )
-
-        self._validate_email_exists(validated_data["email"])
         has_email_changed = instance.email != validated_data["email"]
         updated_instance = super().update(instance, validated_data)
 

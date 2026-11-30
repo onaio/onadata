@@ -31,7 +31,9 @@ To do an action that a deployment can gate, do these steps:
    action, the request succeeds.
 2. If the answer is **401** with ``"error": "step_up_required"``, read
    ``audience`` and ``dialect`` from the body. ``audience`` names the action
-   that the grant must unlock.
+   that the grant must unlock. The **401** also sends a ``WWW-Authenticate``
+   header with the ``StepUp`` scheme. The header gives ``error``,
+   ``audience`` and ``dialect``, but ``authorizationUrl`` is in the body only.
 3. Get a grant for that ``audience``. The ``dialect`` tells you how.
 
    - ``local-totp``. Send a current ``code`` and the ``audience`` to
@@ -62,6 +64,8 @@ needs the current ``password``. First, send the change with no grant::
     curl -X PATCH https://api.ona.io/api/v1/profiles/demo -H "Authorization: Token TOKEN_KEY" -H "Content-Type: application/json" -d '{"email": "new@example.com", "password": "PASSWORD"}'
 
 Response (**401**)::
+
+    WWW-Authenticate: StepUp error="step_up_required", audience="change-email", dialect="local-totp"
 
     {"error": "step_up_required", "audience": "change-email", "dialect": "local-totp"}
 

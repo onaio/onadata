@@ -8,7 +8,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
 
-from onadata.libs.stepup.challenge import build_challenge
+from onadata.libs.stepup.challenge import build_challenge, challenge_header
 
 GATED = {"ACTIONS": {"require-auth-toggle"}, "MODE": "local"}
 
@@ -39,6 +39,31 @@ class TestChallenge(TestCase):
         # A client echoes the audience to /totp/verify. Without it, the grant
         # it gets back cannot be spent on this action.
         self.assertEqual(body["audience"], "require-auth-toggle")
+
+
+class TestChallengeHeader(TestCase):
+    def test_values_are_quoted_strings(self):
+        header = challenge_header(
+            {"error": "step_up_required", "audience": 'a"b\\c', "dialect": "oidc"}
+        )
+
+        self.assertEqual(
+            header,
+            'StepUp error="step_up_required", audience="a\\"b\\\\c", '
+            'dialect="oidc"',
+        )
+
+    def test_the_authorization_url_stays_out_of_the_header(self):
+        header = challenge_header(
+            {
+                "error": "step_up_required",
+                "audience": "require-auth-toggle",
+                "dialect": "oidc",
+                "authorizationUrl": "https://idp.example/auth?state=s",
+            }
+        )
+
+        self.assertNotIn("idp.example", header)
 
 
 @override_settings(STEP_UP=FEDERATED, OPENID_CONNECT_AUTH_SERVERS=FEDERATED_SERVER)

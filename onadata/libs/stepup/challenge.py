@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The 401 body telling a client how to satisfy a gate."""
+"""The 401 body and header telling a client how to satisfy a gate."""
 
 import logging
 
@@ -20,6 +20,9 @@ DIALECT_OIDC = "oidc"
 #: The deployment cannot send the user anywhere to step up. This is a server
 #: fault, so it is answered with a 503.
 STEP_UP_UNAVAILABLE = "step_up_unavailable"
+
+#: The ``WWW-Authenticate`` scheme of a step-up challenge.
+STEP_UP_SCHEME = "StepUp"
 
 
 def build_challenge(action: str, user=None) -> dict:
@@ -56,3 +59,24 @@ def build_challenge(action: str, user=None) -> dict:
 
     body["authorizationUrl"] = url
     return body
+
+
+def _quoted(value: str) -> str:
+    """``value`` as an RFC 9110 quoted-string."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def challenge_header(challenge: dict) -> str:
+    """The ``WWW-Authenticate`` value for a 401 that carries ``challenge``.
+
+    RFC 9110 section 15.5.2 requires a 401 to send at least one challenge.
+    The scheme is not ``Bearer``: a grant is not an OAuth access token, and a
+    client that reads RFC 9470's ``insufficient_user_authentication`` would
+    refresh its token, which never satisfies the gate.
+    """
+    params = ", ".join(
+        f"{name}={_quoted(challenge[name])}"
+        for name in ("error", "audience", "dialect")
+    )
+    return f"{STEP_UP_SCHEME} {params}"

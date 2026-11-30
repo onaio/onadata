@@ -133,6 +133,26 @@ class TestTransferProjectGate(GateTestCase):
         self.assertEqual(self._owner(), self.user)
         self.assertFalse(OwnerRole.user_has_role(self.org_user, self.project))
 
+    def test_a_transfer_without_permission_hides_the_names_there(self):
+        """A caller who cannot add projects to an account gets the permission
+        error, whether or not the name is taken there. The stored name differs
+        in case, so DRF's exact unique-together check does not answer first."""
+        alice = self._user("alice")
+        Project.objects.create(name="SECRET", organization=alice, created_by=alice)
+        self.assertTrue(
+            Project.objects.filter(name__iexact="secret", organization=alice).exists()
+        )
+        alice_url = f"http://testserver/api/v1/users/{alice.username}"
+
+        response = self._patch({"owner": alice_url, "name": "Secret"})
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("owner", response.data)
+        self.assertIn("You do not have permission", str(response.data["owner"]))
+        self.assertNotIn("name", response.data)
+        self.assertEqual(self._owner(), self.user)
+        self.assertEqual(self.project.name, "demo")
+
     def test_a_failed_transfer_leaves_no_permissions(self):
         """The new owner's role is written before the transfer runs, so a
         failing transfer must take it back."""

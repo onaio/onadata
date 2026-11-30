@@ -437,6 +437,7 @@ class ProjectViewSet(
             data = draft_request_data
             serializer = self.get_serializer(data=data)
             serializer.is_valid(raise_exception=True)
+            serializer.check_can_save()
             refusal = self._invite_admin_refusal(request, serializer.validated_data)
             if refusal is not None:
                 return refusal
@@ -461,6 +462,7 @@ class ProjectViewSet(
                 data=data,
             )
             serializer.is_valid(raise_exception=True)
+            serializer.check_can_save()
             refusal = self._invite_admin_refusal(
                 request, serializer.validated_data, invitation
             )
