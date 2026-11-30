@@ -4,7 +4,11 @@
 from rest_framework import status
 from rest_framework.response import Response
 
-from onadata.libs.stepup.challenge import STEP_UP_UNAVAILABLE, build_challenge
+from onadata.libs.stepup.challenge import (
+    STEP_UP_UNAVAILABLE,
+    build_challenge,
+    challenge_header,
+)
 from onadata.libs.stepup.gate import (
     ENROL_REQUIRED,
     ONE_GATED_CHANGE_PER_REQUEST,
@@ -50,7 +54,11 @@ class RequiresStepUp:
                 {"error": STEP_UP_UNAVAILABLE},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return Response(challenge, status=status.HTTP_401_UNAUTHORIZED)
+        return Response(
+            challenge,
+            status=status.HTTP_401_UNAUTHORIZED,
+            headers={"WWW-Authenticate": challenge_header(challenge)},
+        )
 
     def gated_create(self, request, refusal_for):
         """DRF's create with a gate between validating and writing.

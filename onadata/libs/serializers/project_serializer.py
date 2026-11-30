@@ -517,7 +517,6 @@ class ProjectSerializer(
                     {"name": _(f"Project {name} already exists.")}
                 )
         else:
-            self._check_name_free_in_new_owner(name, organization)
             organization = organization or self.instance.organization
         request = self.context["request"]
         try:
@@ -535,12 +534,17 @@ class ProjectSerializer(
                     )
                 }
             )
+        self._check_name_free_in_new_owner(name, organization)
         return attrs
 
     def _check_name_free_in_new_owner(self, name, organization):
         """A transfer into an account with a project of the same name would
-        fail on the unique constraint after the transfer had begun."""
-        if not organization or organization == self.instance.organization:
+        fail on the unique constraint after the transfer had begun.
+
+        Call it only after the permission check, so the answer does not show
+        a caller the project names in an account it cannot add projects to.
+        """
+        if self.instance is None or organization == self.instance.organization:
             return
         name = name or self.instance.name
         if Project.objects.filter(
