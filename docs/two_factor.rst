@@ -399,17 +399,24 @@ profile gets no challenge.
    with ``not_gated`` for an audience that is not gated. It answers **400**
    with ``not_federated`` in local mode.
 
-   The callback matches the token to the signed-in user by email. It checks
-   ``email_verified`` only if the provider entry sets
-   ``CHECK_EMAIL_VERIFIED`` or ``REQUIRE_VERIFIED_EMAIL``. Both are off by
-   default. If both are off, an attacker can use the password of the user to
-   sign in. At the provider, the attacker can use an account with the address
-   of the user. The provider does not have to verify that address. The
-   attacker then passes step-up with their own factor.
+   The callback matches the token to the signed-in user by email. By
+   default, the token must also set ``email_verified`` to true. If it does
+   not, the callback refuses the token with ``step_up_failed`` and reason
+   ``email_unverified``. Without this check, an attacker who has the password
+   of the user can sign in at the provider with an account that has the
+   address of the user but not its proof. The attacker then passes step-up
+   with their own factor.
 
-   If users can add an address that they do not own at the provider, turn on
-   ``CHECK_EMAIL_VERIFIED``. A refused token gets ``step_up_failed`` with
-   reason ``email_unverified``.
+   Set ``REQUIRE_VERIFIED_EMAIL`` to ``False`` in the ``STEP_UP`` block only
+   if the provider proves that the user owns the address in a different way.
+   The ``CHECK_EMAIL_VERIFIED`` and ``REQUIRE_VERIFIED_EMAIL`` settings of
+   the provider entry then apply, as they do for login.
+
+   The callback refuses a token whose ``auth_time`` is before the start of
+   the step-up. If the clock of the provider is behind the clock of this
+   server, set ``AUTH_TIME_SKEW_SECONDS`` in the ``STEP_UP`` block to the
+   difference in seconds. The default is 0. Each second lets a provider that
+   ignores ``max_age=0`` use a session that is that much older.
 
 In local mode, the gate lets a user with no second factor through by default
 (``STEP_UP["NO_FACTOR_POLICY"] = "skip_gate"``). With ``deny_prompt_enrol``,
