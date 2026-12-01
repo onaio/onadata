@@ -8,14 +8,18 @@ from django.urls import reverse
 
 from oidc.stepup_grants import issue_grant, spend_grant
 
+from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
     StepUpGateTestCase,
     gating,
 )
+from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
+from onadata.apps.logger.models import XForm
 from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.restservice.models import RestService
 from onadata.apps.restservice.views import add_service
 from onadata.apps.restservice.viewsets.restservices_viewset import RestServicesViewSet
+from onadata.libs.utils.user_auth import get_user_default_project
 
 CHANGE_WEBHOOK = "change-webhook"
 SERVICE_URL = "https://example.com/hook"
@@ -201,6 +205,58 @@ class TestChangeWebhookGate(StepUpGateTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._textit_auth_token(), "new-token")
+
+    def _merged_dataset(self):
+        """A merged dataset of two new forms, and those forms."""
+        project = get_user_default_project(self.user)
+        sources = [
+            self._publish_markdown(MD, self.user, id_string=id_string)
+            for id_string in ("a", "b")
+        ]
+        request = self.factory.post(
+            "/",
+            data={
+                "xforms": [
+                    f"http://testserver/api/v1/forms/{xform.pk}" for xform in sources
+                ],
+                "name": "Merged Dataset",
+                "project": f"http://testserver/api/v1/projects/{project.pk}",
+            },
+            **self.extra,
+        )
+        response = MergedXFormViewSet.as_view({"post": "create"})(request)
+        self.assertEqual(response.status_code, 201, response.data)
+        return XForm.objects.get(pk=response.data["id"]), sources
+
+    def test_a_title_edit_keeps_the_settings_of_a_merged_source(self):
+        """A merged dataset copies its TextIt settings to its source forms. A
+        title edit sends nothing anywhere new, so it must not overwrite a
+        source form that sends somewhere else."""
+        merged, (source, _other) = self._merged_dataset()
+        data = {
+            "name": "textit",
+            "service_url": "https://textit.io",
+            "xform": merged.pk,
+            "auth_token": "token-A",
+            "flow_uuid": "flow-A",
+            "contacts": "contacts-A",
+        }
+        self.assertEqual(
+            self._request("post", data, self._grant_header()).status_code, 201
+        )
+        service = RestService.objects.get(name="textit", xform=merged)
+        source_settings = "token-S|flow-S|contacts-S"
+        MetaData.textit(source, data_value=source_settings)
+        self.assertEqual(MetaData.textit(source), source_settings)
+
+        response = self._request(
+            "patch", {"name": "textit", "flow_title": "renamed"}, pk=service.pk
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["flow_title"], "renamed")
+        self.assertEqual(MetaData.textit(source), source_settings)
+        self.assertEqual(MetaData.textit(merged), "token-A|flow-A|contacts-A")
 
 
 @gating(CHANGE_WEBHOOK)
