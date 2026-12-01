@@ -20,7 +20,12 @@ from onadata.libs.stepup.gate import (
 
 
 def _locked(instance):
-    """``instance``, locked and read again from its row."""
+    """``instance``, locked and read again from its row.
+
+    Lock through the base manager by primary key, not through the queryset of
+    the view. That queryset can have an outer join, and Postgres refuses
+    ``FOR UPDATE`` on the nullable side of an outer join.
+    """
     # pylint: disable=protected-access
     instance.refresh_from_db(
         from_queryset=type(instance)._base_manager.select_for_update()
