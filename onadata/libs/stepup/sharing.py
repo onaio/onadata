@@ -4,7 +4,7 @@ form move or a meta permissions write hands out, and to whom."""
 
 from django.contrib.contenttypes.models import ContentType
 
-from guardian.shortcuts import get_objects_for_group, get_perms
+from guardian.shortcuts import get_objects_for_group, get_perms, get_user_perms
 
 from onadata.apps.logger.models import Project, XForm
 from onadata.apps.main.models import MetaData
@@ -71,9 +71,12 @@ def admin_role(role_name):
 
 
 def holds_roles(user, granted):
-    """Whether ``user`` already holds every ``(obj, role)`` in ``granted``, so
-    a share granting them hands out nothing new."""
-    return all(role.user_has_role(user, obj) for obj, role in granted)
+    """Whether ``user`` already holds every ``(obj, role)`` in ``granted`` by a
+    direct grant, so a share granting them hands out nothing new.
+
+    A share writes direct grants. A role that comes only from a team does not
+    count, because the direct grant stays after the user leaves the team."""
+    return all(role.has_role(get_user_perms(user, obj), obj) for obj, role in granted)
 
 
 def appoints_admins(xform, meta_perms):
