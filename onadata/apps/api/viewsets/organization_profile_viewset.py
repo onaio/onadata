@@ -6,6 +6,7 @@ List, Retrieve, Update, Create/Register Organizations.
 """
 
 import json
+from functools import cache
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -50,7 +51,7 @@ from onadata.libs.serializers.organization_serializer import (
 )
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.gate import changed_gated_actions
-from onadata.libs.stepup.owners import team_holding_owners
+from onadata.libs.stepup.owners import new_role_owners, team_holding_owners
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
     GATE_ORG_TWO_FACTOR_POLICY,
@@ -78,6 +79,20 @@ User = get_user_model()
 def _changes(organization, validated_data, field):
     current = getattr(organization, field)
     return validated_data.get(field, current) != current
+
+
+def _teams_joined(organization, members_team, user, role_name):
+    """The teams that adding ``user`` as ``role_name`` puts them in and that
+    they are not in yet."""
+    teams = [members_team]
+    if role_name == OwnerRole.name:
+        teams.extend(
+            Team.objects.filter(
+                organization=organization.user,
+                name=f"{organization.user.username}#{Team.OWNER_TEAM_NAME}",
+            )
+        )
+    return [team for team in teams if not team.user_set.filter(pk=user.pk).exists()]
 
 
 def serializer_from_settings():
@@ -181,8 +196,9 @@ class OrganizationProfileViewSet(
         An organisation owner or manager can change every gated setting with
         their own factor. Adding a member, even one already added, also shares
         every organisation project with them and puts them in the members
-        team. That can make them an owner or manager of a project or form. One
-        grant covers both, under the first audience the deployment gates."""
+        team, and an owner in the Owners team. That can make them an owner or
+        manager of a project or form. One grant covers both, under the first
+        audience the deployment gates."""
         username = validated_data.get("username")
         if validated_data.get("remove") or not username:
             return None
@@ -191,17 +207,23 @@ class OrganizationProfileViewSet(
         role = admin_role(role_name)
         members_team = get_organization_members_team(organization)
 
+        @cache
+        def teams_joined():
+            return _teams_joined(organization, members_team, user, role_name)
+
+        @cache
+        def project_roles():
+            return member_admin_roles(
+                organization.user.project_org.all(), members_team, user, role_name
+            )
+
         def appoints_org_admin():
             return role is not None and not role.user_has_role(user, organization)
 
         def appoints_project_or_form_admin():
-            joins = not members_team.user_set.filter(pk=user.pk).exists()
-            if joins and team_reaches_admin_role(members_team):
-                return True
-            shared = member_admin_roles(
-                organization.user.project_org.all(), members_team, user, role_name
-            )
-            return not holds_roles(user, shared)
+            return any(
+                team_reaches_admin_role(team) for team in teams_joined()
+            ) or not holds_roles(user, project_roles())
 
         gated = changed_gated_actions(
             (
@@ -214,15 +236,9 @@ class OrganizationProfileViewSet(
 
         def owners():
             yield organization.user_id
-            teams = [members_team]
-            if role_name == OwnerRole.name:
-                teams.extend(
-                    Team.objects.filter(
-                        organization=organization.user,
-                        name=f"{organization.user.username}#{Team.OWNER_TEAM_NAME}",
-                    )
-                )
-            yield from team_holding_owners(teams)
+            if teams_joined():
+                yield from team_holding_owners(teams_joined())
+            yield from new_role_owners(project_roles(), (user,))
 
         return self.check_step_up(
             request,
