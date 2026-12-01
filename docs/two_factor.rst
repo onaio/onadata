@@ -95,7 +95,9 @@ A gated request can also get these answers:
   an authenticator.
 - **503** with ``"error": "step_up_unavailable"``. The deployment is in
   federated mode, but no provider is configured, or the provider has no
-  endpoints. ``GET /api/v1/stepup/start`` gives the same answer.
+  endpoints. ``GET /api/v1/stepup/start`` gives the same answer. Start and
+  ``POST /api/v1/totp/verify`` also give it if the cache does not store the
+  step-up state or the grant. Try again later.
 - **400** with ``"error": "one_gated_change_per_request"`` and an
   ``audiences`` list. The request makes more than one gated change, and one
   grant cannot cover two gates. Change the values one at a time. The server
@@ -403,17 +405,20 @@ profile gets no challenge.
    with ``not_federated`` in local mode.
 
    The callback matches the token to the signed-in user by email. By
-   default, the token must also set ``email_verified`` to true. If it does
-   not, the callback refuses the token with ``step_up_failed`` and reason
-   ``email_unverified``. Without this check, an attacker who has the password
-   of the user can sign in at the provider with an account that has the
-   address of the user but not its proof. The attacker then passes step-up
-   with their own factor.
+   default, the address that matches must be the ``email`` claim of the
+   token, and the token must set ``email_verified`` to true. That flag
+   applies only to the ``email`` claim, so an address that matches through
+   an ``emails`` list does not pass. If the check fails, the callback refuses
+   the token with ``step_up_failed`` and reason ``email_unverified``. Without
+   this check, an attacker who has the password of the user can sign in at
+   the provider with an account that has the address of the user but not its
+   proof. The attacker then passes step-up with their own factor.
 
    Set ``REQUIRE_VERIFIED_EMAIL`` to ``False`` in the ``STEP_UP`` block only
-   if the provider proves that the user owns the address in a different way.
-   The ``CHECK_EMAIL_VERIFIED`` and ``REQUIRE_VERIFIED_EMAIL`` settings of
-   the provider entry then apply, as they do for login.
+   if the provider proves that the user owns the address in a different way,
+   or sends only the ``emails`` list. The ``CHECK_EMAIL_VERIFIED`` and
+   ``REQUIRE_VERIFIED_EMAIL`` settings of the provider entry then apply, as
+   they do for login.
 
    The callback refuses a token whose ``auth_time`` is before the start of
    the step-up. If the clock of the provider is behind the clock of this
