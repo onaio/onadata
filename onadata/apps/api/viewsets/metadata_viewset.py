@@ -4,6 +4,8 @@ The /api/v1/metadata API implementation.
 
 List, Create, Update, Delete MetaData objects.
 """
+from django.db import transaction
+
 from rest_framework import renderers, status, viewsets
 from rest_framework.response import Response
 
@@ -23,6 +25,7 @@ from onadata.libs.renderers.renderers import (
 from onadata.apps.api.tools import get_baseviewset_class
 from onadata.libs.data import strtobool
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import lock_row, locked
 from onadata.libs.stepup.policy import (
     ADMIN_ROLE_NAMES,
     GATE_CHANGE_WEBHOOK,
@@ -36,6 +39,10 @@ from onadata.libs.utils.common_tags import TEXTIT, XFORM_META_PERMS
 BaseViewset = get_baseviewset_class()
 
 PUBLIC_LINK = "public_link"
+
+#: A reader of these types takes the first of a form's rows. A write of one
+#: reads the other rows of the form, so it locks the form first.
+FIRST_ROW_TYPES = frozenset({PUBLIC_LINK, TEXTIT})
 
 
 def _meta_perms_slots(value):
@@ -73,19 +80,30 @@ def _turns_on_public_link(content_object, data_value):
     return _is_true(data_value) and not MetaData.public_link(content_object)
 
 
-def _public_link_after(row, data_type=None, data_value=None):
-    """Whether the public link of the form of ``row`` is on once ``row`` holds
-    ``data_type`` and ``data_value``. With no ``data_type``, ``row`` is gone.
+def _lock_parent(content_object, *data_types):
+    """Lock the row of ``content_object`` until the transaction ends, if a
+    write of ``data_types`` reads the other metadata rows of that object.
 
-    The reader takes the first public link row in primary key order, so one
-    row can hide the others."""
+    Such writes then run one at a time, from the gate decision to the end of
+    the write. Each one sees the rows that the one before it left."""
+    if content_object is not None and FIRST_ROW_TYPES.intersection(data_types):
+        lock_row(type(content_object), content_object.pk)
+
+
+def _first_row_after(row, of_type, data_type=None, data_value=None):
+    """The value that a reader of ``of_type`` takes for the form of ``row``
+    once ``row`` holds ``data_type`` and ``data_value``. With no
+    ``data_type``, ``row`` is gone. None when no ``of_type`` row stays.
+
+    The reader takes the first row in primary key order, so one row can hide
+    the others."""
     others = dict(
-        type_for_form(row.content_object, PUBLIC_LINK)
+        type_for_form(row.content_object, of_type)
         .exclude(pk=row.pk)
         .values_list("pk", "data_value")
     )
-    rows = {**others, **({row.pk: data_value} if data_type == PUBLIC_LINK else {})}
-    return bool(rows) and _is_true(rows[min(rows)])
+    rows = {**others, **({row.pk: data_value} if data_type == of_type else {})}
+    return rows[min(rows)] if rows else None
 
 
 def _change_turns_on_public_link(row, data_type=None, data_value=None):
@@ -93,8 +111,8 @@ def _change_turns_on_public_link(row, data_type=None, data_value=None):
     its form."""
     if PUBLIC_LINK not in (row.data_type, data_type) or row.content_object is None:
         return False
-    return _public_link_after(row, data_type, data_value) and not (
-        MetaData.public_link(row.content_object)
+    return _is_true(_first_row_after(row, PUBLIC_LINK, data_type, data_value)) and (
+        not MetaData.public_link(row.content_object)
     )
 
 
@@ -104,7 +122,18 @@ def _changes_textit(content_object, data_value):
     return MetaData.textit(content_object) != data_value
 
 
-def _write_changes(content_object, data_type, data_value, turns_on_public_link):
+def _change_redirects_textit(row, data_type=None, data_value=None):
+    """Whether a change to ``row``, or its removal, makes different TextIt
+    settings apply to its form."""
+    if TEXTIT not in (row.data_type, data_type) or row.content_object is None:
+        return False
+    after = _first_row_after(row, TEXTIT, data_type, data_value)
+    return after is not None and after != MetaData.textit(row.content_object)
+
+
+def _write_changes(
+    content_object, data_type, data_value, turns_on_public_link, redirects_textit
+):
     """The ``(action, changed)`` pairs of a write of ``data_value`` as
     ``data_type`` on ``content_object``."""
     return (
@@ -114,10 +143,7 @@ def _write_changes(content_object, data_type, data_value, turns_on_public_link):
             and _introduces_admin_meta_perms(content_object, data_value),
         ),
         (GATE_PUBLISH_DATA, turns_on_public_link),
-        (
-            GATE_CHANGE_WEBHOOK,
-            data_type == TEXTIT and _changes_textit(content_object, data_value),
-        ),
+        (GATE_CHANGE_WEBHOOK, redirects_textit),
     )
 
 
@@ -150,6 +176,7 @@ class MetaDataViewSet(
             content_object = self.get_serializer().get_content_object(data)
             data_type = data.get("data_type")
             data_value = data.get("data_value")
+            _lock_parent(content_object, data_type)
             return self.gated_change_refusal(
                 request,
                 _write_changes(
@@ -158,10 +185,13 @@ class MetaDataViewSet(
                     data_value,
                     lambda: data_type == PUBLIC_LINK
                     and _turns_on_public_link(content_object, data_value),
+                    lambda: data_type == TEXTIT
+                    and _changes_textit(content_object, data_value),
                 ),
             )
 
-        return self.gated_create(request, refusal_for)
+        with transaction.atomic():
+            return self.gated_create(request, refusal_for)
 
     def update(self, request, *args, **kwargs):
         """An update can change the type as well as the value, so the gates
@@ -170,6 +200,7 @@ class MetaDataViewSet(
         def refusal_for(instance, validated_data):
             data_type = validated_data.get("data_type", instance.data_type)
             data_value = validated_data.get("data_value", instance.data_value)
+            _lock_parent(instance.content_object, instance.data_type, data_type)
             return self.gated_change_refusal(
                 request,
                 _write_changes(
@@ -179,6 +210,7 @@ class MetaDataViewSet(
                     lambda: _change_turns_on_public_link(
                         instance, data_type, data_value
                     ),
+                    lambda: _change_redirects_textit(instance, data_type, data_value),
                 ),
             )
 
@@ -187,15 +219,27 @@ class MetaDataViewSet(
         )
 
     def destroy(self, request, *args, **kwargs):
-        """A removed row can uncover another public link row of the form."""
-        instance = self.get_object()
-        refusal = self.gated_change_refusal(
-            request,
-            ((GATE_PUBLISH_DATA, lambda: _change_turns_on_public_link(instance)),),
-        )
-        if refusal is not None:
-            return refusal
-        self.perform_destroy(instance)
+        """A removed row can uncover another public link or TextIt row of the
+        form."""
+        with transaction.atomic():
+            instance = locked(self.get_object())
+            _lock_parent(instance.content_object, instance.data_type)
+            refusal = self.gated_change_refusal(
+                request,
+                (
+                    (
+                        GATE_PUBLISH_DATA,
+                        lambda: _change_turns_on_public_link(instance),
+                    ),
+                    (
+                        GATE_CHANGE_WEBHOOK,
+                        lambda: _change_redirects_textit(instance),
+                    ),
+                ),
+            )
+            if refusal is not None:
+                return refusal
+            self.perform_destroy(instance)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def retrieve(self, request, *args, **kwargs):

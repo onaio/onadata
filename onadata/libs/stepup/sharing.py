@@ -81,14 +81,19 @@ def holds_roles(user, granted):
 
 def appoints_admins(xform, meta_perms):
     """Whether applying ``meta_perms`` to ``xform`` makes one of its current
-    users an owner or manager they are not yet.
+    users an owner or manager they are not yet by a direct grant.
 
-    Applying them re-assigns every user of the form, so writing back an
-    unchanged value still promotes anyone who reached a slot's role since the
-    value was last applied."""
+    Applying them re-assigns every user of the form whose role is in a slot,
+    so writing back an unchanged value still promotes anyone who reached a
+    slot's role since the value was last applied. The new role is a direct
+    grant, so a role that comes only from a team does not count."""
     for user, details in get_xform_users(xform).items():
         name = role_under_meta_perms(meta_perms, details["role"])
-        if name in ADMIN_ROLE_NAMES and not ROLES[name].user_has_role(user, xform):
+        if (
+            name != details["role"]
+            and name in ADMIN_ROLE_NAMES
+            and not holds_roles(user, ((xform, ROLES[name]),))
+        ):
             return True
     return False
 

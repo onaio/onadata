@@ -5,7 +5,12 @@ form, or says where TextIt posts submissions.
 """
 
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
+from guardian.shortcuts import get_user_perms
+
+from onadata.apps.api.models.organization_profile import create_organization_team
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
 )
@@ -15,6 +20,7 @@ from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
     EDITOR_STAYS_BELOW_ADMIN,
     gating,
 )
+from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.metadata_viewset import MetaDataViewSet
 from onadata.apps.logger.models import XForm
 from onadata.apps.main.models import MetaData
@@ -192,6 +198,32 @@ class TestMetaPermsGate(MetaDataGateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
         self.assert_spent(grant)
+
+    def test_a_slot_role_held_only_through_a_team_is_challenged(self):
+        """Applying meta permissions writes a direct grant, which stays after
+        the editor leaves the team that makes them a manager."""
+        unapplied_admin_slot = "manager|dataentry|readonly"
+        metadata = MetaData.xform_meta_permission(
+            self.xform, data_value=unapplied_admin_slot
+        )
+        self._org_create()
+        team = create_organization_team(self.organization, "form managers")
+        ManagerRole.add(team, self.xform)
+        add_user_to_team(team, self.alice)
+        self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
+        self.assertTrue(
+            EditorRole.has_role(get_user_perms(self.alice, self.xform), self.xform)
+        )
+
+        response = self._update(
+            metadata,
+            {"data_type": XFORM_META_PERMS, "data_value": unapplied_admin_slot},
+        )
+
+        self.assert_challenged(response)
+        self.assertFalse(
+            ManagerRole.has_role(get_user_perms(self.alice, self.xform), self.xform)
+        )
 
     def test_an_invalid_value_keeps_the_grant(self):
         """Validation comes first, so a malformed value does not spend it."""
@@ -400,3 +432,141 @@ class TestTextItSettingsGate(MetaDataGateTestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
+
+
+def _rows(xform, data_type, values):
+    """A metadata row of ``data_type`` on ``xform`` for each of ``values``, in
+    primary key order."""
+    content_type = ContentType.objects.get_for_model(XForm)
+    return [
+        MetaData.objects.create(
+            content_type=content_type,
+            object_id=xform.pk,
+            data_type=data_type,
+            data_value=value,
+        )
+        for value in values
+    ]
+
+
+@gating(GATE_CHANGE_WEBHOOK)
+class TestHiddenTextItGate(MetaDataGateTestCase):
+    """A form can have more than one TextIt row. The reader takes the first in
+    primary key order, so a change to that row can make the settings of
+    another row apply."""
+
+    audience = GATE_CHANGE_WEBHOOK
+
+    def setUp(self):
+        super().setUp()
+        self.first, self.hidden = _rows(
+            self.xform, TEXTIT, (TEXTIT_SETTINGS, OTHER_TEXTIT_SETTINGS)
+        )
+        self.assertLess(self.first.pk, self.hidden.pk)
+        self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
+
+    def test_retyping_the_first_row_is_challenged(self):
+        response = self._update(
+            self.first, {"data_type": "data_license", "data_value": "CC-BY"}
+        )
+
+        self.assert_challenged(response)
+        self.first.refresh_from_db()
+        self.assertEqual(self.first.data_type, TEXTIT)
+        self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
+
+    def test_deleting_the_first_row_is_challenged(self):
+        response = self._destroy(self.first)
+
+        self.assert_challenged(response)
+        self.assertTrue(MetaData.objects.filter(pk=self.first.pk).exists())
+        self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
+
+    def test_a_grant_lets_the_first_row_go(self):
+        grant = self._grant()
+
+        response = self._destroy(self.first, self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(MetaData.textit(self.xform), OTHER_TEXTIT_SETTINGS)
+        self.assert_spent(grant)
+
+    def test_deleting_the_hidden_row_is_not_challenged(self):
+        """The first row still applies, so nothing sends anywhere new."""
+        self.assert_challenged(self._destroy(self.first))
+
+        response = self._destroy(self.hidden)
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(MetaData.objects.filter(pk=self.hidden.pk).exists())
+        self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
+
+    def test_retyping_the_hidden_row_is_not_challenged(self):
+        self.assert_challenged(self._destroy(self.first))
+
+        response = self._update(
+            self.hidden, {"data_type": "data_license", "data_value": "CC-BY"}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
+
+
+@gating(GATE_PUBLISH_DATA, GATE_CHANGE_WEBHOOK)
+class TestFirstRowWritesLockTheForm(MetaDataGateTestCase):
+    """The gates on public link and TextIt rows read the other rows of the
+    form. Two writes that each read the other's row before it changes could
+    both pass. Each write locks the form row before the check and holds the
+    lock until the write."""
+
+    def assert_form_locked_before_write(self, queries, write):
+        """The form row is locked ``FOR UPDATE`` before the ``write``
+        statement."""
+        statements = [query["sql"] for query in queries.captured_queries]
+        locks = [
+            index
+            for index, sql in enumerate(statements)
+            if 'FROM "logger_xform"' in sql and "FOR UPDATE" in sql
+        ]
+        writes = [
+            index for index, sql in enumerate(statements) if sql.startswith(write)
+        ]
+        self.assertTrue(locks, "The form row is not locked.")
+        self.assertTrue(writes, f"No {write} statement.")
+        self.assertLess(locks[0], writes[0])
+
+    def test_a_create_locks_the_form(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self._create("public_link", "False")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assert_form_locked_before_write(queries, 'INSERT INTO "main_metadata"')
+
+    def test_an_update_locks_the_form(self):
+        (row,) = _rows(self.xform, "public_link", ("False",))
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._update(
+                row, {"data_type": "public_link", "data_value": "False"}
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assert_form_locked_before_write(queries, 'UPDATE "main_metadata"')
+
+    def test_a_delete_locks_the_form(self):
+        (row,) = _rows(self.xform, "public_link", ("False",))
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._destroy(row)
+
+        self.assertEqual(response.status_code, 204)
+        self.assert_form_locked_before_write(queries, 'DELETE FROM "main_metadata"')
+
+    def test_a_textit_delete_locks_the_form(self):
+        (row,) = _rows(self.xform, TEXTIT, (TEXTIT_SETTINGS,))
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._destroy(row)
+
+        self.assertEqual(response.status_code, 204)
+        self.assert_form_locked_before_write(queries, 'DELETE FROM "main_metadata"')
