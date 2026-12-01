@@ -284,7 +284,7 @@ def _enrollment_payload(device) -> dict[str, str]:
 
 
 class TOTPViewSet(ViewSet):
-    """Enroll, disable and verify the authenticator for the calling user."""
+    """Enrol, disable and verify the authenticator for the calling user."""
 
     # Three credentials: an API token and two cookie-borne ones (the Django
     # session and the ambient SSO cookie/header). SSOHeaderAuthentication runs

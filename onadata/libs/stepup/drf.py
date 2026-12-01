@@ -20,8 +20,7 @@ from onadata.libs.stepup.gate import (
 class RequiresStepUp:
     """Refuse a gated action unless the request carries a single-use grant.
 
-    The server decides which actions are gated. A caller could skip a gate that
-    a client enforced by calling the API directly.
+    The server decides which actions are gated.
     """
 
     def check_step_up(self, request, action: str):
