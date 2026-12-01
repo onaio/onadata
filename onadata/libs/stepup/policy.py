@@ -67,6 +67,10 @@ GATE_DISABLE_FORM_ENCRYPTION = "disable-form-encryption"
 #: Audience for changing which actions an organisation requires two-factor
 #: for.
 GATE_ORG_TWO_FACTOR_POLICY = "org-two-factor-policy"
+#: Audience for removing or demoting an organisation owner or manager, and
+#: for deleting the organisation or its Owners team. Each takes control away
+#: from the owners who have a second factor.
+GATE_REMOVE_ORG_ADMIN = "remove-org-admin"
 
 #: Every action a deployment can gate, each also an audience
 #: ``/api/v1/totp/verify`` mints grants for.
@@ -92,6 +96,7 @@ KNOWN_ACTIONS = frozenset(
         GATE_FORM_REQUIRE_AUTH,
         GATE_DISABLE_FORM_ENCRYPTION,
         GATE_ORG_TWO_FACTOR_POLICY,
+        GATE_REMOVE_ORG_ADMIN,
     }
 )
 
@@ -112,7 +117,14 @@ ORG_SCOPED_ACTIONS = frozenset(
         GATE_FORM_REQUIRE_AUTH,
         GATE_DISABLE_FORM_ENCRYPTION,
         GATE_ORG_TWO_FACTOR_POLICY,
+        GATE_REMOVE_ORG_ADMIN,
     }
+)
+
+#: The actions that any requirement covers, so the members it binds cannot
+#: lift it, or remove the owners it protects, without a factor.
+ALWAYS_REQUIRED_ORG_ACTIONS = frozenset(
+    {GATE_ORG_TWO_FACTOR_POLICY, GATE_REMOVE_ORG_ADMIN}
 )
 
 #: An organisation's ``two_factor_required_actions`` holding only this
@@ -228,13 +240,12 @@ def requires_two_factor(required_actions, action: str) -> bool:
     """Whether an organisation's ``two_factor_required_actions`` covers
     ``action``. A value that is not a list covers nothing.
 
-    Any requirement covers changing itself, so the members it binds cannot
-    lift it without a factor."""
+    Any requirement covers ``ALWAYS_REQUIRED_ORG_ACTIONS``."""
     if action not in ORG_SCOPED_ACTIONS or not isinstance(
         required_actions, (list, tuple)
     ):
         return False
-    if action == GATE_ORG_TWO_FACTOR_POLICY and required_actions:
+    if action in ALWAYS_REQUIRED_ORG_ACTIONS and required_actions:
         return True
     return ALL_ORG_ACTIONS in required_actions or action in required_actions
 

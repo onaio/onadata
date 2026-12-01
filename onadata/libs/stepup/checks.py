@@ -17,9 +17,9 @@ from oidc.stepup import (
 )
 
 from onadata.libs.stepup.policy import (
+    ALWAYS_REQUIRED_ORG_ACTIONS,
     GATE_AUTHORIZE_OAUTH_APP,
     GATE_CHANGE_EMAIL,
-    GATE_ORG_TWO_FACTOR_POLICY,
     KNOWN_ACTIONS,
     KNOWN_MODES,
     KNOWN_NO_FACTOR_POLICIES,
@@ -287,24 +287,27 @@ def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
 def check_org_two_factor_policy_is_gated(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
     """An organisation's two-factor requirement is unprotected unless
-    changing it is gated: an owner with no factor could clear it, and then
-    do each action it protects.
+    changing it, and removing the owners it protects, are gated. An owner
+    with no factor could otherwise clear it, or remove every owner who has
+    one.
 
     Organisation requirements only apply in local mode under ``skip_gate``."""
     gated = gated_actions()
+    missing = sorted(ALWAYS_REQUIRED_ORG_ACTIONS - gated)
     if (
         not is_local_mode()
         or no_factor_policy() != POLICY_SKIP_GATE
-        or GATE_ORG_TWO_FACTOR_POLICY in gated
+        or not missing
         or not gated & ORG_SCOPED_ACTIONS
     ):
         return []
     return [
         CheckError(
             "Organisation actions are gated, but changing an organisation's "
-            "two-factor requirement is not, so a member it binds can clear it "
-            "without a second factor.",
-            hint=f"Add {GATE_ORG_TWO_FACTOR_POLICY!r} to STEP_UP['ACTIONS'].",
+            "two-factor requirement or removing its owners is not, so a member "
+            "it binds can clear it or remove the owners it protects without a "
+            "second factor.",
+            hint=f"Add {', '.join(map(repr, missing))} to STEP_UP['ACTIONS'].",
             id="stepup.E003",
         )
     ]

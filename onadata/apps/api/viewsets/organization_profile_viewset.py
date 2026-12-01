@@ -39,7 +39,7 @@ from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixi
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
 from onadata.libs.mixins.object_lookup_mixin import ObjectLookupMixin
-from onadata.libs.permissions import OwnerRole
+from onadata.libs.permissions import ROLES, ManagerRole, OwnerRole
 from onadata.libs.serializers.organization_member_serializer import (
     OrganizationMemberListSerializer,
     OrganizationMemberSerializer,
@@ -55,6 +55,7 @@ from onadata.libs.stepup.owners import new_role_owners, team_holding_owners
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
     GATE_ORG_TWO_FACTOR_POLICY,
+    GATE_REMOVE_ORG_ADMIN,
     GATE_REQUIRE_AUTH,
     GATE_ROTATE_ORG_KEY,
     GATE_SHARE_TEAM_ADMIN,
@@ -79,6 +80,34 @@ User = get_user_model()
 def _changes(organization, validated_data, field):
     current = getattr(organization, field)
     return validated_data.get(field, current) != current
+
+
+#: Organisation roles that control it, highest first.
+_ORG_ADMIN_RANKS = {OwnerRole.name: 2, ManagerRole.name: 1}
+
+
+def _org_admin_rank(user, organization) -> int:
+    """How much control ``user`` holds over ``organization``, 0 for none."""
+    return max(
+        (
+            rank
+            for name, rank in _ORG_ADMIN_RANKS.items()
+            if ROLES[name].user_has_role(user, organization)
+        ),
+        default=0,
+    )
+
+
+def _removes_org_admin(organization, user, validated_data) -> bool:
+    """Whether the member change removes ``user`` from an owner or manager
+    role, or moves them to a lower one. A role of None leaves it as it is."""
+    current = _org_admin_rank(user, organization)
+    if not current:
+        return False
+    if validated_data.get("remove"):
+        return True
+    role_name = validated_data.get("role")
+    return role_name is not None and _ORG_ADMIN_RANKS.get(role_name, 0) < current
 
 
 def _teams_joined(organization, members_team, user, role_name):
@@ -161,8 +190,14 @@ class OrganizationProfileViewSet(
 
     def destroy(self, request, *args, **kwargs):
         """Clear cache and destroy organization"""
+        organization = self.get_object()
+        refusal = self.check_step_up(
+            request, GATE_REMOVE_ORG_ADMIN, owners=(organization.user_id,)
+        )
+        if refusal is not None:
+            return refusal
         cache_key = get_org_profile_cache_key(
-            request.user, self.get_object(), self.api_version
+            request.user, organization, self.api_version
         )
         safe_cache_delete(cache_key)
         return super().destroy(request, *args, **kwargs)
@@ -199,11 +234,23 @@ class OrganizationProfileViewSet(
         team, and an owner in the Owners team. That can make them an owner or
         manager of a project or form. One grant covers both, under the first
         audience the deployment gates. Each change counts only the owners of
-        what it touches."""
+        what it touches.
+
+        Removing or demoting an owner or manager is gated too."""
         username = validated_data.get("username")
-        if validated_data.get("remove") or not username:
+        if not username:
             return None
         user = User.objects.get(username=username)
+
+        def removes_org_admin():
+            return _removes_org_admin(organization, user, validated_data)
+
+        if validated_data.get("remove"):
+            return self.gated_change_refusal(
+                request,
+                ((GATE_REMOVE_ORG_ADMIN, removes_org_admin),),
+                owners=(organization.user_id,),
+            )
         role_name = validated_data.get("role")
         role = admin_role(role_name)
         members_team = get_organization_members_team(organization)
@@ -230,6 +277,7 @@ class OrganizationProfileViewSet(
             (
                 (GATE_GRANT_ORG_ADMIN, appoints_org_admin),
                 (GATE_SHARE_TEAM_ADMIN, appoints_project_or_form_admin),
+                (GATE_REMOVE_ORG_ADMIN, removes_org_admin),
             )
         )
         if not gated:
@@ -247,6 +295,7 @@ class OrganizationProfileViewSet(
             owners={
                 GATE_GRANT_ORG_ADMIN: (organization.user_id,),
                 GATE_SHARE_TEAM_ADMIN: project_and_form_owners(),
+                GATE_REMOVE_ORG_ADMIN: (organization.user_id,),
             },
             covers=((action, True) for action in gated[1:]),
         )
