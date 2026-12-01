@@ -13,6 +13,8 @@ does not require the action.
 import json
 from unittest.mock import patch
 
+from guardian.shortcuts import get_perms
+
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_team_wiring import (
     TeamWiringTestCase,
 )
@@ -21,11 +23,15 @@ from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
     OrgWiringTestCase,
     _url,
 )
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import gating
+from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
+    EDITOR_BECOMES_OWNER,
+    gating,
+)
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.logger.models import DataView, XForm
-from onadata.libs.permissions import ManagerRole
+from onadata.apps.main.models import MetaData
+from onadata.libs.permissions import EditorRole, ManagerRole
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
@@ -33,6 +39,7 @@ from onadata.libs.stepup.policy import (
     GATE_SHARE_TEAM_ADMIN,
     GATE_TRANSFER_PROJECT,
 )
+from onadata.libs.stepup.sharing import reapplying_appoints_admins
 
 
 @gating(
@@ -173,6 +180,36 @@ class TestProjectFormOwners(TeamWiringTestCase):
 
         self.assertEqual(self._share_with_team().status_code, 204)
         self.assertTrue(self._alice_manages_the_form())
+
+    def _team_manages(self, obj):
+        return ManagerRole.has_role(get_perms(self.team, obj), obj)
+
+    def _team_manages_the_form_only(self):
+        ManagerRole.add(self.team, self.xform)
+        self.assertTrue(self._team_manages(self.xform))
+        self.assertFalse(self._team_manages(self.org_project))
+
+    def test_a_team_share_ignores_a_form_the_team_manages_already(self):
+        """The share gives the team a new role on the project only."""
+        self._team_manages_the_form_only()
+        self.assertFalse(reapplying_appoints_admins((self.xform,)))
+        self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
+
+        self.assertEqual(self._share_with_team().status_code, 204)
+        self.assertTrue(self._team_manages(self.org_project))
+
+    def test_a_team_share_counts_that_form_when_its_meta_perms_promote_a_user(
+        self,
+    ):
+        self._team_manages_the_form_only()
+        bob = self._create_user("bob", "bob", create_profile=True)
+        EditorRole.add(bob, self.xform)
+        MetaData.xform_meta_permission(self.xform, data_value=EDITOR_BECOMES_OWNER)
+        self.assertTrue(reapplying_appoints_admins((self.xform,)))
+        self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
+
+        self.assert_enrol_required(self._share_with_team())
+        self.assertFalse(self._team_manages(self.org_project))
 
     def test_inviting_a_manager_is_refused_when_the_form_owner_requires_it(self):
         self._require_of(self.other, [GATE_INVITE_PROJECT_ADMIN])

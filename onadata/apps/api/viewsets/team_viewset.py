@@ -68,13 +68,17 @@ def _team_holds_role(team, project, role):
 
 def _share_owners(team, project, role_name, grants_new_admin):
     """The accounts owning the team, the project, and each form of the project
-    that the share makes someone an owner or manager of."""
+    that the share makes someone an owner or manager of.
+
+    A form on which the team holds the role already counts only when the
+    form's meta permissions, applied again, promote one of its users."""
     yield team.organization_id
     yield project.organization_id
     xforms = project.xform_set.all()
     if grants_new_admin:
-        for xform, _role in admin_roles_granted(xforms, role_name):
-            yield xform.user_id
+        for xform, role in admin_roles_granted(xforms, role_name):
+            if not role.has_role(get_perms(team, xform), xform):
+                yield xform.user_id
     for xform in xforms:
         if reapplying_appoints_admins((xform,)):
             yield xform.user_id

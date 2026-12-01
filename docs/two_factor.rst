@@ -461,8 +461,10 @@ form that a dataview in the project reads, and the owner of the project of
 that form. This applies only to a form whose data is not public. A team
 change counts the owners of each project and form that the team owns or
 manages. This applies if a user joins a team, if a team moves, or if a team
-gets new members. The roles of the team go with it. A change to an
-organisation member counts only the teams that the member is not in yet.
+gets new members. The roles of the team go with it. A share with a team does
+not count the owner of a form on which the team has the role already. A
+change to an organisation member counts only the teams that the member is not
+in yet.
 
 If a request makes more than one gated change, the gate refuses the request
 if an organisation requires one of them. For each change, the gate counts
