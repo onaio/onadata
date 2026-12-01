@@ -17,12 +17,14 @@ from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
     StepUpGateTestCase,
     gating,
 )
+from onadata.apps.api.tools import add_user_to_organization
 from onadata.apps.api.viewsets.open_data_viewset import OpenDataViewSet
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.apps.logger.models import OpenData, Project, XForm
 from onadata.apps.logger.models.open_data import get_or_create_opendata
-from onadata.libs.permissions import OwnerRole
+from onadata.libs.models.share_project import ShareProject
+from onadata.libs.permissions import EditorRole, OwnerRole
 from onadata.libs.stepup.policy import (
     GATE_DISABLE_FORM_ENCRYPTION,
     GATE_FORM_REQUIRE_AUTH,
@@ -115,6 +117,22 @@ class TestTransferProjectGate(GateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self._owner(), self.user)
         self.assertEqual(self.project.name, "renamed")
+
+    def test_keeping_an_organisation_owner_leaves_member_roles(self):
+        """Only a transfer resets the roles of the organisation members."""
+        self._project_create({"name": "org project", "owner": self.org_url})
+        self.assertEqual(self.project.organization, self.org_user)
+        alice = self._user("alice")
+        add_user_to_organization(self.organization, alice)
+        ShareProject(self.project, "alice", EditorRole.name).save()
+        self.assertTrue(EditorRole.user_has_role(alice, self.project))
+
+        response = self._patch({"owner": self.org_url, "name": "renamed"})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._owner(), self.org_user)
+        self.assertEqual(self.project.name, "renamed")
+        self.assertTrue(EditorRole.user_has_role(alice, self.project))
 
     def test_a_name_taken_in_the_new_account_keeps_the_grant(self):
         """The clash is found before the gate, so nothing is spent and the

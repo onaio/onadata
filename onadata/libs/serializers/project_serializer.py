@@ -592,7 +592,7 @@ class ProjectSerializer(
             validated_data["metadata"] = instance.metadata
 
         with transaction.atomic():
-            if self.partial and owner:
+            if self.partial and owner and owner != instance.organization:
                 # give the new owner permissions
                 set_owners_permission(owner, instance)
 
