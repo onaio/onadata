@@ -518,6 +518,54 @@ class CreateInstanceTestCase(PyxformTestCase, TestBase):
         self.assertEqual(instance.json[MEDIA_COUNT], instance.media_count)
         self.assertEqual(instance.json[MEDIA_ALL_RECEIVED], instance.media_all_received)
 
+    def test_audit_log_saved(self):
+        """Audit log sent with a submission is kept as an attachment."""
+        md = """
+        | survey |       |       |       |
+        |        | type  | name  | label |
+        |        | audit | audit |       |
+        |        | text  | name  | Name  |
+        """
+        self._create_user_and_login()
+        xform = self._publish_markdown(md, self.user)
+        xml_string = f"""
+        <data id="{xform.id_string}">
+            <name>Bob</name>
+            <meta>
+                <audit>audit.csv</audit>
+                <instanceID>uuid:8f0a4f1c-2a65-4b5e-9a3d-6f1d2c7b9e10</instanceID>
+            </meta>
+        </data>
+        """
+        content = b"event,node,start,end\nform start,,1700000000000,\n"
+        audit_file = InMemoryUploadedFile(
+            BytesIO(content),
+            field_name="audit.csv",
+            name="audit.csv",
+            content_type="text/csv",
+            size=len(content),
+            charset=None,
+        )
+
+        instance = create_instance(
+            self.user.username,
+            BytesIO(xml_string.strip().encode("utf-8")),
+            media_files=[audit_file],
+        )
+
+        instance.refresh_from_db()
+        self.assertEqual(
+            list(
+                instance.attachments.filter(deleted_at__isnull=True).values_list(
+                    "name", flat=True
+                )
+            ),
+            ["audit.csv"],
+        )
+        self.assertEqual(instance.json[TOTAL_MEDIA], 1)
+        self.assertEqual(instance.json[MEDIA_COUNT], 1)
+        self.assertTrue(instance.json[MEDIA_ALL_RECEIVED])
+
     def test_check_encryption_status(self):
         """
         Test that the encryption status of a submission is checked and

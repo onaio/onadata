@@ -50,6 +50,45 @@ by the ID of a registration form (XForm) that creates entities in it.
     python manage.py restore_entity_list --contributor xform_id
 
 
+Recover deleted attachments
+---------------------------
+
+Restores soft deleted attachments that a form's submissions still refer to.
+
+For each file a submission refers to that has no attachment present, the most
+recently deleted attachment with that file name is restored. Files that already
+have an attachment present are left as they are, and attachments of deleted
+submissions are not restored.
+
+Usage
+^^^^^
+
+.. code-block:: bash
+
+    python manage.py recover_deleted_attachments --form <id> [--name <file_name>]
+
+Options
+^^^^^^^
+
+- ``--form``: Integer ID of the form whose submissions to recover attachments for. Required.
+- ``--name``: Only recover attachments with this file name.
+
+Examples
+^^^^^^^^
+
+Recover all missing attachments of a form:
+
+.. code-block:: bash
+
+    python manage.py recover_deleted_attachments --form 123
+
+Recover only the audit logs of a form:
+
+.. code-block:: bash
+
+    python manage.py recover_deleted_attachments --form 123 --name audit.csv
+
+
 Soft delete user
 ----------------
 
