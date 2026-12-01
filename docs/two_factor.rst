@@ -309,8 +309,9 @@ Audience                       Action
 ``rotate-org-key``             ``POST /api/v1/orgs/{org}/rotate-key``
 ``change-username``            a change to ``username`` on ``/api/v1/profiles/{username}``
 ``change-webhook``             a new webhook on ``/api/v1/restservices``, or a change
-                               to the place where a webhook sends; a change to the
-                               ``textit`` settings of a form on ``/api/v1/metadata``
+                               to the place where a webhook sends; a change or a
+                               deletion on ``/api/v1/metadata`` that changes the
+                               ``textit`` settings that apply to a form
 ``share-form-admin``           a share of a form with the owner or manager role
                                through ``/api/v1/forms/{pk}/share``; a write of the
                                ``xform_meta_perms`` of a form on ``/api/v1/metadata``,
@@ -321,7 +322,9 @@ Audience                       Action
                                managers of the form, unless ``transfer-project``
                                covers the move
 ``share-project-admin``        a share of a project with the owner or manager role
-                               through ``/api/v1/projects/{pk}/share``
+                               through ``/api/v1/projects/{pk}/share``, unless each
+                               user already has that role by a direct grant on the
+                               project, its forms and its entity lists
 ``invite-project-admin``       an invitation to a project as owner or manager
                                through ``/api/v1/projects/{pk}/invitations``
 ``share-team-admin``           a share of a project with a team as owner or manager
