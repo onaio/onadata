@@ -10,7 +10,8 @@ active. Removing the gate then fails that test too.
 import json
 from unittest.mock import patch
 
-from django.test.utils import override_settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext, override_settings
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
 from oidc.stepup_grants import issue_grant, spend_grant
@@ -634,6 +635,27 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self._reload()
         self.assertFalse(self.project.shared)
         self.assertFalse(self.xform.shared_data)
+
+    def test_the_gate_reads_the_locked_row_not_the_loaded_copy(self):
+        """A change can commit after the view loads the project. The gate
+        and the save use the row as it is once locked."""
+        stale = Project.objects.get(pk=self.project.pk)
+        Project.objects.filter(pk=self.project.pk).update(shared=True)
+        self.assertFalse(stale.shared)
+
+        with (
+            patch.object(ProjectViewSet, "get_object", return_value=stale),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            response = self._patch({"name": "renamed"})
+
+        self.assert_challenged(response)
+        self.assertTrue(
+            any("FOR UPDATE" in query["sql"] for query in queries.captured_queries)
+        )
+        self._reload()
+        self.assertEqual(self.project.name, "demo")
+        self.assertTrue(self.project.shared)
 
     def test_an_invalid_update_keeps_the_grant(self):
         """Validation comes first, so a blank name does not spend it."""
