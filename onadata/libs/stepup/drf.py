@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Viewset mixin turning a policy decision into a step-up challenge."""
 
+from django.db import transaction
+
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -15,6 +17,15 @@ from onadata.libs.stepup.gate import (
     change_refusal,
     refusal_reason,
 )
+
+
+def _locked(instance):
+    """``instance``, locked and read again from its row."""
+    # pylint: disable=protected-access
+    instance.refresh_from_db(
+        from_queryset=type(instance)._base_manager.select_for_update()
+    )
+    return instance
 
 
 class RequiresStepUp:
@@ -83,15 +94,22 @@ class RequiresStepUp:
         ``refusal_for(instance, validated_data)`` returns None to proceed or a
         Response to answer instead. Validating first means a request the write
         would reject is answered 400 before any grant is spent.
+
+        The row stays locked from the gate decision to the end of the save. A
+        concurrent change, such as an unpublish, cannot come between them, and
+        the save cannot write back a value that the gate did not see.
         """
         # pylint: disable=no-member
-        instance = self.get_object()
-        serializer = self.get_serializer(instance, data=request.data, partial=partial)
-        serializer.is_valid(raise_exception=True)
-        refusal = refusal_for(instance, serializer.validated_data)
-        if refusal is not None:
-            return refusal
-        self.perform_update(serializer)
+        with transaction.atomic():
+            instance = _locked(self.get_object())
+            serializer = self.get_serializer(
+                instance, data=request.data, partial=partial
+            )
+            serializer.is_valid(raise_exception=True)
+            refusal = refusal_for(instance, serializer.validated_data)
+            if refusal is not None:
+                return refusal
+            self.perform_update(serializer)
         if getattr(instance, "_prefetched_objects_cache", None):
             # The update can change relations the queryset prefetched.
             # pylint: disable=protected-access
