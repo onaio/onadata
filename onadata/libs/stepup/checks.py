@@ -6,6 +6,8 @@ from collections.abc import Collection
 from django.conf import settings
 from django.core.checks import Error as CheckError
 from django.core.checks import Warning as CheckWarning
+from django.core.checks import run_checks
+from django.core.exceptions import ImproperlyConfigured
 
 from oidc.stepup import (
     find_step_up_auth_server,
@@ -28,6 +30,27 @@ from onadata.libs.stepup.policy import (
     no_factor_policy,
     step_up_setting,
 )
+
+#: The tag of the step-up checks, so a caller can run only these.
+STEP_UP_CHECK_TAG = "step_up"
+
+
+def require_valid_step_up_settings():
+    """Raise ``ImproperlyConfigured`` if a step-up check reports an error.
+
+    A WSGI server loads Django but does not run the system checks. Call this
+    after the WSGI application loads, so that a server whose ``STEP_UP``
+    leaves an action ungated does not start.
+    """
+    errors = [
+        message
+        for message in run_checks(tags=[STEP_UP_CHECK_TAG])
+        if message.is_serious() and not message.is_silenced()
+    ]
+    if errors:
+        raise ImproperlyConfigured(
+            "Step-up is misconfigured:\n" + "\n".join(map(str, errors))
+        )
 
 
 def _malformation(config):
