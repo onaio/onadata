@@ -17,6 +17,9 @@ from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixi
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.last_modified_mixin import LastModifiedMixin
 from onadata.libs.serializers.restservices_serializer import RestServiceSerializer
+from onadata.libs.serializers.textit_serializer import (
+    DESTINATION_FIELDS as TEXTIT_DESTINATION_FIELDS,
+)
 from onadata.libs.serializers.textit_serializer import TextItSerializer
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.policy import GATE_CHANGE_WEBHOOK
@@ -28,10 +31,6 @@ BaseViewset = get_baseviewset_class()
 #: Fields that set which form's data a service sends, in what format, and to
 #: what URL.
 DESTINATION_FIELDS = ("xform", "name", "service_url")
-
-#: A TextIt service sends to these instead. They live in MetaData, not on the
-#: row, so any write to one is gated without comparing it to a stored value.
-TEXTIT_DESTINATION_FIELDS = ("auth_token", "flow_uuid", "contacts")
 
 
 def get_serializer_class(name):
@@ -55,6 +54,8 @@ def _changes_destination(instance, validated_data) -> bool:
     ):
         return True
     if instance.name == TEXTIT:
+        # The TextIt fields are not on the row, so any write to one is gated
+        # without a comparison to a stored value.
         return any(field in validated_data for field in TEXTIT_DESTINATION_FIELDS)
     return False
 
