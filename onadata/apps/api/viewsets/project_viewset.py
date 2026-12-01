@@ -295,10 +295,16 @@ class ProjectViewSet(
 
     def _admin_roles_granted(self, role_name):
         """``(object, role)`` for each owner or manager role sharing the
-        project as ``role_name`` hands out, on the project or on its forms."""
+        project as ``role_name`` hands out, on the project, its forms or its
+        entity lists."""
         role = admin_role(role_name)
-        on_project = [(self.object, role)] if role else []
-        return on_project + admin_roles_granted(self.object.xform_set.all(), role_name)
+        outright = (
+            [(self.object, role)]
+            + [(entity_list, role) for entity_list in self.object.entity_lists.all()]
+            if role
+            else []
+        )
+        return outright + admin_roles_granted(self.object.xform_set.all(), role_name)
 
     def _share_admin_refusal(self, request, validated_data):
         """Refuse appointing a project owner or manager without a grant.
