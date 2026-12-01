@@ -4,6 +4,8 @@ Tests for the step-up gates on form metadata that grants roles, publishes a
 form, or says where TextIt posts submissions.
 """
 
+from django.contrib.contenttypes.models import ContentType
+
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
 )
@@ -14,6 +16,7 @@ from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
     gating,
 )
 from onadata.apps.api.viewsets.metadata_viewset import MetaDataViewSet
+from onadata.apps.logger.models import XForm
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import (
     EditorMinorRole,
@@ -60,6 +63,11 @@ class MetaDataGateTestCase(GateTestCase):
             data={"xform": self.xform.pk, **data},
             **{**self.extra, **(headers or {})},
         )
+        return view(request, pk=metadata.pk)
+
+    def _destroy(self, metadata, headers=None):
+        view = MetaDataViewSet.as_view({"delete": "destroy"})
+        request = self.factory.delete("/", **{**self.extra, **(headers or {})})
         return view(request, pk=metadata.pk)
 
 
@@ -265,6 +273,74 @@ class TestPublicLinkGate(MetaDataGateTestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(MetaData.public_link(self.xform))
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestHiddenPublicLinkGate(MetaDataGateTestCase):
+    """A form can have more than one public link row. The reader takes the
+    first in primary key order, so an off row can hide an on row."""
+
+    audience = GATE_PUBLISH_DATA
+
+    def setUp(self):
+        super().setUp()
+        content_type = ContentType.objects.get_for_model(XForm)
+        self.hiding, self.hidden = (
+            MetaData.objects.create(
+                content_type=content_type,
+                object_id=self.xform.pk,
+                data_type="public_link",
+                data_value=value,
+            )
+            for value in ("False", "True")
+        )
+        self.assertLess(self.hiding.pk, self.hidden.pk)
+        self.assertFalse(MetaData.public_link(self.xform))
+
+    def test_retyping_the_hiding_row_is_challenged(self):
+        response = self._update(
+            self.hiding, {"data_type": "data_license", "data_value": "CC-BY"}
+        )
+
+        self.assert_challenged(response)
+        self.hiding.refresh_from_db()
+        self.assertEqual(self.hiding.data_type, "public_link")
+        self.assertFalse(MetaData.public_link(self.xform))
+
+    def test_deleting_the_hiding_row_is_challenged(self):
+        response = self._destroy(self.hiding)
+
+        self.assert_challenged(response)
+        self.assertTrue(MetaData.objects.filter(pk=self.hiding.pk).exists())
+        self.assertFalse(MetaData.public_link(self.xform))
+
+    def test_a_grant_lets_the_hiding_row_go(self):
+        grant = self._grant()
+
+        response = self._destroy(self.hiding, self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 204)
+        self.assertTrue(MetaData.public_link(self.xform))
+        self.assert_spent(grant)
+
+    def test_deleting_the_hidden_row_is_not_challenged(self):
+        self.assert_challenged(self._destroy(self.hiding))
+
+        response = self._destroy(self.hidden)
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(MetaData.objects.filter(pk=self.hidden.pk).exists())
+        self.assertFalse(MetaData.public_link(self.xform))
+
+    def test_retyping_the_hidden_row_is_not_challenged(self):
+        self.assert_challenged(self._destroy(self.hiding))
+
+        response = self._update(
+            self.hidden, {"data_type": "data_license", "data_value": "CC-BY"}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(MetaData.public_link(self.xform))
 
 
 @gating(GATE_CHANGE_WEBHOOK)

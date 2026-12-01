@@ -4,14 +4,13 @@ The /api/v1/metadata API implementation.
 
 List, Create, Update, Delete MetaData objects.
 """
-from rest_framework import renderers
-from rest_framework import viewsets
+from rest_framework import renderers, status, viewsets
 from rest_framework.response import Response
 
 from onadata.apps.api.permissions import MetaDataObjectPermissions
 from onadata.apps.api.tools import get_media_file_response
 from onadata.apps.logger.models import XForm
-from onadata.apps.main.models.meta_data import MetaData
+from onadata.apps.main.models.meta_data import MetaData, type_for_form
 from onadata.libs.serializers.metadata_serializer import MetaDataSerializer
 from onadata.libs import filters
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
@@ -74,10 +73,52 @@ def _turns_on_public_link(content_object, data_value):
     return _is_true(data_value) and not MetaData.public_link(content_object)
 
 
+def _public_link_after(row, data_type=None, data_value=None):
+    """Whether the public link of the form of ``row`` is on once ``row`` holds
+    ``data_type`` and ``data_value``. With no ``data_type``, ``row`` is gone.
+
+    The reader takes the first public link row in primary key order, so one
+    row can hide the others."""
+    others = dict(
+        type_for_form(row.content_object, PUBLIC_LINK)
+        .exclude(pk=row.pk)
+        .values_list("pk", "data_value")
+    )
+    rows = {**others, **({row.pk: data_value} if data_type == PUBLIC_LINK else {})}
+    return bool(rows) and _is_true(rows[min(rows)])
+
+
+def _change_turns_on_public_link(row, data_type=None, data_value=None):
+    """Whether a change to ``row``, or its removal, turns on the public link of
+    its form."""
+    if PUBLIC_LINK not in (row.data_type, data_type) or row.content_object is None:
+        return False
+    return _public_link_after(row, data_type, data_value) and not (
+        MetaData.public_link(row.content_object)
+    )
+
+
 def _changes_textit(content_object, data_value):
     """The TextIt settings carry the token and contacts a form's TextIt
     service posts submissions with."""
     return MetaData.textit(content_object) != data_value
+
+
+def _write_changes(content_object, data_type, data_value, turns_on_public_link):
+    """The ``(action, changed)`` pairs of a write of ``data_value`` as
+    ``data_type`` on ``content_object``."""
+    return (
+        (
+            GATE_SHARE_FORM_ADMIN,
+            lambda: data_type == XFORM_META_PERMS
+            and _introduces_admin_meta_perms(content_object, data_value),
+        ),
+        (GATE_PUBLISH_DATA, turns_on_public_link),
+        (
+            GATE_CHANGE_WEBHOOK,
+            data_type == TEXTIT and _changes_textit(content_object, data_value),
+        ),
+    )
 
 
 # pylint: disable=too-many-ancestors
@@ -104,55 +145,58 @@ class MetaDataViewSet(
     )
     serializer_class = MetaDataSerializer
 
-    def _change_refusal(self, request, content_object, data_type, data_value):
-        """Refuse the gated change writing ``data_value`` as ``data_type`` on
-        ``content_object`` would make, or None."""
-        return self.gated_change_refusal(
-            request,
-            (
-                (
-                    GATE_SHARE_FORM_ADMIN,
-                    lambda: data_type == XFORM_META_PERMS
-                    and _introduces_admin_meta_perms(content_object, data_value),
-                ),
-                (
-                    GATE_PUBLISH_DATA,
-                    data_type == PUBLIC_LINK
+    def create(self, request, *args, **kwargs):
+        def refusal_for(data):
+            content_object = self.get_serializer().get_content_object(data)
+            data_type = data.get("data_type")
+            data_value = data.get("data_value")
+            return self.gated_change_refusal(
+                request,
+                _write_changes(
+                    content_object,
+                    data_type,
+                    data_value,
+                    lambda: data_type == PUBLIC_LINK
                     and _turns_on_public_link(content_object, data_value),
                 ),
-                (
-                    GATE_CHANGE_WEBHOOK,
-                    data_type == TEXTIT and _changes_textit(content_object, data_value),
-                ),
-            ),
-        )
+            )
 
-    def create(self, request, *args, **kwargs):
-        return self.gated_create(
-            request,
-            lambda data: self._change_refusal(
-                request,
-                self.get_serializer().get_content_object(data),
-                data.get("data_type"),
-                data.get("data_value"),
-            ),
-        )
+        return self.gated_create(request, refusal_for)
 
     def update(self, request, *args, **kwargs):
         """An update can change the type as well as the value, so the gates
         read what the row will hold afterwards."""
 
         def refusal_for(instance, validated_data):
-            return self._change_refusal(
+            data_type = validated_data.get("data_type", instance.data_type)
+            data_value = validated_data.get("data_value", instance.data_value)
+            return self.gated_change_refusal(
                 request,
-                instance.content_object,
-                validated_data.get("data_type", instance.data_type),
-                validated_data.get("data_value", instance.data_value),
+                _write_changes(
+                    instance.content_object,
+                    data_type,
+                    data_value,
+                    lambda: _change_turns_on_public_link(
+                        instance, data_type, data_value
+                    ),
+                ),
             )
 
         return self.gated_update(
             request, refusal_for, partial=kwargs.pop("partial", False)
         )
+
+    def destroy(self, request, *args, **kwargs):
+        """A removed row can uncover another public link row of the form."""
+        instance = self.get_object()
+        refusal = self.gated_change_refusal(
+            request,
+            ((GATE_PUBLISH_DATA, lambda: _change_turns_on_public_link(instance)),),
+        )
+        if refusal is not None:
+            return refusal
+        self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def retrieve(self, request, *args, **kwargs):
         # pylint: disable=attribute-defined-outside-init
