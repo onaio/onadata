@@ -519,6 +519,10 @@ all results.
 -  ``stepup.E002`` (error). ``STEP_UP["ACTIONS"]`` names an action that no
    gate checks, in either mode. A misspelt action leaves the intended action
    ungated.
+-  ``stepup.E003`` (error). In local mode with ``skip_gate``, organisation
+   actions are gated, but ``org-two-factor-policy`` is not. Thus, a user can
+   clear the two-factor requirement of an organisation without a second
+   factor.
 -  ``stepup.W001``. Actions are gated, but ``skip_gate`` lets users with no
    factor through.
 -  ``stepup.W003``. ``STEP_UP["MODE"]`` is not ``local`` or ``federated``.
@@ -539,9 +543,6 @@ all results.
 -  ``stepup.W009``. ``authorize-oauth-app`` is gated, but the OAuth pages
    cannot run a challenge. Thus, they refuse each approval that the gate
    challenges.
--  ``stepup.W010``. Organisation actions are gated, but
-   ``org-two-factor-policy`` is not. Thus, a user can clear the two-factor
-   requirement of an organisation without a second factor.
 
 Sign in
 -------

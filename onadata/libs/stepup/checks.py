@@ -287,7 +287,8 @@ def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
 def check_org_two_factor_policy_is_gated(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
     """An organisation's two-factor requirement is unprotected unless
-    changing it is gated: an owner with no factor could clear it.
+    changing it is gated: an owner with no factor could clear it, and then
+    do each action it protects.
 
     Organisation requirements only apply in local mode under ``skip_gate``."""
     gated = gated_actions()
@@ -299,11 +300,11 @@ def check_org_two_factor_policy_is_gated(app_configs=None, **kwargs):
     ):
         return []
     return [
-        CheckWarning(
+        CheckError(
             "Organisation actions are gated, but changing an organisation's "
             "two-factor requirement is not, so a member it binds can clear it "
             "without a second factor.",
             hint=f"Add {GATE_ORG_TWO_FACTOR_POLICY!r} to STEP_UP['ACTIONS'].",
-            id="stepup.W010",
+            id="stepup.E003",
         )
     ]

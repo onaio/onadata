@@ -375,13 +375,28 @@ class TestOAuthApprovalCanStepUp(SimpleTestCase):
 
 class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
     """An organisation's two-factor requirement guards itself only when
-    changing it is gated."""
+    changing it is gated, so a configuration without that gate is an error."""
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
-    def test_gating_org_actions_without_the_policy_is_reported(self):
-        self.assertEqual(
-            [w.id for w in check_org_two_factor_policy_is_gated()], ["stepup.W010"]
-        )
+    def test_gating_org_actions_without_the_policy_is_an_error(self):
+        errors = check_org_two_factor_policy_is_gated()
+
+        self.assertEqual([e.id for e in errors], ["stepup.E003"])
+        self.assertTrue(errors[0].is_serious())
+
+    @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
+    def test_gating_org_actions_without_the_policy_stops_the_start(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "stepup.E003"):
+            require_valid_step_up_settings()
+
+    @override_settings(
+        STEP_UP={
+            "ACTIONS": ["publish-data", "org-two-factor-policy"],
+            "MODE": "local",
+        }
+    )
+    def test_gating_the_policy_too_lets_the_server_start(self):
+        require_valid_step_up_settings()
 
     @override_settings(
         STEP_UP={
@@ -398,10 +413,10 @@ class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
         self.assertEqual(check_org_two_factor_policy_is_gated(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
-    def test_the_warning_names_the_missing_action(self):
-        (warning,) = check_org_two_factor_policy_is_gated()
+    def test_the_error_names_the_missing_action(self):
+        (error,) = check_org_two_factor_policy_is_gated()
 
-        self.assertIn("org-two-factor-policy", warning.hint)
+        self.assertIn("org-two-factor-policy", error.hint)
 
     @override_settings(
         STEP_UP={
