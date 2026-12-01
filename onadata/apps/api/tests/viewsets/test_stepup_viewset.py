@@ -95,6 +95,42 @@ class TestStepUpViewSet(TestAbstractViewSet):
         )
 
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
+    def test_start_answers_a_browser_accept_header_with_json(self):
+        """An HTML body would not carry the URL."""
+        self.client.force_login(self.user)
+        with patch(
+            "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
+            return_value=("https://idp.test/authorize?acr_values=mfa", "state-1"),
+        ):
+            response = self.client.get(
+                reverse("stepup-start"),
+                {"audience": "require-auth-toggle"},
+                HTTP_ACCEPT="text/html,*/*;q=0.8",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["authorizationUrl"],
+            "https://idp.test/authorize?acr_values=mfa",
+        )
+
+    @override_settings(STEP_UP=STEP_UP_FEDERATED)
+    def test_start_refuses_an_html_only_accept_header(self):
+        self.client.force_login(self.user)
+        with patch(
+            "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
+            return_value=("https://idp.test/authorize?acr_values=mfa", "state-1"),
+        ):
+            response = self.client.get(
+                reverse("stepup-start"),
+                {"audience": "require-auth-toggle"},
+                HTTP_ACCEPT="text/html",
+            )
+
+        self.assertEqual(response.status_code, 406)
+        self.assertEqual(response["Content-Type"], "application/json")
+
+    @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_start_reports_a_deployment_with_nowhere_to_send_the_user(self):
         """A server without its endpoints is a deployment fault, not the
         user's. It must not end in a traceback."""
@@ -156,6 +192,18 @@ class TestStepUpViewSet(TestAbstractViewSet):
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_callback_rejects_a_request_with_no_code_or_state(self):
         response = self._callback(code="", state="")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"], "invalid_request")
+
+    @override_settings(STEP_UP=STEP_UP_FEDERATED)
+    def test_callback_rejects_a_json_body_that_is_not_an_object(self):
+        view = StepUpViewSet.as_view({"post": "callback"})
+        request = self.factory.post(
+            "/", ["code", "state"], format="json", **self.extra
+        )
+
+        response = view(request)
+
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["error"], "invalid_request")
 

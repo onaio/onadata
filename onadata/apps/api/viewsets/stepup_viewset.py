@@ -2,6 +2,7 @@
 """Where the identity provider returns after a step-up."""
 
 import logging
+from collections.abc import Mapping
 
 from oidc.stepup_grants import issue_grant
 from oidc.stepup_viewsets import StepUpCallbackMixin
@@ -54,7 +55,12 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         response["Cache-Control"] = "no-store"
         return response
 
-    @action(detail=False, methods=["get"], url_path="start")
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="start",
+        renderer_classes=(JSONRenderer,),
+    )
     def start(self, request):
         """Where to send the user to prove a factor for ``audience``.
 
@@ -87,6 +93,9 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         """Verify the provider's answer, and mint a grant only if it
         satisfies the step-up."""
         params = request.query_params if request.method == "GET" else request.data
+        if not isinstance(params, Mapping):
+            # A JSON array or scalar body carries no parameters.
+            params = {}
         code = str(params.get("code", "")).strip()
         state = str(params.get("state", "")).strip()
         auth_server = str(params.get("auth_server", "")).strip() or None
