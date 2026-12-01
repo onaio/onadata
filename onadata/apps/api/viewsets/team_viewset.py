@@ -43,6 +43,7 @@ from onadata.libs.stepup.policy import (
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
+    admin_roles_granted,
     grants_admin_role,
     reapplying_appoints_admins,
     team_reaches_admin_role,
@@ -63,6 +64,20 @@ def _team_holds_role(team, project, role):
         role.has_role(get_perms(team, obj), obj)
         for obj in chain([project], project.xform_set.all())
     )
+
+
+def _share_owners(team, project, role_name, grants_new_admin):
+    """The accounts owning the team, the project, and each form of the project
+    that the share makes someone an owner or manager of."""
+    yield team.organization_id
+    yield project.organization_id
+    xforms = project.xform_set.all()
+    if grants_new_admin:
+        for xform, _role in admin_roles_granted(xforms, role_name):
+            yield xform.user_id
+    for xform in xforms:
+        if reapplying_appoints_admins((xform,)):
+            yield xform.user_id
 
 
 # pylint: disable=too-many-ancestors
@@ -138,7 +153,7 @@ class TeamViewSet(
             return self.check_step_up(
                 request,
                 GATE_SHARE_TEAM_ADMIN,
-                owners=(team.organization_id, project.organization_id),
+                owners=_share_owners(team, project, role_name, grants_new_admin),
             )
         return None
 

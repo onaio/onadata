@@ -20,6 +20,11 @@ def form_owners(xform):
     yield xform.project.organization_id
 
 
+def form_user_ids(xforms):
+    """The accounts owning ``xforms``, a queryset of forms."""
+    return xforms.order_by().values_list("user_id", flat=True).distinct()
+
+
 def content_owners(content_object):
     """The accounts owning a form, project or submission."""
     if isinstance(content_object, XForm):
@@ -28,6 +33,15 @@ def content_owners(content_object):
         yield from project_owners(content_object)
     elif isinstance(content_object, Instance):
         yield from form_owners(content_object.xform)
+
+
+def new_role_owners(granted, users):
+    """The accounts owning each object in ``granted``, ``(object, role)``
+    pairs, that one of ``users`` does not hold the role on yet."""
+    users = list(users)
+    for obj, role in granted:
+        if not all(role.user_has_role(user, obj) for user in users):
+            yield from content_owners(obj)
 
 
 def team_holding_owners(teams):

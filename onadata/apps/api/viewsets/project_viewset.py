@@ -4,6 +4,7 @@ The /projects API endpoint implementation.
 """
 
 import logging
+from itertools import chain
 
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
@@ -57,7 +58,12 @@ from onadata.libs.serializers.xform_serializer import (
 )
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
-from onadata.libs.stepup.owners import form_owners, project_owners
+from onadata.libs.stepup.owners import (
+    form_owners,
+    form_user_ids,
+    new_role_owners,
+    project_owners,
+)
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
@@ -106,9 +112,16 @@ def _transfers(project, validated_data):
 
 
 def _update_owners(project, validated_data):
-    """The project's owner and, for a transfer, the account it moves to."""
+    """The project's owner, the account a transfer moves it to, and the owners
+    of the forms that the save moves or makes public.
+
+    A form can have an owner other than its project's."""
     yield from project_owners(project)
-    yield validated_data.get("organization")
+    if _transfers(project, validated_data):
+        yield validated_data["organization"]
+        yield from form_user_ids(project.xform_set.filter(deleted_at__isnull=True))
+    if validated_data.get("shared", project.shared):
+        yield from form_user_ids(project.xform_set.filter(shared=False))
 
 
 def _form_move_owners(xform, project):
@@ -336,13 +349,17 @@ class ProjectViewSet(
         granted = self._admin_roles_granted(validated_data["role"])
         if not granted:
             return None
-        targets = User.objects.filter(
-            username__in=validated_data["username"].split(",")
+        targets = list(
+            User.objects.filter(username__in=validated_data["username"].split(","))
         )
         if all(holds_roles(user, granted) for user in targets):
             return None
         return self.check_step_up(
-            request, GATE_SHARE_PROJECT_ADMIN, owners=project_owners(self.object)
+            request,
+            GATE_SHARE_PROJECT_ADMIN,
+            owners=chain(
+                project_owners(self.object), new_role_owners(granted, targets)
+            ),
         )
 
     @action(methods=["PUT"], detail=True)
