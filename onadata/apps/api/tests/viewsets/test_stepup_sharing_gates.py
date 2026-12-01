@@ -14,9 +14,12 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
+from guardian.shortcuts import get_user_perms
 from oidc.stepup_grants import issue_grant, spend_grant
 
+from onadata.apps.api.models.organization_profile import create_organization_team
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
+from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.apps.logger.models import Project, ProjectInvitation, XForm
@@ -168,6 +171,22 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
 
         self.assertEqual(response.status_code, 204)
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.project))
+
+    def test_a_role_held_only_through_a_team_is_challenged(self):
+        """The share writes a direct grant, which stays after the user leaves
+        the team."""
+        self._org_create()
+        team = create_organization_team(self.organization, "project managers")
+        ManagerRole.add(team, self.project)
+        add_user_to_team(team, self.alice)
+        self.assertTrue(ManagerRole.user_has_role(self.alice, self.project))
+
+        response = self._share("alice", ManagerRole.name)
+
+        self.assert_challenged(response)
+        self.assertFalse(
+            ManagerRole.has_role(get_user_perms(self.alice, self.project), self.project)
+        )
 
     def test_removing_an_admin_is_not_challenged(self):
         ShareProject(self.project, "alice", OwnerRole.name).save()
