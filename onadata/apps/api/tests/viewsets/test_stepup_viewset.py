@@ -47,7 +47,7 @@ SERVERS = {
     }
 }
 
-SATISFYING = {"acr": "gold", "email": "ana@example.org"}
+SATISFYING = {"acr": "gold", "email": "ana@example.org", "email_verified": True}
 
 
 class TestStepUpViewSet(TestAbstractViewSet):
