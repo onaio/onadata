@@ -43,7 +43,7 @@ To do an action that a deployment can gate, do these steps:
      ``/api/v1/stepup/callback``. A browser must open this popup from the
      click of the user, because browsers block a popup from a later response.
      To get the URL before the gated request, call
-     ``GET /api/v1/stepup/start?audience=...``.
+     ``GET /api/v1/stepup/start?audience=...``. It answers only in JSON.
 
 4. Send the same request again with the grant. Put the grant in a ``grant``
    field in the body. If the request has no body, put the grant in the
@@ -337,9 +337,10 @@ Audience                       Action
                                shared with the member make them an owner or manager
 ``publish-data``               a change that makes the data of a form or project
                                public; a move of a private form into a public
-                               project; ``public_link`` turned on for a form on
-                               ``/api/v1/metadata``; a new dataview in a public
-                               project, or a change to the project, columns or
+                               project; a change or a deletion on
+                               ``/api/v1/metadata`` that turns on the
+                               ``public_link`` of a form; a new dataview in a
+                               public project, or a change to the project, columns or
                                query of a dataview there, over a form whose data
                                is not public; a new merged dataset in a public
                                project from such forms; a new link on
@@ -435,7 +436,9 @@ then hide the controls that do not apply::
     }
 
 The startup checks report a step-up configuration that will not work as
-intended:
+intended. A WSGI server does not run the checks. Thus, the WSGI application
+does not load if a step-up check reports an error. ``manage.py check`` shows
+all results.
 
 -  ``stepup.E001`` (error). ``STEP_UP`` is not a dict, or its ``ACTIONS`` is
    not a list of action names. Step-up then gates nothing.
