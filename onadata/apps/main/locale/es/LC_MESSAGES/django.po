@@ -2687,3 +2687,18 @@ msgstr "Las rutas deben ser unicas"
 msgid "There should be a single title"
 msgstr "Solo puede haber un título"
 
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Show"
+msgstr "Mostrar"
+
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Hide"
+msgstr "Ocultar"
+
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Show password"
+msgstr "Mostrar contraseña"
+
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Hide password"
+msgstr "Ocultar contraseña"

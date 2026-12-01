@@ -2689,3 +2689,18 @@ msgstr ""
 msgid "There should be a single title"
 msgstr ""
 
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Show"
+msgstr "Afficher"
+
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Hide"
+msgstr "Masquer"
+
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Show password"
+msgstr "Afficher le mot de passe"
+
+#. The button that shows or hides a password on the sign-in pages.
+msgid "Hide password"
+msgstr "Masquer le mot de passe"
