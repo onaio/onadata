@@ -3,6 +3,15 @@ Changelog for Onadata
 
 ``* represents releases that introduce new migrations``
 
+v5.31.9(2026-12-01)
+--------------------
+- fix: keep audit logs sent with submissions
+  [@kelvin-muchiri]
+  `PR #3362 https://github.com/onaio/onadata/pull/3362`
+- ci: free runner disk space before the Trivy scan
+  [@kelvin-muchiri]
+  `PR #3365 https://github.com/onaio/onadata/pull/3365`
+
 v5.31.8(2026-11-30)
 --------------------
 - feat: add opt-in pagination without counts
