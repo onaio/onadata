@@ -6,7 +6,7 @@ when a gate needs the owners.
 """
 
 from onadata.apps.logger.models import Instance, Project, XForm
-from onadata.libs.stepup.sharing import team_admin_objects
+from onadata.libs.stepup.sharing import holds_roles, team_admin_objects
 
 
 def project_owners(project):
@@ -37,10 +37,11 @@ def content_owners(content_object):
 
 def new_role_owners(granted, users):
     """The accounts owning each object in ``granted``, ``(object, role)``
-    pairs, that one of ``users`` does not hold the role on yet."""
+    pairs, that one of ``users`` does not hold the role on yet by a direct
+    grant, as :func:`holds_roles` counts it."""
     users = list(users)
     for obj, role in granted:
-        if not all(role.user_has_role(user, obj) for user in users):
+        if not all(holds_roles(user, ((obj, role),)) for user in users):
             yield from content_owners(obj)
 
 

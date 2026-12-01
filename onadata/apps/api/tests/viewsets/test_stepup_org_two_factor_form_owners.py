@@ -128,6 +128,16 @@ class TestProjectFormOwners(TeamWiringTestCase):
         self.assertEqual(self._share_project().status_code, 204)
         self.assertTrue(self._alice_manages_the_form())
 
+    def test_a_role_held_only_through_a_team_still_counts_the_form_owner(self):
+        """The share writes a direct grant, so a team role does not make the
+        form's owner irrelevant."""
+        self._require_of(self.other, [])
+        self.assertEqual(self._share_with_team().status_code, 204)
+        self.assertTrue(self._alice_manages_the_form())
+        self._require_of(self.other, [GATE_SHARE_PROJECT_ADMIN])
+
+        self.assert_enrol_required(self._share_project())
+
     def test_sharing_with_a_team_is_refused_when_the_form_owner_requires_it(self):
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
