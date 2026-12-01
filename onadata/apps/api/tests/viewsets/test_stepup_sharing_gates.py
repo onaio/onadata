@@ -22,7 +22,7 @@ from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractVi
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
-from onadata.apps.logger.models import Project, ProjectInvitation, XForm
+from onadata.apps.logger.models import EntityList, Project, ProjectInvitation, XForm
 from onadata.apps.main.models import MetaData
 from onadata.libs.models.share_project import ShareProject
 from onadata.libs.models.share_xform import ShareXForm
@@ -187,6 +187,30 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         self.assertFalse(
             ManagerRole.has_role(get_user_perms(self.alice, self.project), self.project)
         )
+
+    def test_a_role_not_held_on_an_entity_list_is_challenged(self):
+        """The share also grants the role on each entity list of the
+        project, and with it the right to change and delete them."""
+        self._publish_xls_form_to_project()
+        ShareProject(self.project, "alice", ManagerRole.name).save()
+        entity_list = EntityList.objects.create(name="trees", project=self.project)
+        for obj in (self.project, self.xform):
+            self.assertTrue(
+                ManagerRole.has_role(get_user_perms(self.alice, obj), obj)
+            )
+        self.assertFalse(
+            ManagerRole.has_role(get_user_perms(self.alice, entity_list), entity_list)
+        )
+
+        self.assert_challenged(self._share("alice", ManagerRole.name))
+        self.assertFalse(
+            ManagerRole.has_role(get_user_perms(self.alice, entity_list), entity_list)
+        )
+
+        ManagerRole.add(self.alice, entity_list)
+        response = self._share("alice", ManagerRole.name)
+
+        self.assertEqual(response.status_code, 204)
 
     def test_removing_an_admin_is_not_challenged(self):
         ShareProject(self.project, "alice", OwnerRole.name).save()
