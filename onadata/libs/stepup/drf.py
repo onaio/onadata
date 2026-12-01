@@ -19,7 +19,7 @@ from onadata.libs.stepup.gate import (
 )
 
 
-def _locked(instance):
+def locked(instance):
     """``instance``, locked and read again from its row.
 
     Lock through the base manager by primary key, not through the queryset of
@@ -31,6 +31,17 @@ def _locked(instance):
         from_queryset=type(instance)._base_manager.select_for_update()
     )
     return instance
+
+
+def lock_row(model, pk):
+    """Lock the row of ``model`` with primary key ``pk`` until the transaction
+    ends. Read no columns of it."""
+    # pylint: disable=protected-access
+    list(
+        model._base_manager.select_for_update()
+        .filter(pk=pk)
+        .values_list("pk", flat=True)
+    )
 
 
 class RequiresStepUp:
@@ -106,7 +117,7 @@ class RequiresStepUp:
         """
         # pylint: disable=no-member
         with transaction.atomic():
-            instance = _locked(self.get_object())
+            instance = locked(self.get_object())
             serializer = self.get_serializer(
                 instance, data=request.data, partial=partial
             )
