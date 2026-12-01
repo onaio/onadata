@@ -28,6 +28,7 @@ from onadata.libs.serializers.user_profile_serializer import (
     get_audit_values,
     send_profile_updated_message,
 )
+from onadata.libs.stepup.capabilities import onadata_manages_second_factor
 from onadata.libs.stepup.policy import (
     ALL_ORG_ACTIONS,
     ORG_SCOPED_ACTIONS,
@@ -197,14 +198,28 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
 
     def get_two_factor_action_choices(self, obj):  # pylint: disable=unused-argument
         """The actions this deployment gates that an organisation can require
-        two-factor for."""
+        two-factor for. An empty list where OnaData does not own the second
+        factor."""
+        if not onadata_manages_second_factor():
+            return []
         return org_two_factor_action_choices()
 
     def validate_two_factor_required_actions(self, value):
         """Return the actions deduplicated and sorted. Each must be one an
         organisation can require two-factor for, or the list must be exactly
-        ``["all"]``."""
+        ``["all"]``.
+
+        Where OnaData does not own the second factor, the requirement has no
+        effect, so only an empty list is valid. An owner can then still clear
+        a requirement."""
         actions = sorted(set(value))
+        if actions and not onadata_manages_second_factor():
+            raise serializers.ValidationError(
+                _(
+                    "This server does not manage two-factor authentication. An "
+                    "organisation cannot require it here."
+                )
+            )
         if ALL_ORG_ACTIONS in actions and len(actions) > 1:
             raise serializers.ValidationError(
                 _('"%(all)s" cannot be combined with other actions.')

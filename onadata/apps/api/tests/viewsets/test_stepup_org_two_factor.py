@@ -9,6 +9,7 @@ same request going through once the setting is cleared.
 """
 
 from django.core.cache import cache
+from django.test import override_settings
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
 from oidc.stepup_grants import spend_grant
@@ -28,13 +29,17 @@ from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
 )
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.libs.permissions import ManagerRole
+from onadata.libs.stepup.capabilities import account_capabilities
 from onadata.libs.stepup.policy import GATE_ORG_TWO_FACTOR_POLICY
 
 ENROL_REQUIRED = {"error": "enrol_required"}
 
 
+@override_settings(ENABLE_TWO_FACTOR=True)
 class OrgTwoFactorTestCase(TestAbstractViewSet):
-    """``self.user`` owns the ``denoinc`` organisation and has no factor."""
+    """``self.user`` owns the ``denoinc`` organisation and has no factor.
+
+    OnaData manages the second factor here, so the requirement applies."""
 
     def setUp(self):
         super().setUp()
@@ -151,6 +156,86 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
         response = self._get_org()
 
         self.assertEqual(response.data["two_factor_action_choices"], [])
+
+
+REQUIRE_ALL = {"two_factor_required_actions": ["all"]}
+
+NOT_MANAGED_HERE = {
+    "local mode, two-factor off": {
+        "STEP_UP": {"MODE": "local", "ACTIONS": ["publish-data"]},
+        "ENABLE_TWO_FACTOR": False,
+    },
+    "federated mode": {
+        "STEP_UP": {"MODE": "federated", "ACTIONS": ["publish-data"]},
+        "ENABLE_TWO_FACTOR": True,
+    },
+}
+
+
+class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgTwoFactorTestCase):
+    """The requirement has no effect there, so an owner can only clear it.
+
+    The base class makes OnaData manage the factor, and the tests in
+    ``TestTwoFactorRequiredActionsField`` show a requirement saved then."""
+
+    def _each_deployment(self, test):
+        for name, overrides in NOT_MANAGED_HERE.items():
+            with self.subTest(name), override_settings(**overrides):
+                cache.clear()
+                self.assertFalse(account_capabilities()["orgTwoFactorRequirement"])
+                test()
+
+    def test_the_choices_are_empty(self):
+        def test():
+            response = self._get_org()
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["two_factor_action_choices"], [])
+
+        self._each_deployment(test)
+
+    def test_a_requirement_is_rejected(self):
+        def test():
+            response = self._patch_org(
+                {"two_factor_required_actions": ["publish-data"]}
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("two_factor_required_actions", response.data)
+            self.assertEqual(self._required(), [])
+
+        self._each_deployment(test)
+
+    def test_a_requirement_is_rejected_on_create(self):
+        def test():
+            view = OrganizationProfileViewSet.as_view({"post": "create"})
+            request = self.factory.post(
+                "/",
+                data={"org": "acme", "name": "Acme", "email": "", **REQUIRE_ALL},
+                format="json",
+                **self.extra,
+            )
+
+            response = view(request)
+
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("two_factor_required_actions", response.data)
+            self.assertFalse(
+                OrganizationProfile.objects.filter(user__username="acme").exists()
+            )
+
+        self._each_deployment(test)
+
+    def test_an_owner_clears_an_old_requirement(self):
+        def test():
+            self._require(["all"])
+
+            response = self._patch_org({"two_factor_required_actions": []})
+
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(self._required(), [])
+
+        self._each_deployment(test)
 
 
 @gating(GATE_ORG_TWO_FACTOR_POLICY, "require-auth-toggle")

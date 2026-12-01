@@ -28,6 +28,9 @@ class TestTwoFactorDisabled(TestCase):
             with self.subTest(control=control):
                 self.assertFalse(capabilities[control])
 
+    def test_an_organisation_cannot_require_two_factor(self):
+        self.assertFalse(account_capabilities()["orgTwoFactorRequirement"])
+
     def test_changing_a_password_is_unaffected(self):
         """OnaData still owns the password when two-factor is off."""
         self.assertTrue(account_capabilities()["password"]["change"])
@@ -44,6 +47,7 @@ class TestAccountCapabilities(TestCase):
         self.assertEqual(caps["twoFactor"]["managedBy"], "onadata")
         self.assertTrue(caps["twoFactor"]["enroll"])
         self.assertEqual(caps["identityProvider"], "")
+        self.assertTrue(caps["orgTwoFactorRequirement"])
 
     @override_settings(**FEDERATED)
     def test_a_federated_deployment_manages_no_credentials(self):
@@ -58,6 +62,13 @@ class TestAccountCapabilities(TestCase):
         self.assertFalse(caps["twoFactor"]["disable"])
         self.assertFalse(caps["twoFactor"]["recoveryCodes"])
         self.assertEqual(caps["identityProvider"], "")
+        self.assertFalse(caps["orgTwoFactorRequirement"])
+
+    @override_settings(**FEDERATED, ENABLE_TWO_FACTOR=True)
+    def test_an_organisation_cannot_require_two_factor_under_a_provider(self):
+        """The provider checks the factor, so OnaData cannot enforce an
+        organisation's requirement."""
+        self.assertFalse(account_capabilities()["orgTwoFactorRequirement"])
 
     @override_settings(**{**FEDERATED, "STEP_UP_IDP_NAME": "Acme SSO"})
     def test_a_deployment_fronts_a_name_its_users_recognise(self):
