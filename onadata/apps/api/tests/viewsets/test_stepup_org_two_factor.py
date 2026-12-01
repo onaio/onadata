@@ -9,7 +9,9 @@ same request going through once the setting is cleared.
 """
 
 from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
 from oidc.stepup_grants import spend_grant
@@ -236,6 +238,34 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgTwoFactorTestCase):
             self.assertEqual(self._required(), [])
 
         self._each_deployment(test)
+
+
+class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
+    """The save writes the whole row, the policy too. Without a row lock, an
+    edit that loads the profile before another request sets a policy, and
+    saves after it, writes the old policy back."""
+
+    def test_the_row_is_read_for_update_before_the_save(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self._patch_org({"name": "Renamed"})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        statements = [query["sql"] for query in queries.captured_queries]
+        locks = [
+            index
+            for index, sql in enumerate(statements)
+            if sql.startswith("SELECT")
+            and "FOR UPDATE" in sql
+            and '"api_organizationprofile"' in sql
+        ]
+        saves = [
+            index
+            for index, sql in enumerate(statements)
+            if sql.startswith('UPDATE "api_organizationprofile"')
+        ]
+        self.assertTrue(locks, statements)
+        self.assertTrue(saves, statements)
+        self.assertLess(locks[0], saves[0])
 
 
 @gating(GATE_ORG_TWO_FACTOR_POLICY, "require-auth-toggle")
