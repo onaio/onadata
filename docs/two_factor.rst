@@ -451,10 +451,14 @@ them.
 In local mode, the gate then refuses a user with no second factor, with
 **403** and ``"error": "enrol_required"``. This occurs if the action touches a
 project, form, team or setting that such an organisation owns. A transfer
-counts the account that it leaves and the account that it goes to. A team
-change counts the owners of each project and form that the team owns or
-manages. This applies if a user joins a team, if a team moves, or if a team
-gets new members. The roles of the team go with it.
+counts the account that it leaves and the account that it goes to. A form can
+have an owner that is not the owner of its project. Thus, a project change
+also counts the owner of each form that it moves, makes public, or gives a new
+owner or manager role on. A team change counts the owners of each project and
+form that the team owns or manages. This applies if a user joins a team, if a
+team moves, or if a team gets new members. The roles of the team go with it.
+A change to an organisation member counts only the teams that the member is
+not in yet.
 
 If a request makes more than one gated change, the gate refuses the request
 if the organisation requires any of them. Each requirement that is not empty
@@ -462,6 +466,13 @@ also covers ``org-two-factor-policy``. Thus, the members that a requirement
 binds cannot remove it without a factor. The requirement applies only to
 actions that the deployment gates. A user with a factor gets the usual
 challenge. Federated mode does not change.
+
+The requirement applies only if OnaData manages the second factor. That is
+local mode with ``ENABLE_TWO_FACTOR`` on. Then ``GET /api/v1/user/capabilities``
+reports ``"orgTwoFactorRequirement": true``. If it reports ``false``,
+``two_factor_action_choices`` is empty, and the server refuses a list that is
+not empty with **400**. An owner can still send an empty list to remove an old
+requirement.
 
 .. raw:: html
 
@@ -479,8 +490,13 @@ then hide the controls that do not apply::
             "recoveryCodes": true,
             "verify": true
         },
-        "identityProvider": ""
+        "identityProvider": "",
+        "orgTwoFactorRequirement": true
     }
+
+``orgTwoFactorRequirement`` is ``true`` if an organisation can require a
+second factor on this deployment. Show the organisation setting
+``two_factor_required_actions`` only if it is ``true``.
 
 The startup checks report a step-up configuration that will not work as
 intended. A WSGI server does not run the checks. Thus, the WSGI application
