@@ -10,6 +10,7 @@ demand, so it takes the login session alone.
 
 import base64
 import io
+import logging
 from contextlib import suppress
 
 from django.conf import settings
@@ -22,6 +23,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 import qrcode
 from django_otp import devices_for_user
 from oidc.stepup_grants import issue_grant, spend_grant
+from oidc.utils import CacheWriteFailed
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
@@ -46,6 +48,7 @@ from onadata.libs.authentication import (
     get_client_ip,
 )
 from onadata.libs.stepup.capabilities import account_capabilities
+from onadata.libs.stepup.challenge import STEP_UP_UNAVAILABLE
 from onadata.libs.stepup.gate import has_second_factor
 from onadata.libs.stepup.policy import KNOWN_ACTIONS, is_local_mode
 from onadata.libs.utils.field_encryption import encrypt
@@ -55,6 +58,8 @@ from onadata.libs.utils.two_factor import (
     notify_owner,
     record_verification_failure,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Not free-form labels. two_factor matches "default" to decide whether to
 #: ask for a second factor at all; "backup" is this module's own, and only has
@@ -766,6 +771,12 @@ class TOTPViewSet(ViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
         clear_verification_failures(request.user)
-        return Response(
-            {"verified": True, "grant": issue_grant(request.user.pk, audience)}
-        )
+        try:
+            grant = issue_grant(request.user.pk, audience)
+        except CacheWriteFailed:
+            logger.exception("step-up: the cache did not store the grant")
+            return Response(
+                {"error": STEP_UP_UNAVAILABLE},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({"verified": True, "grant": grant})

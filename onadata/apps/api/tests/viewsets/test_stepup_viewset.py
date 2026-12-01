@@ -14,6 +14,7 @@ from django.test.utils import override_settings
 from django.urls import reverse
 
 from oidc.stepup_grants import spend_grant
+from oidc.utils import CacheWriteFailed
 
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.api.viewsets.stepup_viewset import StepUpViewSet
@@ -142,6 +143,19 @@ class TestStepUpViewSet(TestAbstractViewSet):
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.data["error"], "step_up_unavailable")
+
+    @override_settings(STEP_UP=STEP_UP_FEDERATED)
+    def test_start_reports_a_cache_that_did_not_store_the_state(self):
+        """Without the state the callback cannot complete, so the user must
+        not go to the provider. The answer names no detail of the fault."""
+        with patch(
+            "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
+            side_effect=CacheWriteFailed("the cache did not store the state"),
+        ):
+            response = self._start("require-auth-toggle")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data, {"error": "step_up_unavailable"})
 
     @override_settings(
         STEP_UP=STEP_UP_FEDERATED, STEP_UP_POPUP_ORIGIN="https://app.test"
