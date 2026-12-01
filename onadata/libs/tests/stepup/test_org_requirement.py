@@ -2,7 +2,7 @@
 """Tests for an organisation requiring two-factor for its protected actions."""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
@@ -20,6 +20,7 @@ from onadata.libs.stepup.policy import (
     ORG_SCOPED_ACTIONS,
     requires_two_factor,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.tests.stepup.test_drf import _GateHarness
 
 SKIP_GATE = {
@@ -146,6 +147,30 @@ class TestRequiringOrganization(OrgHarness):
         self.assertEqual(consumed, [])
         self.assertIsNone(requiring_organization(owners(), "publish-data"))
         self.assertEqual(consumed, [True])
+
+
+class TestRequirementReadsThePrimary(TransactionTestCase):
+    """A replica that lags the primary can miss a requirement that the
+    organisation has set. This needs a TransactionTestCase, as
+    ``lagging_replica`` does."""
+
+    def test_a_requirement_the_replica_does_not_have_yet_counts(self):
+        creator = get_user_model().objects.create(username="ana")
+        org_user = get_user_model().objects.create(username="denoinc")
+        organization = OrganizationProfile.objects.create(
+            user=org_user, name="Dennis", creator=creator
+        )
+
+        with lagging_replica():
+            OrganizationProfile.objects.filter(pk=organization.pk).update(
+                two_factor_required_actions=["publish-data"]
+            )
+            stale = OrganizationProfile.objects.get(pk=organization.pk)
+            self.assertEqual(stale.two_factor_required_actions, [])
+
+            found = requiring_organization((org_user,), "publish-data")
+
+        self.assertEqual(found, "denoinc")
 
 
 @override_settings(STEP_UP=SKIP_GATE)
