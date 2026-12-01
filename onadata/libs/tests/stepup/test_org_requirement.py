@@ -149,6 +149,64 @@ class TestRequiringOrganization(OrgHarness):
         self.assertEqual(consumed, [True])
 
 
+class TestRequiringOrganizationPerAction(OrgHarness):
+    """Owners given per action count only for that action."""
+
+    def setUp(self):
+        super().setUp()
+        self.other_user = get_user_model().objects.create(username="otherinc")
+        OrganizationProfile.objects.create(
+            user=self.other_user,
+            name="Other",
+            creator=self.user,
+            two_factor_required_actions=["grant-org-admin"],
+        )
+
+    def _owners(self):
+        return {
+            "grant-org-admin": (self.org_user,),
+            "share-team-admin": (self.org_user, self.other_user),
+        }
+
+    def test_an_org_counts_only_for_the_actions_that_touch_it(self):
+        actions = ("grant-org-admin", "share-team-admin")
+        self.assertEqual(
+            requiring_organization((self.org_user, self.other_user), actions),
+            "otherinc",
+        )
+
+        self.assertIsNone(requiring_organization(self._owners(), actions))
+
+    def test_an_org_refuses_an_action_that_touches_it(self):
+        self._require(["grant-org-admin"])
+
+        found = requiring_organization(
+            self._owners(), ("grant-org-admin", "share-team-admin")
+        )
+
+        self.assertEqual(found, "denoinc")
+
+    def test_an_action_missing_from_the_mapping_has_no_owners(self):
+        self._require(["publish-data"])
+
+        self.assertIsNone(requiring_organization(self._owners(), "publish-data"))
+
+    def test_only_the_owners_of_the_actions_asked_for_are_read(self):
+        consumed = []
+
+        def owners():
+            consumed.append(True)
+            yield self.other_user
+
+        found = requiring_organization(
+            {"grant-org-admin": (self.org_user,), "share-team-admin": owners()},
+            "grant-org-admin",
+        )
+
+        self.assertIsNone(found)
+        self.assertEqual(consumed, [])
+
+
 class TestRequirementReadsThePrimary(TransactionTestCase):
     """A replica that lags the primary can miss a requirement that the
     organisation has set. This needs a TransactionTestCase, as

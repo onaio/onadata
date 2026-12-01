@@ -114,6 +114,10 @@ def refusal_reason(request, action: str, owners=(), covers=()):
     touches. An organisation among them can require a second factor for it.
     ``covers`` are ``(action, changed)`` pairs for further changes the same
     grant covers. An organisation requiring any of them refuses too.
+
+    When the changes touch different things, make ``owners`` a mapping from
+    each action to the owners of what that action touches. An organisation
+    then counts only for the actions that touch what it owns.
     """
     if not is_gated(action):
         return None

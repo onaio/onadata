@@ -461,10 +461,15 @@ A change to an organisation member counts only the teams that the member is
 not in yet.
 
 If a request makes more than one gated change, the gate refuses the request
-if the organisation requires any of them. Each requirement that is not empty
-also covers ``org-two-factor-policy``. Thus, the members that a requirement
-binds cannot remove it without a factor. The requirement applies only to
-actions that the deployment gates. A user with a factor gets the usual
+if an organisation requires one of them. For each change, the gate counts
+only the owners of the things that the change touches. For example, a user
+who joins the Owners team becomes an owner of its organisation, and a manager
+of each project that the team manages. Only the organisation of the team
+counts for ``grant-org-admin``. The organisation of the team and the owners
+of those projects count for ``share-team-admin``. Each requirement that is
+not empty also covers ``org-two-factor-policy``. Thus, the members that a
+requirement binds cannot remove it without a factor. The requirement applies
+only to actions that the deployment gates. A user with a factor gets the usual
 challenge. Federated mode does not change.
 
 The requirement applies only if OnaData manages the second factor. That is

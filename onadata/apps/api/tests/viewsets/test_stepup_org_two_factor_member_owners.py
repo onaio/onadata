@@ -2,10 +2,13 @@
 """
 Tests that an organisation member change counts the owners of what it hands
 out, and only those: the holdings of each team the member joins, and each
-project or form the member gets a new owner or manager role on.
+project or form the member gets a new owner or manager role on. Each change
+counts only the owners of what it touches.
 
 ``otherinc`` is the only organisation that can require two-factor here.
 """
+
+import json
 
 from onadata.apps.api.models.organization_profile import (
     get_or_create_organization_owners_team,
@@ -20,6 +23,7 @@ from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.organization_profile_viewset import (
     OrganizationProfileViewSet,
 )
+from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.apps.logger.models import Project, XForm
 from onadata.libs.models.share_team_project import ShareTeamProject
 from onadata.libs.permissions import ManagerRole, OwnerRole
@@ -86,6 +90,63 @@ class TestOwnersTeamJoinAlone(MemberOwnersTestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertTrue(self.organization.is_organization_owner(self.alice))
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.other_project))
+
+    def test_the_managed_projects_org_does_not_count_for_the_org_role(self):
+        """``otherinc`` governs the project role, not the role in
+        ``denoinc``."""
+        self._require_of(self.other, [GATE_GRANT_ORG_ADMIN])
+
+        response = self._add_member(OwnerRole.name)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(self.organization.is_organization_owner(self.alice))
+        self.assertTrue(ManagerRole.user_has_role(self.alice, self.other_project))
+
+
+@gating(GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
+class TestJoiningTheOwnersTeam(MemberOwnersTestCase):
+    """The Owners team of ``denoinc`` manages ``self.other_project``. Joining
+    the team makes ``alice`` an owner of ``denoinc`` and a manager of that
+    project."""
+
+    def setUp(self):
+        super().setUp()
+        self.owners_team = get_or_create_organization_owners_team(self.organization)
+        ShareTeamProject(self.owners_team, self.other_project, ManagerRole.name).save()
+        self.assertTrue(team_reaches_admin_role(self.owners_team))
+        self.assertFalse(self.owners_team.user_set.filter(pk=self.alice.pk).exists())
+
+    def _join(self):
+        view = TeamViewSet.as_view({"post": "members"})
+        request = self.factory.post(
+            "/",
+            data=json.dumps({"username": "alice"}),
+            content_type="application/json",
+            **self.extra,
+        )
+        return view(request, pk=self.owners_team.pk)
+
+    def test_the_managed_projects_org_does_not_count_for_the_org_role(self):
+        self._require_of(self.other, [GATE_GRANT_ORG_ADMIN])
+
+        response = self._join()
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(self.organization.is_organization_owner(self.alice))
+        self.assertTrue(ManagerRole.user_has_role(self.alice, self.other_project))
+
+    def test_the_managed_projects_org_counts_for_the_project_role(self):
+        self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
+
+        self.assert_enrol_required(self._join())
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
+
+    def test_the_teams_org_counts_for_the_org_role(self):
+        self._require_of(self.other, [])
+        self._require([GATE_GRANT_ORG_ADMIN])
+
+        self.assert_enrol_required(self._join())
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
 
 
 @gating(GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)

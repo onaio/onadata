@@ -198,7 +198,8 @@ class OrganizationProfileViewSet(
         every organisation project with them and puts them in the members
         team, and an owner in the Owners team. That can make them an owner or
         manager of a project or form. One grant covers both, under the first
-        audience the deployment gates."""
+        audience the deployment gates. Each change counts only the owners of
+        what it touches."""
         username = validated_data.get("username")
         if validated_data.get("remove") or not username:
             return None
@@ -234,7 +235,7 @@ class OrganizationProfileViewSet(
         if not gated:
             return None
 
-        def owners():
+        def project_and_form_owners():
             yield organization.user_id
             if teams_joined():
                 yield from team_holding_owners(teams_joined())
@@ -243,7 +244,10 @@ class OrganizationProfileViewSet(
         return self.check_step_up(
             request,
             gated[0],
-            owners=owners(),
+            owners={
+                GATE_GRANT_ORG_ADMIN: (organization.user_id,),
+                GATE_SHARE_TEAM_ADMIN: project_and_form_owners(),
+            },
             covers=((action, True) for action in gated[1:]),
         )
 

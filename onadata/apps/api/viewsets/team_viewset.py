@@ -116,7 +116,9 @@ class TeamViewSet(
         of it.
 
         The Owners team is both, and one grant covers it, under the first
-        audience the deployment gates."""
+        audience the deployment gates. Each change counts only the owners of
+        what it touches: the team's organisation for the organisation role,
+        and the owners of the team's projects and forms for the others."""
         if request.method != "POST" or team.user_set.filter(pk=user.pk).exists():
             return None
         gated = changed_gated_actions(
@@ -130,7 +132,10 @@ class TeamViewSet(
         return self.check_step_up(
             request,
             gated[0],
-            owners=team_owners(team),
+            owners={
+                GATE_GRANT_ORG_ADMIN: (team.organization_id,),
+                GATE_SHARE_TEAM_ADMIN: team_owners(team),
+            },
             covers=((action, True) for action in gated[1:]),
         )
 
