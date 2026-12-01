@@ -178,6 +178,16 @@ class TestApprovingAnOAuthApplication(StepUpOAuthTestCase):
         self.assertContains(response, 'name="allow"')
         self.assertFalse(self._codes(application).exists())
 
+    def test_a_head_request_does_not_approve_automatically(self):
+        """Django sends HEAD to the GET handler."""
+        application = self._application(skip_authorization=True)
+        self.assertTrue(application.skip_authorization)
+
+        response = self.client.head(AUTHORIZE_URL, self._authorization(application))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self._codes(application).exists())
+
     def test_a_matching_token_falls_back_to_the_consent_form(self):
         application = self._application()
         AccessToken.objects.create(
@@ -319,6 +329,14 @@ class TestOAuthGateOff(StepUpOAuthTestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertIn("code", _query(response))
+
+    def test_skip_authorization_still_approves_on_head(self):
+        application = self._application(skip_authorization=True)
+
+        response = self.client.head(AUTHORIZE_URL, self._authorization(application))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(self._codes(application).exists())
 
     def test_registering_needs_no_grant(self):
         response = self.client.post(REGISTER_URL, self._registration())

@@ -1893,8 +1893,8 @@ class OnaAuthorizationView(AuthorizationView):
         return context
 
     def get(self, request, *args, **kwargs):
-        """Show the consent form where the toolkit would approve on GET
-        without a grant, through ``skip_authorization`` or
+        """Show the consent form where the toolkit would approve on GET or
+        HEAD without a grant, through ``skip_authorization`` or
         ``approval_prompt=auto``."""
         try:
             return super().get(request, *args, **kwargs)
@@ -1911,7 +1911,7 @@ class OnaAuthorizationView(AuthorizationView):
     def create_authorization_response(self, request, scopes, credentials, allow):
         if (
             allow
-            and request.method == "GET"
+            and request.method in ("GET", "HEAD")
             and refusal_reason(request, GATE_AUTHORIZE_OAUTH_APP) is not None
         ):
             raise _AutoApprovalNeedsStepUp
