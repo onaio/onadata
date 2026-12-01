@@ -61,6 +61,7 @@ from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
 from onadata.libs.stepup.owners import (
     form_owners,
     form_user_ids,
+    granted_owners,
     new_role_owners,
     project_owners,
 )
@@ -442,11 +443,13 @@ class ProjectViewSet(
         """An accepted invitation confers its role, meta permissions
         included, so inviting an owner or manager needs the same factor as
         sharing with one. Pointing an admin invitation at another email invites
-        someone new."""
+        someone new. The person invited has no account yet, so each admin role
+        on a form is new and its owner counts."""
         if not is_gated(GATE_INVITE_PROJECT_ADMIN):
             return None
         role = validated_data["role"]
-        if not grants_admin_role(validated_data["project"].xform_set.all(), role):
+        project = validated_data["project"]
+        if not grants_admin_role(project.xform_set.all(), role):
             return None
         if (
             invitation is not None
@@ -457,7 +460,10 @@ class ProjectViewSet(
         return self.check_step_up(
             request,
             GATE_INVITE_PROJECT_ADMIN,
-            owners=project_owners(validated_data["project"]),
+            owners=chain(
+                project_owners(project),
+                granted_owners(admin_roles_granted(project.xform_set.all(), role)),
+            ),
         )
 
     @action(

@@ -9,6 +9,9 @@ two-factor. Each refusal has a matching test in which the same request goes
 through because ``otherinc`` does not require the action.
 """
 
+import json
+from unittest.mock import patch
+
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_team_wiring import (
     TeamWiringTestCase,
 )
@@ -19,6 +22,7 @@ from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.logger.models import XForm
 from onadata.libs.permissions import ManagerRole
 from onadata.libs.stepup.policy import (
+    GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
     GATE_SHARE_PROJECT_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
@@ -27,6 +31,7 @@ from onadata.libs.stepup.policy import (
 
 
 @gating(
+    GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
     GATE_SHARE_PROJECT_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
@@ -66,6 +71,20 @@ class TestProjectFormOwners(TeamWiringTestCase):
             "share",
             {"role": ManagerRole.name, "project": self.org_project.pk},
         )
+
+    def _invite_a_manager(self):
+        view = ProjectViewSet.as_view({"post": "invitations"})
+        request = self.factory.post(
+            "/",
+            data=json.dumps({"email": "jane@example.com", "role": ManagerRole.name}),
+            content_type="application/json",
+            **self.extra,
+        )
+        with patch(
+            "onadata.libs.serializers.project_invitation_serializer"
+            ".send_project_invitation_email_async.delay"
+        ):
+            return view(request, pk=self.org_project.pk)
 
     def _third_org(self):
         home = self.organization
@@ -149,3 +168,17 @@ class TestProjectFormOwners(TeamWiringTestCase):
 
         self.assertEqual(self._share_with_team().status_code, 204)
         self.assertTrue(self._alice_manages_the_form())
+
+    def test_inviting_a_manager_is_refused_when_the_form_owner_requires_it(self):
+        self._require_of(self.other, [GATE_INVITE_PROJECT_ADMIN])
+
+        self.assert_enrol_required(self._invite_a_manager())
+        self.assertFalse(self.org_project.invitations.exists())
+
+    def test_inviting_a_manager_goes_through_when_not_required(self):
+        self._require_of(self.other, [])
+
+        response = self._invite_a_manager()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.org_project.invitations.get().role, ManagerRole.name)

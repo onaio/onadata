@@ -35,6 +35,13 @@ def content_owners(content_object):
         yield from form_owners(content_object.xform)
 
 
+def granted_owners(granted):
+    """The accounts owning each object in ``granted``, ``(object, role)``
+    pairs."""
+    for obj, _role in granted:
+        yield from content_owners(obj)
+
+
 def new_role_owners(granted, users):
     """The accounts owning each object in ``granted``, ``(object, role)``
     pairs, that one of ``users`` does not hold the role on yet by a direct
