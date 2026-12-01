@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
 from oidc.stepup_grants import issue_grant, spend_grant
 from registration.models import RegistrationProfile
@@ -123,6 +125,43 @@ class TestPrivacyConsentGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 200)
         profile.refresh_from_db()
         self.assertIsNone(eu_consent_record(profile.metadata))
+
+    def test_a_merge_reads_the_locked_row_not_the_loaded_copy(self):
+        """A change can commit after the view loads the profile. The merge
+        checks and writes the row as it is once locked, and writes only the
+        metadata, so it keeps the newer consent record and require_auth."""
+        stale = UserProfile.objects.get(user=self.user)
+        newer_require_auth = not stale.require_auth
+        UserProfile.objects.filter(pk=stale.pk).update(
+            metadata=self._consent(True), require_auth=newer_require_auth
+        )
+        self.assertIsNone(eu_consent_record(stale.metadata))
+
+        with (
+            patch.object(UserProfileViewSet, "get_object", return_value=stale),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            response = self._patch(
+                {"metadata": {"city": "Nairobi"}, "overwrite": "false"}
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        profile = UserProfile.objects.get(pk=stale.pk)
+        self.assertEqual(profile.metadata, {**self._consent(True), "city": "Nairobi"})
+        self.assertEqual(profile.require_auth, newer_require_auth)
+        statements = [query["sql"] for query in queries.captured_queries]
+        self.assertTrue(
+            any(
+                'FROM "main_userprofile"' in sql and "FOR UPDATE" in sql
+                for sql in statements
+            )
+        )
+        updates = [
+            sql for sql in statements if sql.startswith('UPDATE "main_userprofile"')
+        ]
+        self.assertTrue(updates)
+        for update in updates:
+            self.assertNotIn('"require_auth"', update)
 
     def test_a_put_with_overwrite_false_cannot_change_consent_ungated(self):
         """PUT ignores overwrite and writes metadata wholesale. An

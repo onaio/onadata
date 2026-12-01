@@ -10,6 +10,7 @@ from copy import deepcopy
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.validators import ValidationError
+from django.db import transaction
 from django.db.models import Count
 from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.utils import timezone
@@ -44,6 +45,7 @@ from onadata.libs.serializers.monthly_submissions_serializer import (
 )
 from onadata.libs.serializers.user_profile_serializer import UserProfileSerializer
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import locked
 from onadata.libs.stepup.policy import (
     GATE_CHANGE_EMAIL,
     GATE_CHANGE_PASSWORD,
@@ -393,23 +395,26 @@ class UserProfileViewSet(
         """Merge the request's metadata into the stored metadata.
 
         Writes nothing else, so the consent record is the only gated value it
-        can change.
+        can change. The profile row stays locked from the read to the save,
+        so the merge cannot write back stale metadata over a concurrent
+        change.
         """
-        profile = self.get_object()
-        incoming = _parsed_metadata(request.data)
-        if not isinstance(incoming, dict):
-            raise ParseError(_("metadata must be a JSON object."))
-        # The merge matches keys by name anywhere in the tree, so it can change
-        # a nested consent leaf the payload never named. Compare the merged
-        # result for that reason.
-        metadata = _merged_metadata(profile.metadata, incoming)
-        if eu_consent_record(metadata) != _stored_eu_consent(profile):
-            refusal = self.check_step_up(request, GATE_PRIVACY_CONSENT)
-            if refusal is not None:
-                return refusal
+        with transaction.atomic():
+            profile = locked(self.get_object())
+            incoming = _parsed_metadata(request.data)
+            if not isinstance(incoming, dict):
+                raise ParseError(_("metadata must be a JSON object."))
+            # The merge matches keys by name anywhere in the tree, so it can
+            # change a nested consent leaf the payload never named. Compare
+            # the merged result for that reason.
+            metadata = _merged_metadata(profile.metadata, incoming)
+            if eu_consent_record(metadata) != _stored_eu_consent(profile):
+                refusal = self.check_step_up(request, GATE_PRIVACY_CONSENT)
+                if refusal is not None:
+                    return refusal
 
-        profile.metadata = metadata
-        profile.save()
+            profile.metadata = metadata
+            profile.save(update_fields=["metadata", "date_modified"])
         request_username = request.user.username if request.user else ""
         safe_cache_delete(f"{USER_PROFILE_PREFIX}{username}{request_username}")
         return Response(data=profile.metadata, status=status.HTTP_200_OK)
