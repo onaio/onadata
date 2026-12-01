@@ -5,7 +5,7 @@ Each helper is a generator, so the related rows it reads are fetched only
 when a gate needs the owners.
 """
 
-from onadata.apps.logger.models import Instance, Project, XForm
+from onadata.apps.logger.models import DataView, Instance, Project, XForm
 from onadata.libs.stepup.sharing import holds_roles, team_admin_objects
 
 
@@ -23,6 +23,27 @@ def form_owners(xform):
 def form_user_ids(xforms):
     """The accounts owning ``xforms``, a queryset of forms."""
     return xforms.order_by().values_list("user_id", flat=True).distinct()
+
+
+def private_dataview_owners(project):
+    """The accounts owning each form, and its project, that an active dataview
+    in ``project`` reads and whose data is not public.
+
+    Anyone can read a dataview in a public project, so making ``project``
+    public publishes the rows of each such form."""
+    for user_id, organization_id in (
+        DataView.objects.filter(
+            project=project,
+            deleted_at__isnull=True,
+            xform__deleted_at__isnull=True,
+            xform__shared_data=False,
+        )
+        .order_by()
+        .values_list("xform__user_id", "xform__project__organization_id")
+        .distinct()
+    ):
+        yield user_id
+        yield organization_id
 
 
 def content_owners(content_object):

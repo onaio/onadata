@@ -4,9 +4,10 @@ Tests that the project and team gates count the owner of each form that a
 project write makes public, moves, or makes someone an owner or manager of.
 
 A form can have an owner other than its project's. Here ``otherinc`` owns a
-form in a project that ``denoinc`` owns, and only ``otherinc`` can require
-two-factor. Each refusal has a matching test in which the same request goes
-through because ``otherinc`` does not require the action.
+form in a project that ``denoinc`` owns, or a form that a dataview in such a
+project reads, and only ``otherinc`` can require two-factor. Each refusal has
+a matching test in which the same request goes through because ``otherinc``
+does not require the action.
 """
 
 import json
@@ -15,11 +16,15 @@ from unittest.mock import patch
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_team_wiring import (
     TeamWiringTestCase,
 )
-from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import _url
+from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
+    TUTORIAL,
+    OrgWiringTestCase,
+    _url,
+)
 from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import gating
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
-from onadata.apps.logger.models import XForm
+from onadata.apps.logger.models import DataView, XForm
 from onadata.libs.permissions import ManagerRole
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
@@ -182,3 +187,69 @@ class TestProjectFormOwners(TeamWiringTestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.org_project.invitations.get().role, ManagerRole.name)
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestPublicProjectDataViewOwners(OrgWiringTestCase):
+    """A dataview in ``self.org_project`` reads a private form in a project
+    that ``otherinc`` owns. Anyone can read a dataview in a public project.
+    ``denoinc`` requires nothing, so only ``otherinc`` can refuse."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = self._other_org()
+        self._project_create(
+            {"name": "other project", "owner": _url("users", self.other.user.username)}
+        )
+        self._publish_xls_form_to_project(xlsform_path=TUTORIAL)
+        self.assert_org_owns(self.xform.user, self.other)
+        self.assert_org_owns(self.xform.project.organization, self.other)
+        self.assertFalse(self.xform.shared_data)
+        DataView.objects.create(
+            name="filtered",
+            xform=self.xform,
+            project=self.org_project,
+            columns=["name"],
+        )
+        self.assertFalse(self.org_project.shared)
+        self.assertFalse(self.org_project.xform_set.exists())
+        self._require([])
+
+    def _make_public(self):
+        view = ProjectViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch("/", data={"public": True}, **self.extra)
+        return view(request, pk=self.org_project.pk)
+
+    def _project_is_public(self):
+        self.org_project.refresh_from_db()
+        return self.org_project.shared
+
+    def test_publishing_is_refused_when_the_source_org_requires_it(self):
+        self._require_of(self.other, [GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._make_public())
+        self.assertFalse(self._project_is_public())
+
+    def test_publishing_goes_through_when_the_source_org_does_not(self):
+        self._require_of(self.other, [])
+
+        response = self._make_public()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(self._project_is_public())
+
+    def test_the_source_projects_org_counts_for_a_form_it_does_not_own(self):
+        XForm.objects.filter(pk=self.xform.pk).update(user=self.user)
+        self._require_of(self.other, [GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._make_public())
+        self.assertFalse(self._project_is_public())
+
+    def test_a_dataview_over_public_data_does_not_count_its_source(self):
+        XForm.objects.filter(pk=self.xform.pk).update(shared_data=True)
+        self._require_of(self.other, [GATE_PUBLISH_DATA])
+
+        response = self._make_public()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(self._project_is_public())

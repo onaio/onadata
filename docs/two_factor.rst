@@ -454,11 +454,15 @@ project, form, team or setting that such an organisation owns. A transfer
 counts the account that it leaves and the account that it goes to. A form can
 have an owner that is not the owner of its project. Thus, a project change
 also counts the owner of each form that it moves, makes public, or gives a new
-owner or manager role on. A team change counts the owners of each project and
-form that the team owns or manages. This applies if a user joins a team, if a
-team moves, or if a team gets new members. The roles of the team go with it.
-A change to an organisation member counts only the teams that the member is
-not in yet.
+owner or manager role on. A dataview in a public project shows its rows to
+all users. A dataview can read a form in a project of a different account.
+Thus, when a project becomes public, the gate also counts the owner of each
+form that a dataview in the project reads, and the owner of the project of
+that form. This applies only to a form whose data is not public. A team
+change counts the owners of each project and form that the team owns or
+manages. This applies if a user joins a team, if a team moves, or if a team
+gets new members. The roles of the team go with it. A change to an
+organisation member counts only the teams that the member is not in yet.
 
 If a request makes more than one gated change, the gate refuses the request
 if an organisation requires one of them. For each change, the gate counts

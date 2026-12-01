@@ -63,6 +63,7 @@ from onadata.libs.stepup.owners import (
     form_user_ids,
     granted_owners,
     new_role_owners,
+    private_dataview_owners,
     project_owners,
 )
 from onadata.libs.stepup.policy import (
@@ -114,15 +115,18 @@ def _transfers(project, validated_data):
 
 def _update_owners(project, validated_data):
     """The project's owner, the account a transfer moves it to, and the owners
-    of the forms that the save moves or makes public.
+    of the forms whose data the save moves or makes public.
 
-    A form can have an owner other than its project's."""
+    A form can have an owner other than its project's. A dataview in the
+    project can read a form in another account's project."""
     yield from project_owners(project)
     if _transfers(project, validated_data):
         yield validated_data["organization"]
         yield from form_user_ids(project.xform_set.filter(deleted_at__isnull=True))
     if validated_data.get("shared", project.shared):
         yield from form_user_ids(project.xform_set.filter(shared=False))
+        if not project.shared:
+            yield from private_dataview_owners(project)
 
 
 def _form_move_owners(xform, project):
