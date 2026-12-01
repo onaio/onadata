@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from oidc.stepup_grants import issue_grant
 from oidc.stepup_viewsets import StepUpCallbackMixin
+from oidc.utils import CacheWriteFailed
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
@@ -78,9 +79,9 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         auth_server = self.step_up_auth_server()
         try:
             url, _ = start_step_up(auth_server, audience, request.user)
-        except (ValueError, KeyError):
-            # No server carries a STEP_UP block, or the one that does lacks
-            # its endpoints.
+        except (ValueError, KeyError, CacheWriteFailed):
+            # No server carries a STEP_UP block, the one that does lacks its
+            # endpoints, or the cache did not store the state.
             logger.exception("step-up: cannot build an authorization request")
             return Response(
                 {"error": STEP_UP_UNAVAILABLE},

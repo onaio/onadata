@@ -21,6 +21,7 @@ from django.views.debug import SafeExceptionReporterFilter
 from cryptography.fernet import Fernet
 from django_otp.plugins.otp_static.models import StaticDevice
 from oidc.stepup_grants import spend_grant
+from oidc.utils import CacheWriteFailed
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIRequestFactory
 from two_factor.utils import default_device
@@ -724,6 +725,24 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertTrue(
             spend_grant(self.user.pk, GATE_REQUIRE_AUTH, response.data["grant"])
         )
+
+    def test_verify_reports_a_cache_that_did_not_store_the_grant(self):
+        """A grant that the cache did not store fails on its first use. The
+        answer says so, and names no detail of the fault."""
+        device = self._enroll()
+
+        with (
+            next_totp_window(),
+            patch(
+                "onadata.apps.api.viewsets.totp_viewset.issue_grant",
+                side_effect=CacheWriteFailed("the cache did not store the grant"),
+            ) as issue,
+        ):
+            response = self._verify({"code": current_code(device.key)})
+
+        issue.assert_called_once_with(self.user.pk, "disable")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data, {"error": "step_up_unavailable"})
 
     def test_verify_refuses_an_audience_the_deployment_does_not_know(self):
         """Omitted and mistyped are the same refusal, and neither costs a code.
