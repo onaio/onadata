@@ -1,8 +1,11 @@
 """Tests for module onadata.libs.stepup.checks"""
 
+from django.core.checks import run_checks
+from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
 
 from onadata.libs.stepup.checks import (
+    STEP_UP_CHECK_TAG,
     check_federated_step_up_binds_by_email,
     check_federated_step_up_gates_email,
     check_oauth_approval_can_step_up,
@@ -13,6 +16,7 @@ from onadata.libs.stepup.checks import (
     check_step_up_mode_is_known,
     check_step_up_no_factor_policy_is_known,
     check_step_up_not_silently_bypassable,
+    require_valid_step_up_settings,
 )
 
 ALL_CHECKS = (
@@ -27,6 +31,40 @@ ALL_CHECKS = (
     check_step_up_no_factor_policy_is_known,
     check_step_up_not_silently_bypassable,
 )
+
+
+class TestRequireValidStepUpSettings(SimpleTestCase):
+    """The WSGI module calls this, because a WSGI server runs no checks."""
+
+    @override_settings(STEP_UP={"ACTIONS": ["change-emial"], "MODE": "local"})
+    def test_an_error_stops_the_start(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "stepup.E002"):
+            require_valid_step_up_settings()
+
+    @override_settings(
+        STEP_UP={"ACTIONS": ["change-emial"], "MODE": "local"},
+        SILENCED_SYSTEM_CHECKS=["stepup.E002"],
+    )
+    def test_a_silenced_error_does_not_stop_the_start(self):
+        require_valid_step_up_settings()
+
+    @override_settings(
+        ENABLE_TWO_FACTOR=True,
+        STEP_UP={
+            "ACTIONS": ["change-email"],
+            "MODE": "local",
+            "NO_FACTOR_POLICY": "skip_gate",
+        },
+    )
+    def test_a_warning_does_not_stop_the_start(self):
+        ids = {message.id for message in run_checks(tags=[STEP_UP_CHECK_TAG])}
+        self.assertIn("stepup.W001", ids)
+
+        require_valid_step_up_settings()
+
+    def test_every_step_up_check_carries_the_tag(self):
+        for check in ALL_CHECKS:
+            self.assertIn(STEP_UP_CHECK_TAG, check.tags, check.__name__)
 
 
 class TestTwoFactorEnabled(SimpleTestCase):
