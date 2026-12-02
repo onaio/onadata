@@ -363,7 +363,7 @@ Audience                       Action
                                ``/o/authorize/``; the approval of a device at
                                ``/o/device-confirm/``; the registration of an
                                application under ``/o/applications/``, or a change
-                               to its redirect URIs or client type
+                               to any of its fields except its name
 ``form-require-auth``          ``require_auth`` turned off on ``/api/v1/forms/{pk}``
 ``disable-form-encryption``    the encryption of a form turned off with
                                ``enable_kms_encryption`` on ``/api/v1/forms/{pk}``

@@ -10,8 +10,9 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
-from django.test.utils import override_settings
+from django.test.utils import CaptureQueriesContext, override_settings
 from django.utils import timezone
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
@@ -106,10 +107,14 @@ class StepUpOAuthTestCase(TestCase):
         }
 
     def _update(self, application, **changes):
+        """Post the update form as rendered, with ``changes``."""
         data = self._registration(
             name=application.name,
             client_id=application.client_id,
+            client_secret=application.client_secret,
+            hash_client_secret=application.hash_client_secret,
             client_type=application.client_type,
+            authorization_grant_type=application.authorization_grant_type,
             redirect_uris=application.redirect_uris,
         )
         return self.client.post(
@@ -300,6 +305,59 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         application.refresh_from_db()
         self.assertEqual(application.redirect_uris, OTHER_REDIRECT_URI)
         self.assertFalse(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
+
+    def test_changing_the_grant_type_without_a_grant_is_refused(self):
+        """Every field but the name decides who gets a credential, or how."""
+        application_model = get_application_model()
+        application = self._application(user=self.user)
+
+        response = self._update(
+            application,
+            authorization_grant_type=application_model.GRANT_CLIENT_CREDENTIALS,
+        )
+
+        self.assertEqual(response.status_code, 403)
+        application.refresh_from_db()
+        self.assertEqual(
+            application.authorization_grant_type,
+            application_model.GRANT_AUTHORIZATION_CODE,
+        )
+
+    def test_changing_the_allowed_origins_without_a_grant_is_refused(self):
+        application = self._application(user=self.user)
+
+        response = self._update(application, allowed_origins="https://evil.test")
+
+        self.assertEqual(response.status_code, 403)
+        application.refresh_from_db()
+        self.assertEqual(application.allowed_origins, "")
+
+    def test_a_new_client_secret_without_a_grant_is_refused(self):
+        application = self._application(user=self.user)
+        secret = application.client_secret
+
+        response = self._update(application, client_secret="a-new-secret-value")
+
+        self.assertEqual(response.status_code, 403)
+        application.refresh_from_db()
+        self.assertEqual(application.client_secret, secret)
+
+    def test_the_update_locks_the_application_before_the_comparison(self):
+        """An edit that echoes the values it read cannot write back over a
+        concurrent change."""
+        application = self._application(user=self.user)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._update(application, name="Renamed application")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            any(
+                "oauth2_provider_application" in query["sql"]
+                and "FOR UPDATE" in query["sql"]
+                for query in queries.captured_queries
+            )
+        )
 
     def test_renaming_is_not_challenged(self):
         application = self._application(user=self.user)

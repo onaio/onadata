@@ -1993,21 +1993,34 @@ class StepUpApplicationRegistration(ApplicationRegistration):
         return super().form_valid(form)
 
 
-def _redirect_target(values):
-    return (values.get("client_type"), (values.get("redirect_uris") or "").split())
+#: The application fields an update may change without a grant. Every other
+#: field decides who receives its codes or tokens, or how it proves itself.
+_UNGATED_APPLICATION_FIELDS = frozenset({"name", "grant"})
 
 
 class StepUpApplicationUpdate(ApplicationUpdate):
-    """Changes an OAuth application's redirect URIs or client type only with
-    a grant. Other edits are not gated."""
+    """Changes an OAuth application only with a grant, unless the change is
+    to its name alone.
+
+    The application row is locked before the form is bound, and the lock
+    holds through the comparison and the save. A concurrent change cannot be
+    written back by an edit that echoes the values it read."""
 
     def get_form_class(self):
         return _with_grant_field(super().get_form_class())
 
+    def get_object(self, queryset=None):
+        application = super().get_object(queryset)
+        if self.request.method == "POST":
+            return locked_for_gates(application)
+        return application
+
+    def post(self, request, *args, **kwargs):
+        with transaction.atomic():
+            return super().post(request, *args, **kwargs)
+
     def form_valid(self, form):
-        # form.instance already holds the posted values, so compare against
-        # form.initial.
-        if _redirect_target(form.initial) != _redirect_target(form.cleaned_data):
+        if set(form.changed_data) - _UNGATED_APPLICATION_FIELDS:
             refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
             if refusal is not None:
                 return refusal
