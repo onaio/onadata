@@ -2013,12 +2013,15 @@ _APPLICATION_LIST_FIELDS = frozenset(
 
 
 def _application_field_changed(form, field):
-    """Whether ``field``, one of ``form.changed_data``, holds a new value."""
-    if field not in _APPLICATION_LIST_FIELDS:
-        return True
-    return (form.initial.get(field) or "").split() != (
-        form.cleaned_data.get(field) or ""
-    ).split()
+    """Whether ``field`` holds a value other than the stored one.
+
+    Not ``form.changed_data``: for a field with a callable default, such as
+    ``client_secret``, that reads the old value from the POST."""
+    stored = form.initial.get(field)
+    posted = form.cleaned_data.get(field)
+    if field in _APPLICATION_LIST_FIELDS:
+        return (stored or "").split() != (posted or "").split()
+    return stored != posted
 
 
 class StepUpApplicationUpdate(ApplicationUpdate):
@@ -2045,7 +2048,7 @@ class StepUpApplicationUpdate(ApplicationUpdate):
     def form_valid(self, form):
         if any(
             _application_field_changed(form, field)
-            for field in set(form.changed_data) - _UNGATED_APPLICATION_FIELDS
+            for field in set(form.fields) - _UNGATED_APPLICATION_FIELDS
         ):
             refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
             if refusal is not None:

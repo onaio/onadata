@@ -376,6 +376,25 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         application.refresh_from_db()
         self.assertEqual(application.client_secret, secret)
 
+    def test_a_posted_initial_secret_does_not_hide_a_new_secret(self):
+        """The gate compares with the stored secret, not the posted initial one."""
+        application = self._application(user=self.user)
+        secret = application.client_secret
+        new_secret = "a-new-secret-value"
+
+        response = self._update(
+            application,
+            client_secret=new_secret,
+            **{
+                "initial-client_id": application.client_id,
+                "initial-client_secret": new_secret,
+            },
+        )
+
+        self.assertEqual(response.status_code, 403)
+        application.refresh_from_db()
+        self.assertEqual(application.client_secret, secret)
+
     def test_the_update_locks_the_application_before_the_comparison(self):
         """An edit that echoes the values it read cannot write back over a
         concurrent change."""
