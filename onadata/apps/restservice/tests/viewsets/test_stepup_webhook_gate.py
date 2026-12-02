@@ -301,6 +301,20 @@ class TestAddServicePageGate(StepUpGateTestCase):
             [SERVICE_URL],
         )
 
+    def test_a_duplicate_service_keeps_the_grant(self):
+        """The same service cannot be added twice, so the grant is not
+        spent on it."""
+        RestService.objects.create(
+            service_url=SERVICE_URL, name="generic_json", xform=self.xform
+        )
+        grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
+
+        response = self._post({"grant": grant})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(RestService.objects.count(), 1)
+        self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))
+
     def test_an_invalid_service_keeps_the_grant(self):
         grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
 

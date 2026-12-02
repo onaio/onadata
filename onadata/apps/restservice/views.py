@@ -19,6 +19,24 @@ from onadata.libs.stepup.policy import GATE_CHANGE_WEBHOOK
 from onadata.libs.utils.viewer_tools import get_form
 
 
+def _save_service(service):
+    """``(status, message, rendered service)`` for saving ``service``."""
+    try:
+        service.save()
+    except IntegrityError:
+        return "fail", _("Service already defined."), None
+    message = _("Successfully added service %(name)s.") % {"name": service.name}
+    rendered = render_to_string(
+        "service.html",
+        {
+            "sv": service,
+            "username": service.xform.user.username,
+            "id_string": service.xform.id_string,
+        },
+    )
+    return "success", message, rendered
+
+
 # pylint: disable=too-many-locals
 @login_required
 def add_service(request, username, id_string):
@@ -33,33 +51,22 @@ def add_service(request, username, id_string):
         form = RestServiceForm(request.POST)
         restservice = None
         if form.is_valid():
-            refusal = refuse_page_action(request, GATE_CHANGE_WEBHOOK)
-            if refusal is not None:
-                return refusal
-            service_name = form.cleaned_data["service_name"]
-            service_url = form.cleaned_data["service_url"]
-            try:
-                service = RestService(
-                    service_url=service_url, name=service_name, xform=xform
-                )
-                service.save()
-            except IntegrityError:
-                message = _("Service already defined.")
-                status = "fail"
+            service = RestService(
+                service_url=form.cleaned_data["service_url"],
+                name=form.cleaned_data["service_name"],
+                xform=xform,
+            )
+            # A duplicate cannot be saved, so refuse it before the gate spends
+            # the grant.
+            if RestService.objects.filter(
+                service_url=service.service_url, name=service.name, xform=xform
+            ).exists():
+                status, message = "fail", _("Service already defined.")
             else:
-                status = "success"
-                message = _("Successfully added service %(name)s.") % {
-                    "name": service_name
-                }
-                service_tpl = render_to_string(
-                    "service.html",
-                    {
-                        "sv": service,
-                        "username": xform.user.username,
-                        "id_string": xform.id_string,
-                    },
-                )
-                restservice = service_tpl
+                refusal = refuse_page_action(request, GATE_CHANGE_WEBHOOK)
+                if refusal is not None:
+                    return refusal
+                status, message, restservice = _save_service(service)
         else:
             status = "fail"
             message = _("Please fill in all required fields")
