@@ -178,7 +178,12 @@ class ShareProjectAsyncTestCase(TestBase):
         ShareProject(self.project, "alice", ManagerRole.name).save()
 
         with lagging_replica():
-            with use_master:
+            # The eager propagate task enters its own use_master; nested, it
+            # leaves this thread pinned to the primary.
+            with use_master, patch(
+                "onadata.libs.models.share_project."
+                "propagate_project_permissions_async"
+            ):
                 ShareProject(self.project, "alice", ReadOnlyRole.name).save()
             self.assertTrue(
                 ManagerRole.has_role(
