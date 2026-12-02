@@ -17,6 +17,7 @@ from oidc.stepup import (
     subject_binding,
 )
 
+from onadata.libs.stepup.capabilities import onadata_manages_second_factor
 from onadata.libs.stepup.policy import (
     ALWAYS_REQUIRED_ORG_ACTIONS,
     GATE_AUTHORIZE_OAUTH_APP,
@@ -352,18 +353,19 @@ def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
     ]
 
 
-def check_org_two_factor_policy_is_gated(app_configs=None, **kwargs):
+def check_org_two_factor_requirement_is_guarded(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
     """An organisation's two-factor requirement is unprotected unless
     changing it, and removing the owners it protects, are gated. An owner
     with no factor could otherwise clear it, or remove every owner who has
     one.
 
-    Organisation requirements only apply in local mode under ``skip_gate``."""
+    Organisation requirements only apply under ``skip_gate`` where OnaData
+    manages the second factor."""
     gated = gated_actions()
     missing = sorted(ALWAYS_REQUIRED_ORG_ACTIONS - gated)
     if (
-        not is_local_mode()
+        not onadata_manages_second_factor()
         or no_factor_policy() != POLICY_SKIP_GATE
         or not missing
         or not gated & ORG_SCOPED_ACTIONS

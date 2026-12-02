@@ -519,10 +519,10 @@ challenge. Federated mode does not change.
 
 The requirement applies only if OnaData manages the second factor. That is
 local mode with ``ENABLE_TWO_FACTOR`` on. Then ``GET /api/v1/user/capabilities``
-reports ``"orgTwoFactorRequirement": true``. If it reports ``false``,
-``two_factor_action_choices`` is empty, and the server refuses a list that is
-not empty with **400**. An owner can still send an empty list to remove an old
-requirement.
+reports ``"orgTwoFactorRequirement": true``. If it reports ``false``, the
+gate ignores a stored requirement, ``two_factor_action_choices`` is empty,
+and the server refuses a list that is not empty with **400**. An owner can
+still send an empty list to remove an old requirement.
 
 .. raw:: html
 
@@ -567,9 +567,9 @@ also ``oidc.E003``.
 -  ``stepup.E002`` (error). ``STEP_UP["ACTIONS"]`` names an action that no
    gate checks, in either mode. A misspelt action leaves the intended action
    ungated.
--  ``stepup.E003`` (error). In local mode with ``skip_gate``, organisation
-   actions are gated, but ``org-two-factor-policy`` or ``remove-org-admin``
-   is not. Thus, a user without a second factor can clear the two-factor
+-  ``stepup.E003`` (error). In local mode with ``ENABLE_TWO_FACTOR`` on and
+   ``skip_gate``, organisation actions are gated, but
+   ``org-two-factor-policy`` or ``remove-org-admin`` is not. Thus, a user without a second factor can clear the two-factor
    requirement of an organisation, or remove its owners.
 -  ``stepup.E004`` (error). Federated actions are gated, but no server in
    ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block. Each gated action

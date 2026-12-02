@@ -11,7 +11,7 @@ from onadata.libs.stepup.checks import (
     check_federated_step_up_has_a_popup_origin,
     check_federated_step_up_has_a_server,
     check_oauth_approval_can_step_up,
-    check_org_two_factor_policy_is_gated,
+    check_org_two_factor_requirement_is_guarded,
     check_removed_enrolment_password_setting,
     check_step_up_actions_are_known,
     check_step_up_has_two_factor_enabled,
@@ -28,7 +28,7 @@ ALL_CHECKS = (
     check_federated_step_up_has_a_popup_origin,
     check_federated_step_up_has_a_server,
     check_oauth_approval_can_step_up,
-    check_org_two_factor_policy_is_gated,
+    check_org_two_factor_requirement_is_guarded,
     check_removed_enrolment_password_setting,
     check_step_up_actions_are_known,
     check_step_up_has_two_factor_enabled,
@@ -556,13 +556,16 @@ class TestFederatedStepUpHasAPopupOrigin(SimpleTestCase):
         self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])
 
 
-class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
+@override_settings(ENABLE_TWO_FACTOR=True)
+class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
     """An organisation's two-factor requirement guards itself only when
-    changing it is gated, so a configuration without that gate is an error."""
+    changing it, and removing the owners it protects, are gated. A
+    configuration without both gates is an error where OnaData manages the
+    second factor."""
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
     def test_gating_org_actions_without_the_policy_is_an_error(self):
-        errors = check_org_two_factor_policy_is_gated()
+        errors = check_org_two_factor_requirement_is_guarded()
 
         self.assertEqual([e.id for e in errors], ["stepup.E003"])
         self.assertTrue(errors[0].is_serious())
@@ -589,15 +592,15 @@ class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
         }
     )
     def test_deny_prompt_enrol_is_silent(self):
-        self.assertEqual(check_org_two_factor_policy_is_gated(), [])
+        self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "federated"})
     def test_federated_mode_is_silent(self):
-        self.assertEqual(check_org_two_factor_policy_is_gated(), [])
+        self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
     def test_the_error_names_the_missing_actions(self):
-        (error,) = check_org_two_factor_policy_is_gated()
+        (error,) = check_org_two_factor_requirement_is_guarded()
 
         self.assertIn("org-two-factor-policy", error.hint)
         self.assertIn("remove-org-admin", error.hint)
@@ -611,7 +614,7 @@ class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
     def test_gating_the_policy_without_owner_removal_is_an_error(self):
         """An owner with no factor could otherwise remove every owner who
         has one."""
-        (error,) = check_org_two_factor_policy_is_gated()
+        (error,) = check_org_two_factor_requirement_is_guarded()
 
         self.assertEqual(error.id, "stepup.E003")
         self.assertIn("remove-org-admin", error.hint)
@@ -624,8 +627,26 @@ class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
         }
     )
     def test_gating_the_policy_too_is_silent(self):
-        self.assertEqual(check_org_two_factor_policy_is_gated(), [])
+        self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["change-email"], "MODE": "local"})
     def test_gating_only_account_actions_is_silent(self):
-        self.assertEqual(check_org_two_factor_policy_is_gated(), [])
+        self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
+
+    @override_settings(STEP_UP={"ACTIONS": ["remove-org-admin"], "MODE": "local"})
+    def test_gating_only_owner_removal_is_an_error(self):
+        """Owner removal is an organisation action, so the policy must be
+        gated with it."""
+        (error,) = check_org_two_factor_requirement_is_guarded()
+
+        self.assertEqual(error.id, "stepup.E003")
+        self.assertIn("org-two-factor-policy", error.hint)
+        self.assertNotIn("remove-org-admin", error.hint)
+
+    @override_settings(
+        ENABLE_TWO_FACTOR=False,
+        STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"},
+    )
+    def test_two_factor_off_is_silent(self):
+        """No requirement applies there, so there is none to guard."""
+        self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
