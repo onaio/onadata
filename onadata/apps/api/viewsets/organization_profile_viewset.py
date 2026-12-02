@@ -87,9 +87,7 @@ _ORG_ADMIN_RANKS = {OwnerRole.name: 2, ManagerRole.name: 1}
 
 
 def _org_admin_rank(user, organization) -> int:
-    """How much control ``user`` holds over ``organization``, 0 for none.
-
-    Joining the Owners team makes an owner with no direct role."""
+    """How much control ``user`` holds over ``organization``, 0 for none."""
     if organization.is_organization_owner(user) or OwnerRole.user_has_role(
         user, organization
     ):

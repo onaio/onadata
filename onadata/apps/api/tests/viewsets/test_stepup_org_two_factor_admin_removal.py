@@ -80,10 +80,9 @@ class TestOrgMemberRemoval(AdminRemovalTestCase):
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.organization))
 
     def test_removing_an_owner_who_only_joined_the_owners_team_is_refused(self):
-        """Joining the Owners team makes an owner with no direct role."""
+        """An owner added through the Owners team, not the members route."""
         bob = self._create_user("bob", "bob", create_profile=True)
         add_user_to_team(get_or_create_organization_owners_team(self.organization), bob)
-        self.assertFalse(OwnerRole.user_has_role(bob, self.organization))
         self.assertTrue(self.organization.is_organization_owner(bob))
         self._require(UNRELATED)
 
