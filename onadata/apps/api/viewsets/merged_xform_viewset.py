@@ -38,8 +38,8 @@ from onadata.libs.utils.cache_tools import (
 
 
 def _transfers_data(project, xforms):
-    """A merged dataset belongs to its project's account, whose admins read
-    every source form's data through it."""
+    """A merged dataset belongs to its project's account, as a form moved
+    there does."""
     return any(xform.user != project.organization for xform in xforms)
 
 
