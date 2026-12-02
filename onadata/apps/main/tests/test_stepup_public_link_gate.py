@@ -92,3 +92,84 @@ class TestPublicLinkGate(TestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(self._link_is_on())
+
+
+@override_settings(
+    STEP_UP={
+        "MODE": "local",
+        "ACTIONS": [PUBLISH_DATA],
+        "NO_FACTOR_POLICY": "skip_gate",
+    }
+)
+class TestLegacyRemoveLinks(TestBase):
+    """The remove links of the form page delete only the type they list. A
+    public link row they deleted could uncover another one that is on."""
+
+    def setUp(self):
+        super().setUp()
+        TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
+        self._publish_transportation_form()
+        self.hiding, self.hidden = (
+            MetaData.objects.create(
+                content_object=self.xform, data_type="public_link", data_value=value
+            )
+            for value in ("False", "True")
+        )
+        self.assertFalse(MetaData.public_link(self.xform))
+
+    def _url(self, name, row, param):
+        return (
+            reverse(
+                name,
+                kwargs={
+                    "username": self.user.username,
+                    "id_string": self.xform.id_string,
+                    "data_id": row.pk,
+                },
+            )
+            + f"?{param}=true"
+        )
+
+    def test_a_document_link_does_not_delete_a_public_link_row(self):
+        """Each of the three delete-doc links."""
+        for param in ("del", "map_name_del", "external_del"):
+            with self.subTest(param=param):
+                response = self.client.get(
+                    self._url("delete-metadata", self.hiding, param)
+                )
+
+                self.assertEqual(response.status_code, 403)
+                self.assertTrue(MetaData.objects.filter(pk=self.hiding.pk).exists())
+                self.assertFalse(MetaData.public_link(self.xform))
+
+    def test_the_media_link_does_not_delete_a_public_link_row(self):
+        response = self.client.get(self._url("download-media-data", self.hiding, "del"))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(MetaData.objects.filter(pk=self.hiding.pk).exists())
+        self.assertFalse(MetaData.public_link(self.xform))
+
+    def test_a_map_layer_link_still_deletes_a_map_layer(self):
+        """The link keeps working for the type it lists."""
+        layer = MetaData.objects.create(
+            content_object=self.xform, data_type="mapbox_layer", data_value="layer"
+        )
+
+        response = self.client.get(self._url("delete-metadata", layer, "map_name_del"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(MetaData.objects.filter(pk=layer.pk).exists())
+
+    def test_the_media_link_still_deletes_media(self):
+        """The link keeps working for the type it lists."""
+        media = MetaData.objects.create(
+            content_object=self.xform,
+            data_type="media",
+            data_value="a.png",
+            data_file="",
+        )
+
+        response = self.client.get(self._url("download-media-data", media, "del"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(MetaData.objects.filter(pk=media.pk).exists())

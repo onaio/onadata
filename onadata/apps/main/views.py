@@ -1145,6 +1145,24 @@ def download_metadata(request, username, id_string, data_id):
     return HttpResponseForbidden(_("Permission denied."))
 
 
+#: The metadata type that each remove link of the form page deletes. A link
+#: must not delete a row of another type, such as a public link or TextIt row,
+#: because the API gates those deletes.
+REMOVE_LINK_TYPES = {
+    "del": "supporting_doc",
+    "map_name_del": "mapbox_layer",
+    "external_del": "external_export",
+}
+
+
+def _removes(request, param, data):
+    """Whether ``request`` asks the ``param`` link to delete ``data``, and
+    ``data`` is of the type that link deletes."""
+    return bool(request.GET.get(param, False)) and (
+        data.data_type == REMOVE_LINK_TYPES[param]
+    )
+
+
 @login_required()
 def delete_metadata(request, username, id_string, data_id):
     """Deletes a metadata record."""
@@ -1161,7 +1179,7 @@ def delete_metadata(request, username, id_string, data_id):
     )
     dfs = storages["default"]
     req_username = request.user.username
-    if request.GET.get("del", False) and username == req_username:
+    if _removes(request, "del", data) and username == req_username:
         dfs.delete(data.data_file.name)
         data.delete()
         audit = {"xform": xform.id_string}
@@ -1179,7 +1197,8 @@ def delete_metadata(request, username, id_string, data_id):
             reverse(show, kwargs={"username": username, "id_string": id_string})
         )
     if (
-        request.GET.get("map_name_del", False) or request.GET.get("external_del", False)
+        _removes(request, "map_name_del", data)
+        or _removes(request, "external_del", data)
     ) and username == req_username:
         data.delete()
         audit = {"xform": xform.id_string}
@@ -1216,7 +1235,7 @@ def download_media_data(request, username, id_string, data_id):
     )
     dfs = storages["default"]
     if request.GET.get("del", False):
-        if username == request.user.username:
+        if username == request.user.username and data.data_type == "media":
             # ensure filename is not an empty string
             if data.data_file.name != "":
                 dfs.delete(data.data_file.name)
