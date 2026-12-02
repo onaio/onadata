@@ -107,6 +107,12 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
         child=serializers.CharField(max_length=max(map(len, ORG_SCOPED_ACTIONS))),
         required=False,
         max_length=len(ORG_SCOPED_ACTIONS) + 1,
+        help_text=(
+            "The gated actions for which a member needs a second factor on "
+            'what the organisation owns, or ["all"]. A list that is not empty '
+            "also covers org-two-factor-policy, remove-org-admin and "
+            "transfer-project, though the list does not show them."
+        ),
     )
     two_factor_action_choices = serializers.SerializerMethodField()
 

@@ -526,10 +526,11 @@ of each project that the team manages. Only the organisation of the team
 counts for ``grant-org-admin``. The organisation of the team and the owners
 of those projects count for ``share-team-admin``. Each requirement that is
 not empty also covers ``org-two-factor-policy``, ``remove-org-admin`` and
-``transfer-project``. Thus, without a factor, the members that a requirement
-binds cannot remove it or remove the owners who have a factor. They also
-cannot move a project or form to an account that requires nothing, where
-they could then publish it. The requirement applies
+``transfer-project``. The stored ``two_factor_required_actions`` does not
+show these three audiences. Thus, without a factor, the members that a
+requirement binds cannot remove it or remove the owners who have a factor.
+They also cannot move a project or form into or out of the organisation, or
+merge forms into a dataset in one of its projects. The requirement applies
 only to actions that the deployment gates. A user with a factor gets the usual
 challenge. Federated mode does not change.
 
