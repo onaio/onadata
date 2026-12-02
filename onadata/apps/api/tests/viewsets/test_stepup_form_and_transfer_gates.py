@@ -10,6 +10,8 @@ import os
 from unittest.mock import patch
 
 from django.conf import settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from oidc.stepup_grants import spend_grant
 
@@ -706,6 +708,23 @@ class TestOpenDataLinkGate(GateTestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["uuid"], open_data.uuid)
         self.assertEqual(OpenData.objects.count(), 1)
+
+    def test_the_existing_link_stays_locked_through_the_create(self):
+        """A link deleted after the check cannot let the create insert a new
+        one without a grant."""
+        open_data = self._link()
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._create()
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["uuid"], open_data.uuid)
+        self.assertTrue(
+            any(
+                "logger_opendata" in query["sql"] and "FOR UPDATE" in query["sql"]
+                for query in queries.captured_queries
+            )
+        )
 
     def test_an_invalid_link_keeps_the_grant(self):
         """Validation comes first, so an unsupported data type does not

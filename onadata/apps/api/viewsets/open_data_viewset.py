@@ -6,9 +6,11 @@ The /api/v1/open-data implementation.
 import json
 import re
 from collections import OrderedDict
+from contextlib import nullcontext
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 
@@ -34,7 +36,7 @@ from onadata.libs.serializers.open_data_serializer import (
     get_manageable_xforms,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.policy import GATE_PUBLISH_DATA
+from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, is_gated
 from onadata.libs.utils.common_tags import (
     ATTACHMENTS,
     GEOLOCATION,
@@ -213,14 +215,16 @@ class OpenDataViewSet(
         Asking again for a form that has one returns that one unchanged.
 
         The form is resolved first, so a request refused for it keeps its
-        grant."""
+        grant. The existing entry stays locked until the create returns it,
+        so it cannot be deleted or pointed elsewhere in between."""
         object_id = validated_data.get("object_id")
-        if object_id is None:
+        if object_id is None or not is_gated(GATE_PUBLISH_DATA):
             return None
         xform = get_object_or_404(get_manageable_xforms(request.user), id=object_id)
-        if OpenData.objects.filter(
+        existing = OpenData.objects.select_for_update().filter(
             content_type=ContentType.objects.get_for_model(xform), object_id=xform.pk
-        ).exists():
+        )
+        if list(existing.values_list("pk", flat=True)[:1]):
             return None
         return self.check_step_up(request, GATE_PUBLISH_DATA)
 
@@ -237,9 +241,11 @@ class OpenDataViewSet(
 
     def create(self, request, *args, **kwargs):
         """Create an entry, or return the form's existing one."""
-        return self.gated_create(
-            request, lambda data: self._create_refusal(request, data)
-        )
+        gating = is_gated(GATE_PUBLISH_DATA)
+        with transaction.atomic() if gating else nullcontext():
+            return self.gated_create(
+                request, lambda data: self._create_refusal(request, data)
+            )
 
     def update(self, request, *args, **kwargs):
         """Update an entry, the target of PUT and PATCH alike."""
