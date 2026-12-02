@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Viewset mixin turning a policy decision into a step-up challenge."""
 
+from contextlib import nullcontext
+
 from django.db import transaction
 
 from rest_framework import status
@@ -17,6 +19,7 @@ from onadata.libs.stepup.gate import (
     change_refusal,
     refusal_reason,
 )
+from onadata.libs.stepup.policy import gated_actions
 
 
 def locked(instance):
@@ -111,13 +114,17 @@ class RequiresStepUp:
         Response to answer instead. Validating first means a request the write
         would reject is answered 400 before any grant is spent.
 
-        The row stays locked from the gate decision to the end of the save. A
-        concurrent change, such as an unpublish, cannot come between them, and
-        the save cannot write back a value that the gate did not see.
+        Where the deployment gates any action, the row stays locked from the
+        gate decision to the end of the save. A concurrent change, such as an
+        unpublish, cannot come between them, and the save cannot write back a
+        value that the gate did not see.
         """
         # pylint: disable=no-member
-        with transaction.atomic():
-            instance = locked(self.get_object())
+        gating = bool(gated_actions())
+        with transaction.atomic() if gating else nullcontext():
+            instance = self.get_object()
+            if gating:
+                instance = locked(instance)
             serializer = self.get_serializer(
                 instance, data=request.data, partial=partial
             )

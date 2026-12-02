@@ -700,6 +700,19 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self.assertEqual(self.project.name, "demo")
         self.assertTrue(self.project.shared)
 
+    @override_settings(STEP_UP={"MODE": "local", "ACTIONS": []})
+    def test_an_update_takes_no_lock_where_nothing_is_gated(self):
+        """Without a gate there is no decision to hold the row for."""
+        with CaptureQueriesContext(connection) as queries:
+            response = self._patch({"name": "renamed"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(
+            any("FOR UPDATE" in query["sql"] for query in queries.captured_queries)
+        )
+        self._reload()
+        self.assertEqual(self.project.name, "renamed")
+
     def test_an_invalid_update_keeps_the_grant(self):
         """Validation comes first, so a blank name does not spend it."""
         self.assert_challenged(self._patch({"public": True}))

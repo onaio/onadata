@@ -31,6 +31,7 @@ from onadata.libs.stepup.policy import (
     GATE_CHANGE_WEBHOOK,
     GATE_PUBLISH_DATA,
     GATE_SHARE_FORM_ADMIN,
+    gated_actions,
 )
 from onadata.libs.stepup.sharing import appoints_admins
 from onadata.libs.utils.common_tags import TEXTIT, XFORM_META_PERMS
@@ -85,8 +86,13 @@ def _lock_parent(content_object, *data_types):
     write of ``data_types`` reads the other metadata rows of that object.
 
     Such writes then run one at a time, from the gate decision to the end of
-    the write. Each one sees the rows that the one before it left."""
-    if content_object is not None and FIRST_ROW_TYPES.intersection(data_types):
+    the write. Each one sees the rows that the one before it left. Only a
+    gate reads those rows, so a deployment that gates nothing takes no lock."""
+    if (
+        content_object is not None
+        and FIRST_ROW_TYPES.intersection(data_types)
+        and gated_actions()
+    ):
         lock_row(type(content_object), content_object.pk)
 
 

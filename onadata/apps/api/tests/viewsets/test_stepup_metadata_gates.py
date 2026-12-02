@@ -6,7 +6,7 @@ form, or says where TextIt posts submissions.
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
-from django.test.utils import CaptureQueriesContext
+from django.test.utils import CaptureQueriesContext, override_settings
 
 from guardian.shortcuts import get_user_perms
 
@@ -570,3 +570,18 @@ class TestFirstRowWritesLockTheForm(MetaDataGateTestCase):
 
         self.assertEqual(response.status_code, 204)
         self.assert_form_locked_before_write(queries, 'DELETE FROM "main_metadata"')
+
+    @override_settings(STEP_UP={"MODE": "local", "ACTIONS": []})
+    def test_an_update_takes_no_lock_where_nothing_is_gated(self):
+        """No gate reads the other rows, so nothing needs the lock."""
+        (row,) = _rows(self.xform, "public_link", ("False",))
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._update(
+                row, {"data_type": "public_link", "data_value": "True"}
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(
+            any("FOR UPDATE" in query["sql"] for query in queries.captured_queries)
+        )
