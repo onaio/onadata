@@ -287,7 +287,9 @@ class UserProfileViewSet(
         request_username = request.user.username if request.user else ""
         safe_cache_delete(f"{USER_PROFILE_PREFIX}{username}{request_username}")
         return self.gated_update(
-            request, self._step_up_refusal, partial=kwargs.get("partial", False)
+            request,
+            lambda profile, data: self._step_up_refusal(request, profile, data),
+            partial=kwargs.get("partial", False),
         )
 
     def retrieve(self, request, *args, **kwargs):
@@ -372,7 +374,7 @@ class UserProfileViewSet(
 
         return Response(status=status.HTTP_200_OK, data=data)
 
-    def _step_up_refusal(self, profile, validated_data):
+    def _step_up_refusal(self, request, profile, validated_data):
         """Refuse whichever gated change this update would make, or None.
 
         Reads the validated data, which is what the serializer writes. A
@@ -382,7 +384,7 @@ class UserProfileViewSet(
         unchanged values back.
         """
         return self.gated_change_refusal(
-            self.request,
+            request,
             (
                 (GATE_REQUIRE_AUTH, _changes_require_auth(validated_data, profile)),
                 (GATE_CHANGE_EMAIL, _changes_email(validated_data, profile)),

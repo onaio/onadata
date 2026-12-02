@@ -143,14 +143,14 @@ class OrganizationProfileViewSet(
         safe_cache_delete(cache_key)
         return super().destroy(request, *args, **kwargs)
 
-    def _require_auth_refusal(self, organization, validated_data):
+    def _require_auth_refusal(self, request, organization, validated_data):
         """An organisation's profile is a UserProfile, so toggling its
         require_auth needs the same proof as on a personal profile.
         """
         current = organization.require_auth
         if validated_data.get("require_auth", current) == current:
             return None
-        return self.check_step_up(self.request, GATE_REQUIRE_AUTH)
+        return self.check_step_up(request, GATE_REQUIRE_AUTH)
 
     def member_role_refusal(self, request, organization, validated_data):
         """Refuse a member change that appoints an admin without a grant.
@@ -191,7 +191,11 @@ class OrganizationProfileViewSet(
     def update(self, request, *args, **kwargs):  # pylint: disable=unused-argument
         """Update org in cache and db"""
         response = self.gated_update(
-            request, self._require_auth_refusal, partial=kwargs.get("partial", False)
+            request,
+            lambda organization, data: self._require_auth_refusal(
+                request, organization, data
+            ),
+            partial=kwargs.get("partial", False),
         )
         if not status.is_success(response.status_code):
             return response
