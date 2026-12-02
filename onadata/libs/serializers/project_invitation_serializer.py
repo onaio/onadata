@@ -77,8 +77,8 @@ class ProjectInvitationSerializer(serializers.ModelSerializer):
 
     def check_can_save(self):
         """Refuse an invitation that cannot be saved. Call it after
-        ``is_valid()`` and before any step a refused request must not reach;
-        ``save()`` does not repeat it.
+        ``is_valid()`` and before any step a refused request must not reach.
+        ``save()`` runs it if the caller did not.
 
         These errors stay out of ``validate()`` so their body stays a list.
         """
@@ -95,6 +95,12 @@ class ProjectInvitationSerializer(serializers.ModelSerializer):
                 _("Only pending invitations can be updated")
             )
         self._validate_email_exists(email)
+        self._can_save = True
+
+    def save(self, **kwargs):
+        if not getattr(self, "_can_save", False):
+            self.check_can_save()
+        return super().save(**kwargs)
 
     def create(self, validated_data):
         instance = super().create(validated_data)
