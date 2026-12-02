@@ -51,8 +51,8 @@ def _transfers_data(project, xforms):
     )
 
 
-def _create_owners(project, xforms):
-    """The merged dataset's project's owner, and each source form's owner and
+def _source_owners(project, xforms):
+    """The merged dataset's project's owner, and each of ``xforms``' owner and
     project owner."""
     yield from project_owners(project)
     for xform in xforms:
@@ -60,6 +60,18 @@ def _create_owners(project, xforms):
     yield from Project.objects.filter(
         pk__in={xform.project_id for xform in xforms}
     ).values_list("organization_id", flat=True)
+
+
+def _create_owners(project, xforms):
+    """The owners of what each gated action of a merge touches. A transfer
+    hands every source to the project's account. A public merge publishes
+    only the sources whose data is not public yet."""
+    return {
+        GATE_TRANSFER_PROJECT: _source_owners(project, xforms),
+        GATE_PUBLISH_DATA: _source_owners(
+            project, [xform for xform in xforms if not xform.shared_data]
+        ),
+    }
 
 
 def _publishes_data(project, xforms):

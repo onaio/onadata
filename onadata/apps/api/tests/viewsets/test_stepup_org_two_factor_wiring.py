@@ -279,6 +279,31 @@ class TestMergedXFormOwners(OrgWiringTestCase):
         merged = MergedXForm.objects.get(pk=response.data["id"])
         self.assertEqual(merged.project, public)
 
+    @gating(GATE_PUBLISH_DATA)
+    def test_a_source_whose_data_is_public_does_not_count_for_a_public_merge(
+        self,
+    ):
+        """Only the sources the merge publishes count. ``denoinc`` owns the
+        project of a source whose data is public already."""
+        public_source, private_source = self._personal_forms_in_org_project()
+        XForm.objects.filter(pk=private_source.pk).update(
+            project=get_user_default_project(self.user)
+        )
+        private_source.refresh_from_db()
+        self.assertEqual(private_source.project.organization, self.user)
+        public = self._own_public_project()
+        self._require([GATE_PUBLISH_DATA])
+        self.assert_enrol_required(self._merge(public, [public_source, private_source]))
+        XForm.objects.filter(pk=public_source.pk).update(shared_data=True)
+        public_source.refresh_from_db()
+
+        response = self._merge(public, [public_source, private_source])
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            MergedXForm.objects.get(pk=response.data["id"]).project, public
+        )
+
 
 @gating(GATE_SHARE_FORM_ADMIN)
 class TestShareFormOwners(OrgWiringTestCase):
