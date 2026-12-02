@@ -4,7 +4,10 @@ Tests for the step-up gate on making a form or its data public from the
 legacy form edit page.
 """
 
-from django.test.utils import override_settings
+from unittest.mock import patch
+
+from django.db import connection
+from django.test.utils import CaptureQueriesContext, override_settings
 from django.urls import reverse
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
@@ -85,3 +88,45 @@ class TestLegacyPublishDataGate(TestBase):
 
                 self.assertEqual(response.status_code, 200)
                 self.assertFalse(self._flag(target))
+
+    def test_a_title_edit_writes_back_no_stale_visibility(self):
+        """Another request can unpublish the data after this one reads the
+        form. A title edit saves the title only."""
+        stale = XForm.objects.get(pk=self.xform.pk)
+        stale.shared_data = True
+        self._set_flag("data", False)
+
+        with patch.object(XForm.objects, "get", return_value=stale):
+            response = self.client.post(
+                self.edit_url,
+                {"title": "renamed"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self._flag("data"))
+        self.assertEqual(XForm.objects.get(pk=self.xform.pk).title, "renamed")
+
+    def test_a_toggle_locks_the_form_before_its_check(self):
+        """The check and the write see the same row."""
+        self._set_flag("data", True)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._toggle("data")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self._flag("data"))
+        statements = [query["sql"] for query in queries.captured_queries]
+        locks = [
+            index
+            for index, sql in enumerate(statements)
+            if 'FROM "logger_xform"' in sql and "FOR UPDATE" in sql
+        ]
+        writes = [
+            index
+            for index, sql in enumerate(statements)
+            if sql.startswith('UPDATE "logger_xform"')
+        ]
+        self.assertTrue(locks, "The form row is not locked.")
+        self.assertTrue(writes, "The form row is not written.")
+        self.assertLess(locks[0], writes[0])

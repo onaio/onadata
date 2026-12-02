@@ -728,6 +728,9 @@ def public_api(request, username, id_string):
 
 _PUBLIC_FLAGS = {"data": "shared_data", "form": "shared"}
 
+#: The column each ``toggle_shared`` value of the edit page flips.
+_TOGGLED_FIELDS = {**_PUBLIC_FLAGS, "active": "downloadable"}
+
 
 def _refuse_making_public(request, xform):
     """``None``, or a 403 for sharing a form or its data without a grant.
@@ -736,6 +739,71 @@ def _refuse_making_public(request, xform):
     if flag is None or getattr(xform, flag):
         return None
     return refuse_page_action(request, GATE_PUBLISH_DATA)
+
+
+@transaction.atomic
+def _toggle_visibility(request, xform, owner, id_string):
+    """Toggle the flag that ``toggle_shared`` names and save it, or return a
+    403 for sharing without a grant.
+
+    The row is locked and read again before the check, and the lock holds
+    through the write."""
+    locked_for_gates(xform)
+    refusal = _refuse_making_public(request, xform)
+    if refusal is not None:
+        return refusal
+    if request.POST["toggle_shared"] == "data":
+        audit = {"xform": xform.id_string}
+        old_shared = _("shared") if xform.shared_data else _("not shared")
+        new_shared = _("shared") if not xform.shared_data else _("not shared")
+        audit_log(
+            Actions.FORM_UPDATED,
+            request.user,
+            owner,
+            _(
+                f"Data sharing updated for '{id_string}' from "
+                f"'{old_shared}' to '{new_shared}'."
+            ),
+            audit,
+            request,
+        )
+        xform.shared_data = not xform.shared_data
+    elif request.POST["toggle_shared"] == "form":
+        audit = {"xform": xform.id_string}
+        old_shared = _("shared") if xform.shared else _("not shared")
+        new_shared = _("shared") if not xform.shared else _("not shared")
+        audit_log(
+            Actions.FORM_UPDATED,
+            request.user,
+            owner,
+            _(
+                f"Form sharing for '{xform.id_string}' updated "
+                f"from '{old_shared}' to '{new_shared}'."
+            ),
+            audit,
+            request,
+        )
+        xform.shared = not xform.shared
+    elif request.POST["toggle_shared"] == "active":
+        audit = {"xform": xform.id_string}
+        old_shared = _("shared") if xform.downloadable else _("not shared")
+        new_shared = _("shared") if not xform.downloadable else _("not shared")
+        audit_log(
+            Actions.FORM_UPDATED,
+            request.user,
+            owner,
+            _(
+                f"Active status for '{xform.id_string}' updated from "
+                f"'{old_shared}' to '{new_shared}'."
+            ),
+            audit,
+            request,
+        )
+        xform.downloadable = not xform.downloadable
+    toggled = _TOGGLED_FIELDS.get(request.POST["toggle_shared"])
+    if toggled is not None:
+        xform.update(update_fields=[toggled, "date_modified"])
+    return None
 
 
 # pylint: disable=too-many-locals,too-many-branches,too-many-statements
@@ -752,6 +820,10 @@ def edit(request, username, id_string):  # noqa C901
     if username == request.user.username or request.user.has_perm(
         "logger.change_xform", xform
     ):
+        # Only the columns an edit changes are saved. A full save would write
+        # back a visibility, require_auth or encryption that another request
+        # changed after this one read the form.
+        changed = ["date_modified"]
         if request.POST.get("description") or request.POST.get("description") == "":
             audit = {"xform": xform.id_string}
             old_description = xform.description
@@ -768,6 +840,7 @@ def edit(request, username, id_string):  # noqa C901
                 request,
             )
             xform.description = request.POST["description"]
+            changed.append("description")
         elif request.POST.get("title"):
             audit = {"xform": xform.id_string}
             old_title = (xform.title,)
@@ -787,58 +860,11 @@ def edit(request, username, id_string):  # noqa C901
                 request,
             )
             xform.title = request.POST["title"]
+            changed.append("title")
         elif request.POST.get("toggle_shared"):
-            refusal = _refuse_making_public(request, xform)
+            refusal = _toggle_visibility(request, xform, owner, id_string)
             if refusal is not None:
                 return refusal
-            if request.POST["toggle_shared"] == "data":
-                audit = {"xform": xform.id_string}
-                old_shared = _("shared") if xform.shared_data else _("not shared")
-                new_shared = _("shared") if not xform.shared_data else _("not shared")
-                audit_log(
-                    Actions.FORM_UPDATED,
-                    request.user,
-                    owner,
-                    _(
-                        f"Data sharing updated for '{id_string}' from "
-                        f"'{old_shared}' to '{new_shared}'."
-                    ),
-                    audit,
-                    request,
-                )
-                xform.shared_data = not xform.shared_data
-            elif request.POST["toggle_shared"] == "form":
-                audit = {"xform": xform.id_string}
-                old_shared = _("shared") if xform.shared else _("not shared")
-                new_shared = _("shared") if not xform.shared else _("not shared")
-                audit_log(
-                    Actions.FORM_UPDATED,
-                    request.user,
-                    owner,
-                    _(
-                        f"Form sharing for '{xform.id_string}' updated "
-                        f"from '{old_shared}' to '{new_shared}'."
-                    ),
-                    audit,
-                    request,
-                )
-                xform.shared = not xform.shared
-            elif request.POST["toggle_shared"] == "active":
-                audit = {"xform": xform.id_string}
-                old_shared = _("shared") if xform.downloadable else _("not shared")
-                new_shared = _("shared") if not xform.downloadable else _("not shared")
-                audit_log(
-                    Actions.FORM_UPDATED,
-                    request.user,
-                    owner,
-                    _(
-                        f"Active status for '{xform.id_string}' updated from "
-                        f"'{old_shared}' to '{new_shared}'."
-                    ),
-                    audit,
-                    request,
-                )
-                xform.downloadable = not xform.downloadable
         elif request.POST.get("form-license"):
             audit = {"xform": xform.id_string}
             form_license = request.POST["form-license"]
@@ -914,7 +940,7 @@ def edit(request, username, id_string):  # noqa C901
                     xform.allows_sms = False
                     xform.sms_id_string = pid
                 try:
-                    xform.save()
+                    xform.save(update_fields=["allows_sms", "sms_id_string"])
                 except IntegrityError:
                     # unfortunately, there's no feedback mechanism here
                     xform.allows_sms = previous_allow_sms
@@ -994,7 +1020,7 @@ def edit(request, username, id_string):  # noqa C901
                 data_value = template_upload_name + "|" + external_url + "/xls/" + token
                 MetaData.external_export(xform, data_value=data_value)
 
-        xform.update()
+        xform.update(update_fields=changed)
 
         if request.headers.get("x-requested-with") == "XMLHttpRequest":
             return HttpResponse(_("Updated succeeded."))
