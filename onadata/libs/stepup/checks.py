@@ -10,10 +10,10 @@ from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
 
 from oidc.stepup import (
+    binds_to_email_field,
     find_step_up_auth_server,
     step_up_config,
     subject_binding,
-    subject_binding_is_safe,
 )
 
 from onadata.libs.stepup.policy import (
@@ -246,7 +246,7 @@ def check_federated_step_up_binds_by_email(app_configs=None, **kwargs):
     if not gated_actions() or is_local_mode() or server is None:
         return []
     config = step_up_config(server)
-    if subject_binding_is_safe(config):
+    if binds_to_email_field(config):
         return []
     _claim, field = subject_binding(config)
     return [
