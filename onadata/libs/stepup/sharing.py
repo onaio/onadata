@@ -2,9 +2,12 @@
 """Which owner and manager roles a share, a team or organisation join, a
 form move or a meta permissions write hands out, and to whom."""
 
+from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import FieldDoesNotExist
 
 from guardian.shortcuts import get_objects_for_group, get_perms, get_user_perms
+from guardian.utils import get_group_obj_perms_model, get_user_obj_perms_model
 
 from onadata.apps.logger.models import Project, XForm
 from onadata.apps.main.models import MetaData
@@ -70,13 +73,48 @@ def admin_role(role_name):
     return ROLES[role_name] if role_name in ADMIN_ROLE_NAMES else None
 
 
-def holds_roles(user, granted):
-    """Whether ``user`` already holds every ``(obj, role)`` in ``granted`` by a
-    direct grant, so a share granting them hands out nothing new.
+def _direct_perms_on_model(holder, instances) -> dict:
+    """The codenames ``holder``, a user or a group, holds by a direct grant on
+    each of ``instances``, all of one model, keyed by primary key."""
+    if isinstance(holder, Group):
+        field, perms_model = "group", get_group_obj_perms_model(instances[0])
+    else:
+        field, perms_model = "user", get_user_obj_perms_model(instances[0])
+    try:
+        # pylint: disable=protected-access
+        perms_model._meta.get_field("object_pk")
+    except FieldDoesNotExist:
+        rows = perms_model.objects.filter(
+            **{f"{field}_id": holder.pk},
+            content_object_id__in=[instance.pk for instance in instances],
+        ).values_list("content_object_id", "permission__codename")
+        held = {}
+        for pk, codename in rows:
+            held.setdefault(pk, set()).add(codename)
+        return held
+    read = get_perms if field == "group" else get_user_perms
+    return {instance.pk: set(read(holder, instance)) for instance in instances}
 
-    A share writes direct grants. A role that comes only from a team does not
-    count, because the direct grant stays after the user leaves the team."""
-    return all(role.has_role(get_user_perms(user, obj), obj) for obj, role in granted)
+
+def holds_roles(holder, granted):
+    """Whether ``holder``, a user or a group, already holds every
+    ``(obj, role)`` in ``granted`` by a direct grant, so a share granting them
+    hands out nothing new.
+
+    A share writes direct grants. A user's role that comes only from a team
+    does not count, because the direct grant stays after the user leaves the
+    team. Reads one query per model in ``granted``."""
+    by_model = {}
+    for obj, _role in granted:
+        by_model.setdefault(type(obj), []).append(obj)
+    held = {
+        (model, pk): codenames
+        for model, instances in by_model.items()
+        for pk, codenames in _direct_perms_on_model(holder, instances).items()
+    }
+    return all(
+        role.has_role(held.get((type(obj), obj.pk), ()), obj) for obj, role in granted
+    )
 
 
 def appoints_admins(xform, meta_perms):
@@ -87,26 +125,32 @@ def appoints_admins(xform, meta_perms):
     so writing back an unchanged value still promotes anyone who reached a
     slot's role since the value was last applied. The new role is a direct
     grant, so a role that comes only from a team does not count."""
+    promoted = []
     for user, details in get_xform_users(xform).items():
         name = role_under_meta_perms(meta_perms, details["role"])
-        if (
-            name != details["role"]
-            and name in ADMIN_ROLE_NAMES
-            and not holds_roles(user, ((xform, ROLES[name]),))
-        ):
-            return True
-    return False
+        if name != details["role"] and name in ADMIN_ROLE_NAMES:
+            promoted.append((user, ROLES[name]))
+    if not promoted:
+        return False
+    held = {}
+    for user_id, codename in xform.xformuserobjectpermission_set.filter(
+        user__in=[user for user, _role in promoted]
+    ).values_list("user_id", "permission__codename"):
+        held.setdefault(user_id, set()).add(codename)
+    return any(
+        not role.has_role(held.get(user.pk, ()), xform) for user, role in promoted
+    )
 
 
 def reapplying_appoints_admins(xforms):
     """Whether re-applying the stored meta permissions of any of ``xforms``
     makes one of its users an owner or manager they are not yet."""
+    xforms = list(xforms)
+    stored = _stored_meta_perms(xforms)
     return any(
         appoints_admins(xform, meta_perms)
         for xform in xforms
-        for meta_perms in xform.metadata_set.filter(
-            data_type=XFORM_META_PERMS
-        ).values_list("data_value", flat=True)
+        for meta_perms in stored.get(xform.pk, ())
     )
 
 

@@ -7,7 +7,6 @@ from itertools import chain
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext as _
 
-from guardian.shortcuts import get_perms
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -43,6 +42,7 @@ from onadata.libs.stepup.policy import (
 )
 from onadata.libs.stepup.sharing import (
     grants_admin_role,
+    holds_roles,
     reapplying_appoints_admins,
     team_reaches_admin_role,
 )
@@ -58,9 +58,8 @@ def _team_holds_role(team, project, role):
     """Whether sharing ``project`` with ``team`` as ``role`` would grant
     nothing new. A share also applies the role to every form in the project,
     so the forms are checked as well."""
-    return all(
-        role.has_role(get_perms(team, obj), obj)
-        for obj in chain([project], project.xform_set.all())
+    return holds_roles(
+        team, [(obj, role) for obj in chain([project], project.xform_set.all())]
     )
 
 
