@@ -252,12 +252,14 @@ class OrganizationProfileViewSet(
         username = validated_data.get("username")
         if not username:
             return None
-        member_gates = (
-            GATE_GRANT_ORG_ADMIN,
-            GATE_SHARE_TEAM_ADMIN,
-            GATE_REMOVE_ORG_ADMIN,
-        )
-        if not any(is_gated(action) for action in member_gates):
+        if not any(
+            is_gated(action)
+            for action in (
+                GATE_GRANT_ORG_ADMIN,
+                GATE_SHARE_TEAM_ADMIN,
+                GATE_REMOVE_ORG_ADMIN,
+            )
+        ):
             return None
         if validated_data.get("remove"):
             return self.gated_change_refusal(
