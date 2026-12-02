@@ -67,9 +67,10 @@ GATE_DISABLE_FORM_ENCRYPTION = "disable-form-encryption"
 #: Audience for changing which actions an organisation requires two-factor
 #: for.
 GATE_ORG_TWO_FACTOR_POLICY = "org-two-factor-policy"
-#: Audience for removing or demoting an organisation owner or manager, and
-#: for deleting the organisation or its Owners team. Each takes control away
-#: from the owners who have a second factor.
+#: Audience for removing or demoting an organisation owner or manager, for
+#: renaming or deleting the organisation, and for renaming, moving or
+#: deleting its Owners team. Each takes control away from the owners who
+#: have a second factor.
 GATE_REMOVE_ORG_ADMIN = "remove-org-admin"
 
 #: Every action a deployment can gate, each also an audience

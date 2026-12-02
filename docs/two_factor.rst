@@ -388,10 +388,16 @@ Audience                       Action
                                ``/api/v1/orgs/{org}`` or ``/api/v2/orgs/{org}``
 ``remove-org-admin``           the removal of an organisation owner or manager, or
                                a move to a lower role, on ``/api/v1/orgs/{org}/members``
-                               or ``/api/v2/orgs/{org}/members``; the removal of a
-                               member from the Owners team on
-                               ``/api/v1/teams/{pk}/members``; the deletion of the
-                               Owners team or of the organisation
+                               or ``/api/v2/orgs/{org}/members``, also when the
+                               member removes themselves; the removal of a member
+                               from the Owners team on
+                               ``/api/v1/teams/{pk}/members``; a rename, a move to
+                               another organisation or the deletion of the Owners
+                               team on ``/api/v1/teams/{pk}``; a change to the
+                               ``username`` of an organisation on
+                               ``/api/v1/profiles/{org}``; the deletion of the
+                               organisation on ``/api/v1/orgs/{org}`` or
+                               ``/api/v1/profiles/{org}``
 =============================  ====================================================
 
 The meta permissions of a form can turn an editor, data-entry or read-only
@@ -569,8 +575,9 @@ also ``oidc.E003``.
    ungated.
 -  ``stepup.E003`` (error). In local mode with ``ENABLE_TWO_FACTOR`` on and
    ``skip_gate``, organisation actions are gated, but
-   ``org-two-factor-policy`` or ``remove-org-admin`` is not. Thus, a user without a second factor can clear the two-factor
-   requirement of an organisation, or remove its owners.
+   ``org-two-factor-policy`` or ``remove-org-admin`` is not. Thus, a user
+   without a second factor can clear the two-factor requirement of an
+   organisation, or remove its owners.
 -  ``stepup.E004`` (error). Federated actions are gated, but no server in
    ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block. Each gated action
    then answers **503**.
