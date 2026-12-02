@@ -11,8 +11,14 @@ from guardian.shortcuts import get_perms, get_user_perms
 from guardian.utils import get_group_obj_perms_model, get_user_obj_perms_model
 
 from onadata.apps.logger.models import Project, XForm
-from onadata.apps.logger.models.project import ProjectGroupObjectPermission
-from onadata.apps.logger.models.xform import XFormGroupObjectPermission
+from onadata.apps.logger.models.project import (
+    ProjectGroupObjectPermission,
+    ProjectUserObjectPermission,
+)
+from onadata.apps.logger.models.xform import (
+    XFormGroupObjectPermission,
+    XFormUserObjectPermission,
+)
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import (
     ROLES,
@@ -135,6 +141,54 @@ def holds_roles(holder, granted):
     return all(
         role.has_role(held.get((type(obj), obj.pk), ()), obj) for obj, role in granted
     )
+
+
+#: The direct user permission model of each model a share grants a role on.
+_USER_PERMISSION_MODELS = {
+    Project: ProjectUserObjectPermission,
+    XForm: XFormUserObjectPermission,
+}
+
+
+def _direct_codenames(users, objects) -> dict:
+    """The codenames each of ``users`` holds on each of ``objects``, Projects
+    and XForms, by a direct grant, keyed by ``(user pk, model, object pk)``.
+    One query per model."""
+    pks_by_model = {}
+    for obj in objects:
+        pks_by_model.setdefault(type(obj), set()).add(obj.pk)
+    held = {}
+    for model, pks in pks_by_model.items():
+        for user_pk, object_pk, codename in (
+            _USER_PERMISSION_MODELS[model]
+            .objects.filter(user__in=users, content_object_id__in=pks)
+            .values_list("user_id", "content_object_id", "permission__codename")
+        ):
+            held.setdefault((user_pk, model, object_pk), set()).add(codename)
+    return held
+
+
+def roles_not_held(granted, users) -> list:
+    """The ``(obj, role)`` pairs in ``granted`` that one of ``users`` does
+    not hold yet by a direct grant, as :func:`holds_roles` counts it.
+
+    Reads the grants on Projects and XForms in one query per model, whatever
+    the number of objects and users."""
+    granted, users = list(granted), list(users)
+    held = _direct_codenames(
+        users, [obj for obj, _role in granted if type(obj) in _USER_PERMISSION_MODELS]
+    )
+
+    def holds(user, obj, role):
+        if type(obj) not in _USER_PERMISSION_MODELS:
+            return holds_roles(user, ((obj, role),))
+        return role.has_role(held.get((user.pk, type(obj), obj.pk), ()), obj)
+
+    return [
+        (obj, role)
+        for obj, role in granted
+        if not all(holds(user, obj, role) for user in users)
+    ]
 
 
 def appoints_admins(xform, meta_perms):

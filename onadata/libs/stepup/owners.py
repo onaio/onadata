@@ -8,7 +8,7 @@ when a gate needs the owners.
 from django.db import DEFAULT_DB_ALIAS
 
 from onadata.apps.logger.models import DataView, Instance, Project, XForm
-from onadata.libs.stepup.sharing import holds_roles, team_admin_objects
+from onadata.libs.stepup.sharing import roles_not_held, team_admin_objects
 
 
 def project_owners(project):
@@ -72,11 +72,8 @@ def granted_owners(granted):
 def new_role_owners(granted, users):
     """The accounts owning each object in ``granted``, ``(object, role)``
     pairs, that one of ``users`` does not hold the role on yet by a direct
-    grant, as :func:`holds_roles` counts it."""
-    users = list(users)
-    for obj, role in granted:
-        if not all(holds_roles(user, ((obj, role),)) for user in users):
-            yield from content_owners(obj)
+    grant, as :func:`roles_not_held` counts it."""
+    yield from granted_owners(roles_not_held(granted, users))
 
 
 def team_holding_owners(teams):

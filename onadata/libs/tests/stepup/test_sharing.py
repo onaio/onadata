@@ -3,21 +3,25 @@
 
 from types import SimpleNamespace
 
+from django.db import connection
 from django.test import SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 
 from onadata.apps.api.models.organization_profile import (
     create_organization_team,
     get_organization_members_team,
 )
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
-from onadata.apps.logger.models import EntityList
+from onadata.apps.logger.models import EntityList, XForm
 from onadata.apps.main.models import MetaData
+from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.sharing import (
     holds_roles,
     member_admin_roles,
     moves_form_to_another_account,
     reapplying_appoints_admins,
+    roles_not_held,
 )
 
 
@@ -157,3 +161,52 @@ class TestMovesFormToAnotherAccount(SimpleTestCase):
         self.assertTrue(
             moves_form_to_another_account(self._form(1, 1), self._project(2))
         )
+
+
+class TestRolesNotHeld(TestBase):
+    """``alice`` and ``carol`` manage ``self.xform`` and its project by a
+    direct grant. ``dave`` holds nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.alice = self._create_user("alice", "alice")
+        self.carol = self._create_user("carol", "carol")
+        self.dave = self._create_user("dave", "dave")
+        for user in (self.alice, self.carol):
+            for obj in (self.xform.project, self.xform):
+                ManagerRole.add(user, obj)
+
+    def _granted(self):
+        xform = XForm.objects.select_related("project").get(pk=self.xform.pk)
+        return [(xform.project, ManagerRole), (xform, ManagerRole)]
+
+    def test_a_role_every_user_holds_is_left_out(self):
+        """Only a role one of the users lacks is returned."""
+        granted = self._granted()
+        self.assertTrue(holds_roles(self.alice, granted))
+        self.assertFalse(holds_roles(self.dave, granted))
+
+        self.assertEqual(roles_not_held(granted, (self.alice, self.carol)), [])
+        self.assertEqual(
+            roles_not_held(granted, (self.alice, self.dave)), self._granted()
+        )
+
+    def test_a_lesser_role_is_not_the_role_granted(self):
+        """An editor does not hold the manager role."""
+        EditorRole.add(self.dave, self.xform)
+        granted = self._granted()
+
+        self.assertEqual(roles_not_held(granted, (self.dave,)), granted)
+
+    def test_the_queries_do_not_grow_with_the_users(self):
+        """One query per model reads the grants of every user."""
+        with CaptureQueriesContext(connection) as one:
+            roles_not_held(self._granted(), (self.alice,))
+        with CaptureQueriesContext(connection) as three:
+            not_held = roles_not_held(
+                self._granted(), (self.alice, self.carol, self.dave)
+            )
+
+        self.assertEqual(len(not_held), 2)
+        self.assertEqual(len(three.captured_queries), len(one.captured_queries))
