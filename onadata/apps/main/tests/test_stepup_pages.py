@@ -6,6 +6,7 @@ Tests for the step-up gate on pages that write gated values.
 from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import override_settings
 from django.urls import reverse
@@ -13,6 +14,7 @@ from django.urls import reverse
 from django_otp.plugins.otp_totp.models import TOTPDevice
 from oidc.stepup_grants import issue_grant, spend_grant
 
+from onadata.apps.main import registration_views
 from onadata.apps.main.models import UserProfile
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.apps.main.views import profile_settings
@@ -172,6 +174,28 @@ class TestPasswordChangePageGate(TestBase):
         )
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password(NEW_PASSWORD))
+
+    def test_a_password_change_saves_only_the_password(self):
+        """An email change that commits while the page runs is not written
+        back with the address the page loaded."""
+        self.assertNotEqual(self.user.email, NEW_EMAIL)
+        grant = issue_grant(self.user.pk, "change-password")
+        gate = registration_views.refuse_page_action
+
+        def gate_then_change_email(request, action):
+            refusal = gate(request, action)
+            get_user_model().objects.filter(pk=self.user.pk).update(email=NEW_EMAIL)
+            return refusal
+
+        with patch.object(
+            registration_views, "refuse_page_action", gate_then_change_email
+        ):
+            response = self._post({"grant": grant})
+
+        self.assertEqual(response.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(NEW_PASSWORD))
+        self.assertEqual(self.user.email, NEW_EMAIL)
 
     @override_settings(MAX_LOGIN_ATTEMPTS=3)
     def test_repeated_wrong_old_passwords_lock_out_the_page(self):

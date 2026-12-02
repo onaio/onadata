@@ -771,6 +771,16 @@ class LockoutPasswordChangeForm(PasswordChangeForm):
             self.error_messages["password_incorrect"], code="password_incorrect"
         )
 
+    def save(self, commit=True):
+        """Set the new password and save only that column.
+
+        ``self.user`` was loaded when the request started. A full save would
+        write back an email or another value that changed since then."""
+        user = self.set_password_and_save(self.user, "new_password1", commit=False)
+        if commit:
+            user.save(update_fields=["password"])
+        return user
+
 
 class RecoveryCodeForm(BackupTokenForm):
     """Recovery-code step of the login wizard.
