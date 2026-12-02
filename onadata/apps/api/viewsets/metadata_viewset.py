@@ -13,7 +13,12 @@ from onadata.apps.api.permissions import MetaDataObjectPermissions
 from onadata.apps.api.tools import get_media_file_response
 from onadata.apps.logger.models import XForm
 from onadata.apps.main.models.meta_data import MetaData, type_for_form
-from onadata.libs.serializers.metadata_serializer import MetaDataSerializer
+from onadata.libs.serializers.metadata_serializer import (
+    DATAVIEW_TAG,
+    MEDIA_TYPE,
+    XFORM_TAG,
+    MetaDataSerializer,
+)
 from onadata.libs import filters
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
@@ -65,6 +70,32 @@ def _introduces_admin_meta_perms(content_object, data_value):
     return names_new_admin or (
         isinstance(content_object, XForm)
         and appoints_admins(content_object, data_value)
+    )
+
+
+def _linked_dataset(data_type, data_value):
+    """``(tag, pk)`` of the form or data view whose data a row holding
+    ``data_type`` and ``data_value`` serves, or None.
+
+    Reads the value as the media download does. Anyone who can read the host
+    form's media can download that data, so a link publishes it."""
+    if data_type != MEDIA_TYPE or not isinstance(data_value, str):
+        return None
+    parts = data_value.split()
+    tag = next(
+        (tag for tag in (DATAVIEW_TAG, XFORM_TAG) if data_value.startswith(tag)),
+        None,
+    )
+    if tag is None or len(parts) < 2:
+        return None
+    return tag, parts[1]
+
+
+def _change_links_dataset(row, data_type, data_value):
+    """Whether a change to ``row`` makes it link to data it did not link to."""
+    linked = _linked_dataset(data_type, data_value)
+    return linked is not None and linked != _linked_dataset(
+        row.data_type, row.data_value
     )
 
 
@@ -140,7 +171,7 @@ def _change_redirects_textit(row, data_type=None, data_value=None):
 
 
 def _write_changes(
-    content_object, data_type, data_value, turns_on_public_link, redirects_textit
+    content_object, data_type, data_value, publishes_data, redirects_textit
 ):
     """The ``(action, changed)`` pairs of a write of ``data_value`` as
     ``data_type`` on ``content_object``."""
@@ -150,7 +181,7 @@ def _write_changes(
             lambda: data_type == XFORM_META_PERMS
             and _introduces_admin_meta_perms(content_object, data_value),
         ),
-        (GATE_PUBLISH_DATA, turns_on_public_link),
+        (GATE_PUBLISH_DATA, publishes_data),
         (GATE_CHANGE_WEBHOOK, redirects_textit),
     )
 
@@ -191,8 +222,11 @@ class MetaDataViewSet(
                     content_object,
                     data_type,
                     data_value,
-                    lambda: data_type == PUBLIC_LINK
-                    and _turns_on_public_link(content_object, data_value),
+                    lambda: _linked_dataset(data_type, data_value) is not None
+                    or (
+                        data_type == PUBLIC_LINK
+                        and _turns_on_public_link(content_object, data_value)
+                    ),
                     lambda: data_type == TEXTIT
                     and _changes_textit(content_object, data_value),
                 ),
@@ -215,9 +249,8 @@ class MetaDataViewSet(
                     instance.content_object,
                     data_type,
                     data_value,
-                    lambda: _change_turns_on_public_link(
-                        instance, data_type, data_value
-                    ),
+                    lambda: _change_links_dataset(instance, data_type, data_value)
+                    or _change_turns_on_public_link(instance, data_type, data_value),
                     lambda: _change_redirects_textit(instance, data_type, data_value),
                 ),
             )

@@ -4,6 +4,9 @@ Tests for the step-up gates on form metadata that grants roles, publishes a
 form, or says where TextIt posts submissions.
 """
 
+import os
+
+from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
@@ -16,7 +19,7 @@ from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import 
 )
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.metadata_viewset import MetaDataViewSet
-from onadata.apps.logger.models import XForm
+from onadata.apps.logger.models import DataView, XForm
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import (
     EditorMinorRole,
@@ -306,6 +309,107 @@ class TestPublicLinkGate(MetaDataGateTestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(MetaData.public_link(self.xform))
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestLinkedDatasetGate(MetaDataGateTestCase):
+    """A media row that links to a form or data view lets anyone who can read
+    the host form's media download that data, so it publishes the data."""
+
+    audience = GATE_PUBLISH_DATA
+    media_url = "https://example.com/data.csv"
+
+    def setUp(self):
+        super().setUp()
+        self.link = f"xform {self.xform.pk} linked"
+
+    def _media_values(self):
+        return set(
+            MetaData.objects.filter(
+                object_id=self.xform.pk, data_type="media"
+            ).values_list("data_value", flat=True)
+        )
+
+    def test_linking_a_form_is_challenged(self):
+        """The 401 names the audience and no link is stored."""
+        response = self._create("media", self.link)
+
+        self.assert_challenged(response)
+        self.assertNotIn(self.link, self._media_values())
+
+    def test_a_grant_links_the_form(self):
+        """With a grant the link is stored."""
+        grant = self._grant()
+
+        response = self._create("media", self.link, self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn(self.link, self._media_values())
+        self.assert_spent(grant)
+
+    def test_linking_a_data_view_is_challenged(self):
+        """A data view link serves the data of the view's form."""
+        data_view = DataView.objects.create(
+            name="linked view",
+            xform=self.xform,
+            project=self.project,
+            columns=["name"],
+        )
+        link = f"dataview {data_view.pk} linked"
+
+        response = self._create("media", link)
+
+        self.assert_challenged(response)
+        self.assertNotIn(link, self._media_values())
+
+    def test_a_media_file_is_not_challenged(self):
+        """An uploaded file serves no form's data."""
+        self.assert_challenged(self._create("media", self.link))
+        path = os.path.join(
+            settings.PROJECT_ROOT,
+            "apps",
+            "main",
+            "tests",
+            "fixtures",
+            "transportation",
+            "screenshot.png",
+        )
+
+        self._add_form_metadata(self.xform, "media", "screenshot.png", path)
+
+        self.assertIn("screenshot.png", self._media_values())
+
+    def test_a_media_url_is_not_challenged(self):
+        """A URL row points elsewhere and serves no form's data."""
+        self.assert_challenged(self._create("media", self.link))
+
+        response = self._create("media", self.media_url)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn(self.media_url, self._media_values())
+
+    def test_turning_a_url_row_into_a_link_is_challenged(self):
+        """A PATCH without the type reads the type the row already has."""
+        MetaData.media_add_uri(self.xform, self.media_url)
+        row = MetaData.objects.get(data_type="media", data_value=self.media_url)
+
+        response = self._update(row, {"data_value": self.link}, method="patch")
+
+        self.assert_challenged(response)
+        row.refresh_from_db()
+        self.assertEqual(row.data_value, self.media_url)
+
+    def test_rewriting_a_link_is_not_challenged(self):
+        """A row that already links to the form publishes nothing new."""
+        response = self._create("media", self.link, self._with_grant(self._grant()))
+        self.assertEqual(response.status_code, 201, response.data)
+        row = MetaData.objects.get(pk=response.data["id"])
+
+        response = self._update(row, {"data_type": "media", "data_value": self.link})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        row.refresh_from_db()
+        self.assertEqual(row.data_value, self.link)
 
 
 @gating(GATE_PUBLISH_DATA)
