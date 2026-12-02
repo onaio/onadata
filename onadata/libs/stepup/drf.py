@@ -115,7 +115,7 @@ class RequiresStepUp:
             headers={"WWW-Authenticate": challenge_header(challenge)},
         )
 
-    def locked_for_update(self, request, instance):
+    def _locked_for_update(self, request, instance):
         """``instance`` as ``locked_for_gates`` returns it. ``gated_update``
         calls it in its transaction. An override can first lock other rows
         that the update writes."""
@@ -154,7 +154,7 @@ class RequiresStepUp:
         # pylint: disable=no-member
         gating = bool(gated_actions())
         with transaction.atomic() if gating else nullcontext():
-            instance = self.locked_for_update(request, self.get_object())
+            instance = self._locked_for_update(request, self.get_object())
             serializer = self.get_serializer(
                 instance, data=request.data, partial=partial
             )

@@ -1120,7 +1120,7 @@ class XFormViewSet(
         except exceptions.ValidationError:
             return None
 
-    def locked_for_update(self, request, instance):
+    def _locked_for_update(self, request, instance):
         """The form, locked after its project and the project it moves to."""
         if gated_actions():
             lock_projects(instance.project_id, self._project_named_in(request))
