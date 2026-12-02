@@ -225,10 +225,10 @@ def member_admin_roles(projects, members_team, user, role_name):
     organisation's projects.
 
     Mirrors ``add_user_to_organization``, which also runs for an existing
-    member. Each project is shared at the members team's role on it. An owner
-    gets ``role_name`` on every project, and a manager gets it on the projects
-    they created."""
-    projects = list(projects.prefetch_related("xform_set"))
+    member. Each project is shared at the members team's role on it, with its
+    forms and entity lists. An owner gets ``role_name`` on every project, and
+    a manager gets it on the projects they created."""
+    projects = list(projects.prefetch_related("xform_set", "entity_lists"))
     stored = _stored_meta_perms(
         [xform for project in projects for xform in project.xform_set.all()]
     )
@@ -238,6 +238,9 @@ def member_admin_roles(projects, members_team, user, role_name):
         role = admin_role(shared)
         if role is not None:
             granted.append((project, role))
+            granted.extend(
+                (entity_list, role) for entity_list in project.entity_lists.all()
+            )
         granted.extend(
             admin_roles_granted(project.xform_set.all(), shared, stored=stored)
         )

@@ -1,13 +1,17 @@
 # -*- coding: utf-8 -*-
 """Tests for onadata.libs.stepup.sharing."""
 
-from onadata.apps.api.models.organization_profile import create_organization_team
+from onadata.apps.api.models.organization_profile import (
+    create_organization_team,
+    get_organization_members_team,
+)
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.logger.models import EntityList
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.sharing import (
     holds_roles,
+    member_admin_roles,
     reapplying_appoints_admins,
 )
 
@@ -68,6 +72,29 @@ class TestHoldsRoles(SharingTestCase):
 
         with self.assertNumQueries(2):
             self.assertTrue(holds_roles(self.alice, granted))
+
+
+class TestMemberAdminRoles(SharingTestCase):
+    """``member_admin_roles`` mirrors what adding an organisation member
+    shares."""
+
+    def test_an_owner_is_shared_the_entity_lists_too(self):
+        """``ShareProject`` gives the role on entity lists as well."""
+        self._org_create()
+        self.project.organization = self.organization.user
+        self.project.save()
+        members_team = get_organization_members_team(self.organization)
+
+        granted = member_admin_roles(
+            self.organization.user.project_org.all(),
+            members_team,
+            self.alice,
+            OwnerRole.name,
+        )
+
+        self.assertIn((self.project, OwnerRole), granted)
+        for entity_list in self.entity_lists:
+            self.assertIn((entity_list, OwnerRole), granted)
 
 
 class TestReapplyingAppointsAdmins(SharingTestCase):
