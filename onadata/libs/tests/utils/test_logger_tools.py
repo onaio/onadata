@@ -1687,18 +1687,27 @@ class PublishXmlFormReplaceTestCase(TestBase):
         )
 
     def _managed_encrypted_form_with_a_submission(self):
-        dd = self._publish()
+        """An XML form encrypted with a managed key, with one submission."""
+        # The key goes in the XML. A save with ``public_key`` set and no
+        # submissions rebuilds the XML from an XLSForm, which this form lacks.
+        with open(self.xml_path, encoding="utf-8") as xml_file:
+            xml = xml_file.read().replace(
+                "</model>",
+                '<submission base64RsaPublicKey="fake-public-key"/></model>',
+                1,
+            )
+        dd = publish_xml_form(
+            ContentFile(xml.encode(), name="transportation.xml"),
+            self.user,
+            self.project,
+        )
+        XForm.objects.filter(pk=dd.pk).update(
+            public_key="fake-public-key", is_managed=True, num_of_submissions=1
+        )
         xform = XForm.objects.get(pk=dd.pk)
         self.assertFalse(xform.xls)
-        # Encrypting needs the json as a dict, as migration 0031 left it.
-        xform.json = xform.json_dict()
-        xform.public_key = "fake-public-key"
-        xform.is_managed = True
-        xform.save()
-        # A save puts the stored key back only while there are no submissions.
-        XForm.objects.filter(pk=xform.pk).update(num_of_submissions=1)
-        xform.refresh_from_db()
         self.assertTrue(xform.encrypted)
+        self.assertTrue(xform.is_managed)
         self.assertIn("base64RsaPublicKey", xform.xml)
         self.assertEqual(xform.num_of_submissions, 1)
         return xform

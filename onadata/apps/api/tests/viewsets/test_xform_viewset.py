@@ -6450,25 +6450,34 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             "transportation",
             "transportation.xml",
         )
+        with open(path, encoding="utf-8") as xml_file:
+            keyed_xml = xml_file.read().replace(
+                "</model>",
+                '<submission base64RsaPublicKey="fake-public-key"/></model>',
+                1,
+            )
         with HTTMock(enketo_mock):
-            with open(path, "rb") as xml_file:
-                request = self.factory.post(
-                    "/", data={"xml_file": xml_file}, **self.extra
-                )
-                response = XFormViewSet.as_view({"post": "create"})(request)
+            # The key goes in the XML. A save with ``public_key`` set and no
+            # submissions rebuilds the XML from an XLSForm, which this form
+            # lacks.
+            request = self.factory.post(
+                "/",
+                data={
+                    "xml_file": SimpleUploadedFile(
+                        "transportation.xml", keyed_xml.encode()
+                    )
+                },
+                **self.extra,
+            )
+            response = XFormViewSet.as_view({"post": "create"})(request)
             self.assertEqual(response.status_code, 201, response.data)
+            XForm.objects.filter(pk=response.data["formid"]).update(
+                public_key="fake-public-key", is_managed=True, num_of_submissions=1
+            )
             xform = XForm.objects.get(pk=response.data["formid"])
             self.assertFalse(xform.xls)
-            # Encrypting needs the json as a dict, as migration 0031 left it.
-            xform.json = xform.json_dict()
-            xform.public_key = "fake-public-key"
-            xform.is_managed = True
-            xform.save()
-            # A save puts the stored key back only while there are no
-            # submissions.
-            XForm.objects.filter(pk=xform.pk).update(num_of_submissions=1)
-            xform.refresh_from_db()
             self.assertTrue(xform.encrypted)
+            self.assertTrue(xform.is_managed)
             version = xform.version
 
             with open(path, "rb") as xml_file:
