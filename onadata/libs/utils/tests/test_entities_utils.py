@@ -802,6 +802,62 @@ class CreateUpdateEntityTestCase(TestBase):
             second_history.mutation_type, EntityHistory.MutationType.UPDATE
         )
 
+    def test_same_entity_updated_twice_from_repeat(self):
+        """Each repeat instance updates the Entity when they share the Entity"""
+        md = """
+        | survey   |
+        |          | type         | name         | label        | save_to      |
+        |          | begin_repeat | tree         | Tree         |              |
+        |          | barcode      | tree_id      | Tree ID      |              |
+        |          | text         | year_planted | Year planted | year_planted |
+        |          | end_repeat   |              |              |              |
+        | settings |              |              |              |              |
+        |          | form_title   | form_id      | version      |              |
+        |          | Trees        | trees        | 202607241130 |              |
+        | entities |              |              |              |              |
+        |          | list_name    | label        |              |              |
+        |          | trees_repeat | ${tree_id}   |              |              |
+        """
+        xform = self._publish_markdown(md, self.user)
+        entity_list = EntityList.objects.get(name="trees_repeat")
+        entity = Entity.objects.create(
+            entity_list=entity_list,
+            json={"year_planted": "2014", "label": "1"},
+            uuid="e02dc9a9-0451-419d-934d-6d5621e4c5d6",
+        )
+        xml = (
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees" version="202607241130">'
+            "<formhub><uuid>080c4868778a4c9fa20e71f6dc3ef285</uuid></formhub>"
+            "<tree>"
+            "<tree_id>1</tree_id>"
+            "<year_planted>2015</year_planted>"
+            "<meta>"
+            '<entity dataset="trees_repeat" update="1" '
+            'id="e02dc9a9-0451-419d-934d-6d5621e4c5d6" baseVersion="1"/>'
+            "</meta>"
+            "</tree>"
+            "<tree>"
+            "<tree_id>1</tree_id>"
+            "<year_planted>2016</year_planted>"
+            "<meta>"
+            '<entity dataset="trees_repeat" update="1" '
+            'id="e02dc9a9-0451-419d-934d-6d5621e4c5d6" baseVersion="1"/>'
+            "</meta>"
+            "</tree>"
+            "<meta>"
+            "<instanceID>uuid:86d21baf-75a2-4907-be8d-84dbacae2ebd</instanceID>"
+            "</meta>"
+            "</data>"
+        )
+        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
+        create_or_update_entity_from_instance(instance)
+
+        entity.refresh_from_db()
+        self.assertDictEqual(entity.json, {"year_planted": "2016", "label": "1"})
+        self.assertEqual(entity.history.count(), 2)
+
     def test_entities_updated_from_repeat_with_empty_instance(self):
         """Each Entity is updated from its own repeat instance
 
