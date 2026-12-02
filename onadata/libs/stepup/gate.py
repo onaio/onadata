@@ -161,15 +161,29 @@ def _spend_presented_grant(request, action: str, spent: set):
     return STEP_UP_REQUIRED
 
 
+def _decided_without_a_grant(request) -> bool:
+    """Whether the user's lack of a factor decides every gate of this request.
+
+    In local mode a user with no factor is let through or refused by
+    ``NO_FACTOR_POLICY``, the same way for each action, and a grant changes
+    nothing."""
+    return (
+        request.user.is_authenticated
+        and is_local_mode()
+        and not has_second_factor(request.user)
+    )
+
+
 def change_refusal(request, changes) -> tuple:
     """``(reason, audiences)`` for the gated change among ``changes``,
     ``(action, changed)`` pairs. ``reason`` is ``None`` to proceed.
 
     Spends the grant the request presents. A request with more than one gated
-    change is refused first, with ``ONE_GATED_CHANGE_PER_REQUEST``.
+    change is refused with ``ONE_GATED_CHANGE_PER_REQUEST``, unless no grant
+    could change the answer for this user.
     """
     gated = changed_gated_actions(changes)
-    if len(gated) > 1:
+    if len(gated) > 1 and not _decided_without_a_grant(request):
         return ONE_GATED_CHANGE_PER_REQUEST, gated
     if not gated:
         return None, gated
