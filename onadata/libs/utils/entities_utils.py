@@ -163,6 +163,12 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
     mutation_success_checks = ["1", "true"]
 
+    applied_entity_ids = set(
+        EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
+            "entity_id", flat=True
+        )
+    )
+
     # A repeat can create multiple Entities in the same EntityList
     for entity_node in entity_nodes:
         entity_uuid = entity_node.getAttribute("id")
@@ -187,7 +193,10 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
                 _create_entity_from_instance(instance, registration_form, entity_node)
 
         else:
-            if entity_node.getAttribute("update") in mutation_success_checks:
+            if (
+                entity.pk not in applied_entity_ids
+                and entity_node.getAttribute("update") in mutation_success_checks
+            ):
                 # Update Entity
                 _update_entity_from_instance(
                     entity, instance, registration_form, entity_node

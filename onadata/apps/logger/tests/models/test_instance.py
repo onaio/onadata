@@ -1015,6 +1015,80 @@ class TestInstance(TestBase):
         }
         self.assertDictEqual(entity.json, expected_json)
 
+    def _create_tree_update(self, xform, circumference, today, instance_id):
+        """Create an Instance that updates the existing Entity"""
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
+            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            f"<circumference>{circumference}</circumference>"
+            f"<today>{today}</today>"
+            "<meta>"
+            f"<instanceID>uuid:{instance_id}</instanceID>"
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48" update="1" baseVersion=""/>'
+            "</meta>"
+            "</data>"
+        )
+        return Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
+    def test_resave_does_not_overwrite_newer_update(self):
+        """Re-saving an older Instance does not overwrite a newer Entity update"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        older_instance = self._create_tree_update(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        self._create_tree_update(
+            xform, 32, "2024-06-19", "fa6bcdce-e344-4dbd-9227-0f1cbdddb09c"
+        )
+
+        Instance.objects.get(pk=older_instance.pk).save()
+
+        self.entity.refresh_from_db()
+        self.assertDictEqual(
+            self.entity.json,
+            {
+                "species": "purpleheart",
+                "geometry": "-1.286905 36.772845 0 0",
+                "latest_visit": "2024-06-19",
+                "circumference_cm": 32,
+                "label": "300cm purpleheart",
+            },
+        )
+
+    def test_resave_does_not_add_entity_history(self):
+        """Re-saving an unchanged Instance does not add Entity history"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        instance = self._create_tree_update(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        Instance.objects.get(pk=instance.pk).save()
+
+        self.assertEqual(self.entity.history.count(), 1)
+
+    def test_delete_does_not_reapply_entity_update(self):
+        """Deleting an older Instance does not overwrite a newer Entity update"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        older_instance = self._create_tree_update(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        self._create_tree_update(
+            xform, 32, "2024-06-19", "fa6bcdce-e344-4dbd-9227-0f1cbdddb09c"
+        )
+        ParsedInstance.objects.create(instance=older_instance)
+
+        Instance.objects.get(pk=older_instance.pk).set_deleted()
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 32)
+        self.assertEqual(self.entity.json["latest_visit"], "2024-06-19")
+        self.assertEqual(self.entity.history.count(), 2)
+
     def test_create_entity_exists(self):
         """Attempting to create an Entity that already exists fails"""
         self._simulate_existing_entity()
