@@ -1070,6 +1070,38 @@ class TestInstance(TestBase):
 
         self.assertEqual(self.entity.history.count(), 1)
 
+    def test_resave_after_create_does_not_update_entity(self):
+        """Re-saving an Instance that created an Entity does not update the Entity"""
+        xform = self._publish_entity_update_form(self.user)
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
+            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            "<circumference>30</circumference>"
+            "<today>2024-05-28</today>"
+            "<meta>"
+            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48" '
+            'create="1" update="1" baseVersion="">'
+            "<label>30cm purpleheart</label>"
+            "</entity>"
+            "</meta>"
+            "</data>"
+        )
+        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
+        entity = Entity.objects.get()
+        # A newer update made outside the submission
+        entity.json = {**entity.json, "circumference_cm": 32}
+        entity.save()
+
+        Instance.objects.get(pk=instance.pk).save()
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 32)
+        self.assertEqual(entity.history.count(), 1)
+
     def test_delete_does_not_reapply_entity_update(self):
         """Deleting an older Instance does not overwrite a newer Entity update"""
         self._simulate_existing_entity()
