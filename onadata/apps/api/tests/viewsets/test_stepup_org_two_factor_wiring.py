@@ -42,6 +42,7 @@ from onadata.apps.restservice.viewsets.restservices_viewset import RestServicesV
 from onadata.libs.permissions import ManagerRole, OwnerRole
 from onadata.libs.stepup.gate import has_second_factor
 from onadata.libs.stepup.policy import (
+    ALWAYS_REQUIRED_ORG_ACTIONS,
     GATE_CHANGE_WEBHOOK,
     GATE_PUBLISH_DATA,
     GATE_REQUIRE_AUTH,
@@ -241,6 +242,19 @@ class TestMergedXFormOwners(OrgWiringTestCase):
         merged = MergedXForm.objects.get(pk=response.data["id"])
         self.assertEqual(merged.project, self.org_project)
 
+    @gating(GATE_PUBLISH_DATA, *ALWAYS_REQUIRED_ORG_ACTIONS)
+    def test_an_org_requiring_another_action_refuses_merging_in(self):
+        """Any requirement covers the transfer, so an org requiring only
+        publish-data refuses a private merge into its project."""
+        forms = self._personal_forms()
+        self.assertFalse(self.org_project.shared)
+        self._require([GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._merge(self.org_project, forms))
+        self.assertFalse(MergedXForm.objects.exists())
+        self._require([])
+        self.assertEqual(self._merge(self.org_project, forms).status_code, 201)
+
     def _personal_forms_in_org_project(self):
         """Forms ``self.user`` owns, in a project ``denoinc`` owns, so only
         their project names ``denoinc``."""
@@ -273,14 +287,15 @@ class TestMergedXFormOwners(OrgWiringTestCase):
         self.assert_enrol_required(self._merge(public, forms))
         self.assertFalse(MergedXForm.objects.exists())
 
-    @gating(GATE_PUBLISH_DATA)
-    def test_a_public_merge_of_org_project_forms_goes_through_when_not_required(
+    @gating(GATE_PUBLISH_DATA, *ALWAYS_REQUIRED_ORG_ACTIONS)
+    def test_a_public_merge_of_org_project_forms_goes_through_with_no_requirement(
         self,
     ):
-        """A public merge of org project forms goes through when not required."""
+        """A public merge of org project forms goes through when the org
+        requires nothing. Any requirement covers the transfer it makes."""
         forms = self._personal_forms_in_org_project()
         public = self._own_public_project()
-        self._require([GATE_TRANSFER_PROJECT])
+        self._require([])
 
         response = self._merge(public, forms)
 

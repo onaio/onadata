@@ -51,6 +51,7 @@ from onadata.libs.permissions import (
     get_role,
 )
 from onadata.libs.stepup.policy import (
+    ALWAYS_REQUIRED_ORG_ACTIONS,
     GATE_GRANT_ORG_ADMIN,
     GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
@@ -646,6 +647,19 @@ class TestFormMoveOwners(OrgWiringTestCase):
 
         self.assert_enrol_required(self._move(self.org_project))
         self.assertEqual(self._project_of_the_form(), self.personal_project)
+
+    @gating(GATE_PUBLISH_DATA, *ALWAYS_REQUIRED_ORG_ACTIONS)
+    def test_an_org_requiring_another_action_refuses_moving_a_form_in(self):
+        """Any requirement covers the transfer, so an org requiring only
+        publish-data refuses moving a form into its project."""
+        self._personal_form()
+        self._require([GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._move(self.org_project))
+        self.assertEqual(self._project_of_the_form(), self.personal_project)
+        self._require([])
+        self.assertEqual(self._move(self.org_project).status_code, 201)
+        self.assertEqual(self._project_of_the_form(), self.org_project)
 
     def test_moving_a_form_in_goes_through_when_not_required(self):
         """Moving a form in goes through when not required."""
