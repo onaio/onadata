@@ -21,6 +21,7 @@ FEDERATED_SERVER = {
         "AUTHORIZATION_ENDPOINT": "https://idp.example/auth",
         "CLIENT_ID": "app",
         "SCOPE": "openid email",
+        "TOKEN_ENDPOINT": "https://idp.example/token",
         "STEP_UP": {
             "CLAIM": "acr",
             "SATISFIED_BY": ["gold"],
