@@ -52,8 +52,8 @@ def onadata_manages_second_factor() -> bool:
     effect.
     """
     # Without ENABLE_TWO_FACTOR, /api/v1/totp/* answers 404, so offer nothing.
-    return not identity_is_federated() and getattr(
-        settings, "ENABLE_TWO_FACTOR", False
+    return not identity_is_federated() and bool(
+        getattr(settings, "ENABLE_TWO_FACTOR", False)
     )
 
 

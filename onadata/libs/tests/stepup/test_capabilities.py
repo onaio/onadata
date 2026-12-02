@@ -102,3 +102,10 @@ class TestOnaDataManagesSecondFactor(TestCase):
                 STEP_UP=step_up, ENABLE_TWO_FACTOR=enabled
             ):
                 self.assertIs(onadata_manages_second_factor(), expected)
+
+    @override_settings(STEP_UP={"MODE": "local"}, ENABLE_TWO_FACTOR=1)
+    def test_a_truthy_setting_reads_as_true(self):
+        """A truthy ``ENABLE_TWO_FACTOR`` that is not a bool reads as True,
+        so clients receive a JSON boolean."""
+        self.assertIs(onadata_manages_second_factor(), True)
+        self.assertIs(account_capabilities()["orgTwoFactorRequirement"], True)
