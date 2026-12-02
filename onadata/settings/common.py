@@ -168,9 +168,7 @@ STEP_UP = {
 
 # Hide the code and state the step-up callback receives from error reports.
 DEFAULT_EXCEPTION_REPORTER = "oidc.error_reports.CallbackExceptionReporter"
-DEFAULT_EXCEPTION_REPORTER_FILTER = (
-    "onadata.libs.stepup.error_reports.StepUpExceptionReporterFilter"
-)
+DEFAULT_EXCEPTION_REPORTER_FILTER = "oidc.error_reports.CallbackExceptionReporterFilter"
 
 # Symmetric keys the authenticator seed and recovery codes are encrypted under
 # at rest (Fernet, url-safe base64). Ordered: the first key encrypts, every key
