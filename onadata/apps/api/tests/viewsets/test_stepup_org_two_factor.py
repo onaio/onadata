@@ -145,6 +145,20 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
         self.assertNotIn("unknown-0", " ".join(errors))
         self.assertEqual(self._required(), [])
 
+    def test_a_long_unknown_action_is_rejected_unechoed(self):
+        """An entry longer than every action is refused before it is checked
+        against the actions, so it is not echoed back."""
+        longest = max(map(len, ORG_SCOPED_ACTIONS))
+        action = "x" * (longest + 1)
+
+        response = self._patch_org({"two_factor_required_actions": [action]})
+
+        self.assertEqual(response.status_code, 400)
+        errors = str(response.data["two_factor_required_actions"])
+        self.assertIn(str(longest), errors)
+        self.assertNotIn(action, errors)
+        self.assertEqual(self._required(), [])
+
     def test_all_mixed_with_other_actions_is_rejected(self):
         """``"all"`` mixed with other actions is rejected."""
         response = self._patch_org(
