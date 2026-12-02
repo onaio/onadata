@@ -323,7 +323,10 @@ Audience                       Action
                                through ``/api/v1/projects/{pk}/forms``, if its meta
                                permissions make the users of the project owners or
                                managers of the form, unless ``transfer-project``
-                               covers the move
+                               covers the move; a change to the ``created_by`` of a
+                               form on ``/api/v1/forms/{pk}``, because the creator
+                               is made an owner when the project's permissions
+                               are applied to the form again
 ``share-project-admin``        a share of a project with the owner or manager role
                                through ``/api/v1/projects/{pk}/share``, unless each
                                user already has that role by a direct grant on the

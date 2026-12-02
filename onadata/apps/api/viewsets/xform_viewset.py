@@ -477,6 +477,12 @@ def _drops_require_auth(xform, validated_data):
     )
 
 
+def _changes_creator(xform, validated_data):
+    """A form's creator becomes an owner of it whenever the project's
+    permissions are applied to the form again."""
+    return validated_data.get("created_by", xform.created_by) != xform.created_by
+
+
 def _disables_encryption(xform, validated_data):
     """Mirrors what ``disable_xform_encryption`` refuses, so a request it
     would reject does not cost a grant."""
@@ -1092,6 +1098,10 @@ class XFormViewSet(
                 (
                     GATE_DISABLE_FORM_ENCRYPTION,
                     lambda: _disables_encryption(xform, validated_data),
+                ),
+                (
+                    GATE_SHARE_FORM_ADMIN,
+                    lambda: _changes_creator(xform, validated_data),
                 ),
             ),
         )

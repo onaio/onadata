@@ -29,6 +29,7 @@ from onadata.libs.stepup.policy import (
     GATE_DISABLE_FORM_ENCRYPTION,
     GATE_FORM_REQUIRE_AUTH,
     GATE_PUBLISH_DATA,
+    GATE_SHARE_FORM_ADMIN,
     GATE_TRANSFER_PROJECT,
 )
 
@@ -269,6 +270,54 @@ class TestFormRequireAuthGate(GateTestCase):
         self.assert_unspent(grant)
         self.assertTrue(self._require_auth())
         self.assertFalse(self.xform.shared_data)
+
+
+@gating(GATE_SHARE_FORM_ADMIN)
+class TestFormCreatorGate(GateTestCase):
+    """The creator of a form is made its owner when the project's
+    permissions are applied to the form again, so a change of creator
+    appoints an owner."""
+
+    audience = GATE_SHARE_FORM_ADMIN
+
+    def setUp(self):
+        super().setUp()
+        self._publish_xls_form_to_project()
+        self.alice = self._user("alice")
+        self.assertEqual(self.xform.created_by, self.user)
+
+    def _set_creator(self, user, headers=None):
+        return self._patch_form(
+            {"created_by": f"http://testserver/api/v1/users/{user.username}"},
+            headers,
+        )
+
+    def _creator(self):
+        self.xform.refresh_from_db()
+        return self.xform.created_by
+
+    def test_changing_the_creator_is_challenged(self):
+        response = self._set_creator(self.alice)
+
+        self.assert_challenged(response)
+        self.assertEqual(self._creator(), self.user)
+
+    def test_a_grant_lets_the_creator_change(self):
+        grant = self._grant()
+
+        response = self._set_creator(self.alice, self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._creator(), self.alice)
+        self.assert_spent(grant)
+
+    def test_keeping_the_creator_is_not_challenged(self):
+        self.assert_challenged(self._set_creator(self.alice))
+
+        response = self._set_creator(self.user)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._creator(), self.user)
 
 
 @gating(GATE_DISABLE_FORM_ENCRYPTION)
