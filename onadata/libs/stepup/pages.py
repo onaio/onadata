@@ -61,12 +61,9 @@ def gated_profile_values(require_auth, email, metadata) -> dict:
     }
 
 
-def refuse_gated_changes(request, before: dict, after: dict, owners=()):
-    """``None``, or a 403 for a gated value of what ``owners`` own changed
-    without a grant."""
+def refuse_gated_changes(request, before: dict, after: dict):
+    """``None``, or a 403 for a gated value changed without a grant."""
     reason, _audiences = change_refusal(
-        request,
-        ((action, after[action] != value) for action, value in before.items()),
-        owners,
+        request, ((action, after[action] != value) for action, value in before.items())
     )
     return _forbidden(reason)
