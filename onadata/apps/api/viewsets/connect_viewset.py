@@ -160,13 +160,14 @@ class ConnectViewSet(
         still read the current token from ``GET /api/v1/user``. A GET has no
         body, so send the grant in the ``X-Step-Up-Grant`` header.
         """
+        # Look the token up first, so a request that cannot succeed keeps its
+        # grant.
+        if not Token.objects.filter(user=request.user).exists():
+            raise ParseError(_(" Token not found!"))
         refusal = self.check_step_up(request, GATE_REGENERATE_API_KEY)
         if refusal is not None:
             return refusal
-        try:
-            Token.objects.get(user=request.user).delete()
-        except Token.DoesNotExist as exc:
-            raise ParseError(_(" Token not found!")) from exc
+        Token.objects.filter(user=request.user).delete()
 
         new_token = Token.objects.create(user=request.user)
 

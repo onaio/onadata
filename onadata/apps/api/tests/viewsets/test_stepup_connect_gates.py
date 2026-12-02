@@ -6,9 +6,10 @@ Tests for the step-up gates on regenerating the API and ODK tokens.
 from django.test.utils import override_settings
 from django.urls import reverse
 
-from oidc.stepup_grants import issue_grant
+from oidc.stepup_grants import issue_grant, spend_grant
 from registration.models import RegistrationProfile
 from rest_framework.authtoken.models import Token
+from rest_framework.test import force_authenticate
 
 from onadata.apps.api.models.odk_token import ODKToken
 from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
@@ -70,6 +71,20 @@ class TestTokenRegenerationGates(StepUpGateTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertNotEqual(self._api_token(), old_token)
         self.assertEqual(response.data, self._api_token())
+
+    def test_a_user_with_no_api_token_keeps_the_grant(self):
+        """The request cannot succeed, so the gate does not spend the grant."""
+        grant = issue_grant(self.user.pk, "regenerate-api-key")
+        Token.objects.filter(user=self.user).delete()
+        view = ConnectViewSet.as_view({"get": "regenerate_auth_token"})
+        request = self.factory.get("/", HTTP_X_STEP_UP_GRANT=grant)
+        force_authenticate(request, user=self.user)
+
+        response = view(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Token.objects.filter(user=self.user).exists())
+        self.assertTrue(spend_grant(self.user.pk, "regenerate-api-key", grant))
 
     @override_settings(
         CORS_ALLOW_ALL_ORIGINS=False,
