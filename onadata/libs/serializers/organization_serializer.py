@@ -28,6 +28,12 @@ from onadata.libs.serializers.user_profile_serializer import (
     get_audit_values,
     send_profile_updated_message,
 )
+from onadata.libs.stepup.capabilities import onadata_manages_second_factor
+from onadata.libs.stepup.policy import (
+    ALL_ORG_ACTIONS,
+    ORG_SCOPED_ACTIONS,
+    org_two_factor_action_choices,
+)
 
 # pylint: disable=invalid-name
 User = get_user_model()
@@ -44,6 +50,7 @@ ORGANIZATION_AUDIT_FIELDS = (
     "require_auth",
     "address",
     "phonenumber",
+    "two_factor_required_actions",
 )
 
 
@@ -93,11 +100,21 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
     metadata = JsonField(required=False)
     name = serializers.CharField(max_length=30)
     encryption_keys = serializers.SerializerMethodField()
+    two_factor_required_actions = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    two_factor_action_choices = serializers.SerializerMethodField()
 
     class Meta:
         model = OrganizationProfile
         exclude = ("created_by", "is_organization", "organization")
-        owner_only_fields = ("metadata", "email", "encryption_keys")
+        owner_only_fields = (
+            "metadata",
+            "email",
+            "encryption_keys",
+            "two_factor_required_actions",
+            "two_factor_action_choices",
+        )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -152,6 +169,13 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
         validated_data["organization"] = org_name
 
         profile = tools.create_organization_object(org, creator, validated_data)
+        # Setting this on a new organisation needs no grant, unlike changing
+        # it later. The organisation owns nothing yet, so a requirement can
+        # only add protection.
+        if "two_factor_required_actions" in validated_data:
+            profile.two_factor_required_actions = validated_data[
+                "two_factor_required_actions"
+            ]
         profile.save()
 
         return profile
@@ -164,6 +188,47 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
         ).order_by("-date_created")
 
         return KMSKeyInlineSerializer(kms_key_qs, many=True).data
+
+    def get_two_factor_action_choices(self, obj):  # pylint: disable=unused-argument
+        """The actions this deployment gates that an organisation can require
+        two-factor for. An empty list where OnaData does not own the second
+        factor."""
+        if not onadata_manages_second_factor():
+            return []
+        return org_two_factor_action_choices()
+
+    def validate_two_factor_required_actions(self, value):
+        """Return the actions deduplicated and sorted. Each must be one an
+        organisation can require two-factor for, or the list must be exactly
+        ``["all"]``.
+
+        Where OnaData does not own the second factor, the requirement has no
+        effect, so only an empty list is valid. An owner can then still clear
+        a requirement."""
+        actions = sorted(set(value))
+        if actions and not onadata_manages_second_factor():
+            raise serializers.ValidationError(
+                _(
+                    "This server does not manage two-factor authentication. An "
+                    "organisation cannot require it here."
+                )
+            )
+        if ALL_ORG_ACTIONS in actions and len(actions) > 1:
+            raise serializers.ValidationError(
+                _('"%(all)s" cannot be combined with other actions.')
+                % {"all": ALL_ORG_ACTIONS}
+            )
+        unknown = [
+            action
+            for action in actions
+            if action != ALL_ORG_ACTIONS and action not in ORG_SCOPED_ACTIONS
+        ]
+        if unknown:
+            raise serializers.ValidationError(
+                _("An organisation cannot require two-factor for: %(actions)s.")
+                % {"actions": ", ".join(unknown)}
+            )
+        return actions
 
     def validate_org(self, value):
         """

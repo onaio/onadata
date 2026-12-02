@@ -7,6 +7,7 @@ from itertools import chain
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext as _
 
+from guardian.shortcuts import get_perms
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -39,12 +40,14 @@ from onadata.libs.serializers.share_team_project_serializer import (
 from onadata.libs.serializers.team_serializer import TeamSerializer
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.gate import changed_gated_actions
+from onadata.libs.stepup.owners import team_owners
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
+    admin_roles_granted,
     grants_admin_role,
     holds_roles,
     reapplying_appoints_admins,
@@ -65,6 +68,24 @@ def _team_holds_role(team, project, role):
     return holds_roles(
         team, [(obj, role) for obj in chain([project], project.xform_set.all())]
     )
+
+
+def _share_owners(team, project, role_name, grants_new_admin):
+    """The accounts owning the team, the project, and each form of the project
+    that the share makes someone an owner or manager of.
+
+    A form on which the team holds the role already counts only when the
+    form's meta permissions, applied again, promote one of its users."""
+    yield team.organization_id
+    yield project.organization_id
+    xforms = project.xform_set.all()
+    if grants_new_admin:
+        for xform, role in admin_roles_granted(xforms, role_name):
+            if not role.has_role(get_perms(team, xform), xform):
+                yield xform.user_id
+    for xform in xforms:
+        if reapplying_appoints_admins((xform,)):
+            yield xform.user_id
 
 
 # pylint: disable=too-many-ancestors
@@ -103,7 +124,9 @@ class TeamViewSet(
         of it.
 
         The Owners team is both, and one grant covers it, under the first
-        audience the deployment gates."""
+        audience the deployment gates. Each change counts only the owners of
+        what it touches: the team's organisation for the organisation role,
+        and the owners of the team's projects and forms for the others."""
         join_audiences = (GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
         if request.method != "POST" or not any(map(is_gated, join_audiences)):
             return None
@@ -115,7 +138,17 @@ class TeamViewSet(
                 (GATE_SHARE_TEAM_ADMIN, lambda: team_reaches_admin_role(team)),
             )
         )
-        return self.check_step_up(request, gated[0]) if gated else None
+        if not gated:
+            return None
+        return self.check_step_up(
+            request,
+            gated[0],
+            owners={
+                GATE_GRANT_ORG_ADMIN: (team.organization_id,),
+                GATE_SHARE_TEAM_ADMIN: team_owners(team),
+            },
+            covers=((action, True) for action in gated[1:]),
+        )
 
     def _share_admin_refusal(self, request, validated_data):
         """Refuse giving a team an owner or manager role without a grant.
@@ -133,7 +166,11 @@ class TeamViewSet(
         # A share re-applies each form's meta permissions to all its users,
         # whatever role it names.
         if grants_new_admin or reapplying_appoints_admins(xforms):
-            return self.check_step_up(request, GATE_SHARE_TEAM_ADMIN)
+            return self.check_step_up(
+                request,
+                GATE_SHARE_TEAM_ADMIN,
+                owners=_share_owners(team, project, role_name, grants_new_admin),
+            )
         return None
 
     def _move_refusal(self, request, team, validated_data):
@@ -145,7 +182,11 @@ class TeamViewSet(
             team.organization,
         ):
             return None
-        return self.check_step_up(request, GATE_SHARE_TEAM_ADMIN)
+        return self.check_step_up(
+            request,
+            GATE_SHARE_TEAM_ADMIN,
+            owners=chain((organization,), team_owners(team)),
+        )
 
     def update(self, request, *args, **kwargs):
         return self.gated_update(

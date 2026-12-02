@@ -27,6 +27,7 @@ from onadata.libs.serializers.merged_xform_serializer import (
     MergedXFormSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.owners import project_owners
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, GATE_TRANSFER_PROJECT
 from onadata.libs.utils.bbox_tools import compute_instance_bbox
 from onadata.libs.utils.cache_tools import (
@@ -48,6 +49,17 @@ def _transfers_data(project, xforms):
         .exclude(organization_id=account)
         .exists()
     )
+
+
+def _create_owners(project, xforms):
+    """The merged dataset's project's owner, and each source form's owner and
+    project owner."""
+    yield from project_owners(project)
+    for xform in xforms:
+        yield xform.user_id
+    yield from Project.objects.filter(
+        pk__in={xform.project_id for xform in xforms}
+    ).values_list("organization_id", flat=True)
 
 
 def _publishes_data(project, xforms):
@@ -98,6 +110,7 @@ class MergedXFormViewSet(
                 (GATE_TRANSFER_PROJECT, lambda: _transfers_data(project, xforms)),
                 (GATE_PUBLISH_DATA, lambda: _publishes_data(project, xforms)),
             ),
+            owners=_create_owners(project, xforms),
         )
 
     def get_queryset(self):
