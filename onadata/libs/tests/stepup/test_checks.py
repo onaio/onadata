@@ -41,6 +41,15 @@ def _servers(**step_up):
     return {"idp": {"STEP_UP": {"REDIRECT_URI": "https://app.test/cb", **step_up}}}
 
 
+def _start_error():
+    """The error that stops the start, or ``""``."""
+    try:
+        require_valid_step_up_settings()
+    except ImproperlyConfigured as error:
+        return str(error)
+    return ""
+
+
 class TestRequireValidStepUpSettings(SimpleTestCase):
     """The WSGI module calls this, because a WSGI server runs no checks."""
 
@@ -97,6 +106,23 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
         """Every gated action would answer 503."""
         with self.assertRaisesMessage(ImproperlyConfigured, "stepup.E004"):
             require_valid_step_up_settings()
+
+    @override_settings(
+        STEP_UP={"ACTIONS": ["change-email"], "MODE": "federated"},
+        OPENID_CONNECT_AUTH_SERVERS=_servers(),
+    )
+    def test_an_unusable_popup_origin_stops_the_start(self):
+        """``stepup.W010`` sees only that ``STEP_UP_POPUP_ORIGIN`` is set.
+        ona-oidc's ``oidc.E003`` reports a value that is not an origin."""
+        with override_settings(STEP_UP_POPUP_ORIGIN="https://app.test"):
+            self.assertNotIn("STEP_UP_POPUP_ORIGIN", _start_error())
+
+        with override_settings(STEP_UP_POPUP_ORIGIN="app.test"):
+            self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])
+            error = _start_error()
+
+        self.assertIn("oidc.E003", error)
+        self.assertIn("STEP_UP_POPUP_ORIGIN must be an http or https origin", error)
 
     def test_every_step_up_check_carries_the_tag(self):
         """Each step-up check carries the tag, so the start-up check runs it."""

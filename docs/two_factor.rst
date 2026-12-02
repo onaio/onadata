@@ -495,7 +495,9 @@ shows all results.
    challenges.
 -  ``stepup.W010``. Federated actions are gated, but
    ``STEP_UP_POPUP_ORIGIN`` is not set. The callback page then cannot give a
-   grant to a browser.
+   grant to a browser. This check looks only at whether the setting is set.
+   A value that is set but is not an http or https origin, such as
+   ``app.test``, is ona-oidc's ``oidc.E003``, which stops the start.
 
 Sign in
 -------
