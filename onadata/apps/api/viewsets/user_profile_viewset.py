@@ -10,7 +10,7 @@ from copy import deepcopy
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.validators import ValidationError
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import Count
 from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.utils import timezone
@@ -201,6 +201,16 @@ def _changes_username(validated_data, profile) -> bool:
     return validated_data.get("username", current) != current
 
 
+def _is_organization(profile) -> bool:
+    """Whether ``profile`` is an organisation's. Reads the primary, as the
+    requirement lookup does."""
+    return (
+        OrganizationProfile.objects.using(DEFAULT_DB_ALIAS)
+        .filter(pk=profile.pk)
+        .exists()
+    )
+
+
 def _changes_consent(validated_data, profile) -> bool:
     """Whether a wholesale metadata write changes the consent record.
 
@@ -316,7 +326,7 @@ class UserProfileViewSet(
     def destroy(self, request, *args, **kwargs):
         """Deleting an organisation's profile deletes the organisation."""
         profile = self.get_object()
-        if OrganizationProfile.objects.filter(pk=profile.pk).exists():
+        if _is_organization(profile):
             refusal = self.check_step_up(
                 request, GATE_REMOVE_ORG_ADMIN, owners=(profile.user_id,)
             )
