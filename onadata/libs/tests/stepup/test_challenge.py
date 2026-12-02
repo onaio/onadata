@@ -8,6 +8,8 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
 
+from oidc.utils import CacheWriteFailed
+
 from onadata.libs.stepup.challenge import build_challenge, challenge_header
 
 GATED = {"ACTIONS": {"require-auth-toggle"}, "MODE": "local"}
@@ -95,6 +97,17 @@ class TestFederatedChallengeCannotBeBuilt(TestCase):
                 body = build_challenge("require-auth-toggle", self.user)
 
                 self.assertEqual(body["error"], "step_up_unavailable")
+
+    def test_a_cache_that_does_not_store_the_state(self):
+        """The gate answers 503 instead of a 500, as the start endpoint does."""
+        with patch(
+            "onadata.libs.stepup.challenge.start_step_up",
+            side_effect=CacheWriteFailed("the cache did not store the state"),
+        ):
+            body = build_challenge("require-auth-toggle", self.user)
+
+        self.assertEqual(body["error"], "step_up_unavailable")
+        self.assertNotIn("authorizationUrl", body)
 
     def test_a_server_missing_its_endpoints(self):
         with patch(

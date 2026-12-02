@@ -6,7 +6,6 @@ from collections.abc import Mapping
 
 from oidc.stepup_grants import issue_grant
 from oidc.stepup_viewsets import StepUpCallbackMixin
-from oidc.utils import CacheWriteFailed
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
@@ -17,7 +16,7 @@ from rest_framework.viewsets import ViewSet
 
 from onadata.libs.authentication import SSOHeaderAuthentication
 from onadata.libs.stepup.challenge import STEP_UP_UNAVAILABLE
-from onadata.libs.stepup.federated import start_step_up
+from onadata.libs.stepup.federated import START_FAILURES, start_step_up
 from onadata.libs.stepup.policy import is_gated, is_local_mode
 
 logger = logging.getLogger(__name__)
@@ -79,9 +78,7 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         auth_server = self.step_up_auth_server()
         try:
             url, _ = start_step_up(auth_server, audience, request.user)
-        except (ValueError, KeyError, CacheWriteFailed):
-            # No server carries a STEP_UP block, the one that does lacks its
-            # endpoints, or the cache did not store the state.
+        except START_FAILURES:
             logger.exception("step-up: cannot build an authorization request")
             return Response(
                 {"error": STEP_UP_UNAVAILABLE},

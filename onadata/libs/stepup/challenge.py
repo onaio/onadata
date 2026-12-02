@@ -3,11 +3,9 @@
 
 import logging
 
-from django.core.exceptions import ImproperlyConfigured
-
 from oidc.stepup import find_step_up_auth_server
 
-from onadata.libs.stepup.federated import start_step_up
+from onadata.libs.stepup.federated import START_FAILURES, start_step_up
 from onadata.libs.stepup.gate import STEP_UP_REQUIRED
 from onadata.libs.stepup.policy import is_local_mode
 
@@ -51,8 +49,7 @@ def build_challenge(action: str, user=None) -> dict:
 
     try:
         url, _ = start_step_up(auth_server, action, user)
-    except (ValueError, KeyError, TypeError, ImproperlyConfigured):
-        # The auth server is missing or malformed. Answer instead of raising.
+    except START_FAILURES:
         logger.exception("step-up: cannot build an authorization request")
         body["error"] = STEP_UP_UNAVAILABLE
         return body
