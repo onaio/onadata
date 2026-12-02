@@ -73,6 +73,19 @@ def admin_role(role_name):
     return ROLES[role_name] if role_name in ADMIN_ROLE_NAMES else None
 
 
+def project_admin_roles_granted(project, role_name):
+    """``(obj, role)`` for each owner or manager role that sharing ``project``
+    as ``role_name`` grants on it, its entity lists and its forms."""
+    role = admin_role(role_name)
+    outright = (
+        [(project, role)]
+        + [(entity_list, role) for entity_list in project.entity_lists.all()]
+        if role
+        else []
+    )
+    return outright + admin_roles_granted(project.xform_set.all(), role_name)
+
+
 def _direct_perms_on_model(holder, instances) -> dict:
     """The codenames ``holder``, a user or a group, holds by a direct grant on
     each of ``instances``, all of one model, keyed by primary key."""

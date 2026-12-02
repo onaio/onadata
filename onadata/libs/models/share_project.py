@@ -6,6 +6,7 @@ ShareProject model - facilitate sharing of a project to a user.
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
+from onadata.apps.logger.models.project import Project
 from onadata.libs.permissions import (
     ROLES,
     ManagerRole,
@@ -109,6 +110,8 @@ class ShareProject:
 
     @transaction.atomic()
     def __remove_user(self):
+        # Waits for a repeat share of this project that is being checked.
+        Project.objects.select_for_update().filter(pk=self.project.pk).first()
         role = ROLES.get(self.role)
 
         if role and self.user and self.project:

@@ -42,13 +42,15 @@ class ShareProjectSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         created_instances = []
+        repeat_only = validated_data.pop("repeat_only", False)
 
         for username in validated_data.pop("username").split(","):
             validated_data["username"] = username
             instance = ShareProject(**validated_data)
             created_instances.append(instance)
             share_project_async.apply_async(
-                args=[instance.project.pk, instance.username, instance.role]
+                args=[instance.project.pk, instance.username, instance.role],
+                kwargs={"repeat_only": True} if repeat_only else None,
             )
 
         return created_instances

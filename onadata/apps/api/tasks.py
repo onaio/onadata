@@ -12,7 +12,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import TemporaryUploadedFile
-from django.db import DatabaseError, OperationalError
+from django.db import DatabaseError, OperationalError, transaction
 from django.utils import timezone
 from django.utils.datastructures import MultiValueDict
 
@@ -23,6 +23,7 @@ from onadata.apps.api import tools
 from onadata.apps.logger.models import Instance, Project, ProjectInvitation, XForm
 from onadata.celeryapp import app
 from onadata.libs.models.share_project import ShareProject
+from onadata.libs.stepup.sharing import holds_roles, project_admin_roles_granted
 from onadata.libs.utils.cache_tools import (
     XFORM_REGENERATE_INSTANCE_JSON_TASK,
     safe_cache_delete,
@@ -217,8 +218,12 @@ def regenerate_form_instance_json(xform_id: int):
 
 
 @app.task(base=AutoRetryTask)
-def share_project_async(project_id, username, role, remove=False):
-    """Share project asynchronously"""
+def share_project_async(project_id, username, role, remove=False, repeat_only=False):
+    """Share project asynchronously.
+
+    ``repeat_only`` marks a share that was let through without a step-up
+    grant because the user already held every owner or manager role it
+    grants. It is skipped if one of those roles was revoked since."""
     try:
         project = Project.objects.get(pk=project_id)
 
@@ -226,8 +231,28 @@ def share_project_async(project_id, username, role, remove=False):
         logger.exception(err)
 
     else:
-        share = ShareProject(project, username, role, remove)
-        share.save()
+        if repeat_only:
+            _repeat_project_share(project, username, role)
+        else:
+            share = ShareProject(project, username, role, remove)
+            share.save()
+
+
+@transaction.atomic
+def _repeat_project_share(project, username, role):
+    # The project row lock orders this check with a removal of a share.
+    project = Project.objects.select_for_update().get(pk=project.pk)
+    user = User.objects.filter(username=username).first()
+    if user is None or not holds_roles(
+        user, project_admin_roles_granted(project, role)
+    ):
+        logger.warning(
+            "Skipped a repeat share of project %s: the user no longer holds "
+            "the role it repeats.",
+            project.pk,
+        )
+        return
+    ShareProject(project, username, role).save()
 
 
 @app.task(base=AutoRetryTask)

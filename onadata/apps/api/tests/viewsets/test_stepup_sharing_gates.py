@@ -20,6 +20,7 @@ from guardian.shortcuts import get_user_perms
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.models.organization_profile import create_organization_team
+from onadata.apps.api.tasks import share_project_async
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
@@ -43,6 +44,8 @@ from onadata.libs.stepup.policy import (
 )
 from onadata.libs.stepup.sharing import admin_roles_granted, grants_admin_role
 from onadata.libs.tests.stepup.test_challenge import FEDERATED_SERVER
+
+SHARE_TASK = "onadata.libs.serializers.share_project_serializer.share_project_async"
 
 PROJECT_VIEWSET = "onadata.apps.api.viewsets.project_viewset"
 XFORM_VIEWSET = "onadata.apps.api.viewsets.xform_viewset"
@@ -174,6 +177,37 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
 
         self.assertEqual(response.status_code, 204)
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.project))
+
+    @patch(SHARE_TASK)
+    def test_a_waived_share_is_queued_as_a_repeat(self, task):
+        """The task then checks the role again before it writes."""
+        ShareProject(self.project, "alice", ManagerRole.name).save()
+        grant = self._grant()
+
+        self.assertEqual(
+            self._share("tom", ManagerRole.name, self._with_grant(grant)).status_code,
+            204,
+        )
+        self.assertIsNone(task.apply_async.call_args.kwargs["kwargs"])
+        self.assertEqual(self._share("alice", ManagerRole.name).status_code, 204)
+        self.assertEqual(
+            task.apply_async.call_args.kwargs["kwargs"], {"repeat_only": True}
+        )
+
+    def test_a_repeat_share_after_a_revocation_writes_nothing(self):
+        """A removal that commits before the queued share runs stands."""
+        ShareProject(self.project, "tom", ManagerRole.name).save()
+        share_project_async(self.project.pk, "tom", ManagerRole.name, repeat_only=True)
+        self.assertTrue(ManagerRole.user_has_role(self.tom, self.project))
+        ShareProject(self.project, "alice", ManagerRole.name).save()
+        ShareProject(self.project, "alice", ManagerRole.name, remove=True).save()
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+
+        share_project_async(
+            self.project.pk, "alice", ManagerRole.name, repeat_only=True
+        )
+
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
 
     def test_a_role_held_only_through_a_team_is_challenged(self):
         """The share writes a direct grant, which stays after the user leaves

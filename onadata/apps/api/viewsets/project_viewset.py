@@ -66,11 +66,10 @@ from onadata.libs.stepup.policy import (
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
-    admin_role,
-    admin_roles_granted,
     grants_admin_role,
     holds_roles,
     move_appoints_admins,
+    project_admin_roles_granted,
 )
 from onadata.libs.utils.cache_tools import (
     clear_project_owner_cache,
@@ -293,33 +292,24 @@ class ProjectViewSet(
 
         return Response(serializer.data)
 
-    def _admin_roles_granted(self, role_name):
-        """``(object, role)`` for each owner or manager role sharing the
-        project as ``role_name`` hands out, on the project, its forms or its
-        entity lists."""
-        role = admin_role(role_name)
-        outright = (
-            [(self.object, role)]
-            + [(entity_list, role) for entity_list in self.object.entity_lists.all()]
-            if role
-            else []
-        )
-        return outright + admin_roles_granted(self.object.xform_set.all(), role_name)
-
     def _share_admin_refusal(self, request, validated_data):
         """Refuse appointing a project owner or manager without a grant.
 
         The role may be named outright or reached on a form through its meta
-        permissions. A target who already holds the role needs no grant."""
+        permissions. A target who already holds the role needs no grant, and
+        the share is then marked ``repeat_only`` in ``validated_data``. The
+        task checks such a share again when it runs, in case a role was
+        revoked in between."""
         if not is_gated(GATE_SHARE_PROJECT_ADMIN):
             return None
-        granted = self._admin_roles_granted(validated_data["role"])
+        granted = project_admin_roles_granted(self.object, validated_data["role"])
         if not granted:
             return None
         targets = User.objects.filter(
             username__in=validated_data["username"].split(",")
         )
         if all(holds_roles(user, granted) for user in targets):
+            validated_data["repeat_only"] = True
             return None
         return self.check_step_up(request, GATE_SHARE_PROJECT_ADMIN)
 
