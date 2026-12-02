@@ -14,6 +14,7 @@ from rest_framework.parsers import JSONParser
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
+from onadata.apps.api.models.organization_profile import OrganizationProfile
 from onadata.libs.stepup.drf import RequiresStepUp, lock_projects
 from onadata.libs.test_utils.stepup import project_and_form_locks
 from onadata.libs.tests.stepup.test_challenge import (
@@ -121,7 +122,10 @@ class TestRequiresStepUp(_GateHarness):
         refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
 
         self.assertEqual(refusal.status_code, 403)
-        self.assertEqual(refusal.data["error"], "enrol_required")
+        self.assertEqual(
+            refusal.data,
+            {"error": "enrol_required", "audience": "require-auth-toggle"},
+        )
         self.assertFalse(refusal.has_header("WWW-Authenticate"))
 
     @override_settings(STEP_UP={**GATED, "NO_FACTOR_POLICY": "deny_prompt_enroll"})
@@ -131,6 +135,62 @@ class TestRequiresStepUp(_GateHarness):
 
         self.assertEqual(refusal.status_code, 403)
         self.assertEqual(refusal.data["error"], "enrol_required")
+
+
+@override_settings(
+    ENABLE_TWO_FACTOR=True,
+    STEP_UP={
+        "ACTIONS": ["require-auth-toggle", "publish-data"],
+        "MODE": "local",
+        "NO_FACTOR_POLICY": "skip_gate",
+    },
+)
+class TestOrganizationEnrolRequired(_GateHarness):
+    """``denoinc`` is an organisation. ``self.user`` has no factor, so only
+    an organisation's requirement refuses them."""
+
+    def setUp(self):
+        super().setUp()
+        self.org_user = get_user_model().objects.create(username="denoinc")
+        OrganizationProfile.objects.create(
+            user=self.org_user,
+            name="Dennis",
+            creator=self.user,
+            two_factor_required_actions=["publish-data"],
+        )
+        self.assertFalse(TOTPDevice.objects.filter(user=self.user).exists())
+
+    def test_the_refusal_names_the_action_and_the_organisation(self):
+        """The 403 names the action and the organisation requiring it."""
+        self.assertIsNone(self.view.check_step_up(self._request(), "publish-data"))
+
+        refusal = self.view.check_step_up(
+            self._request(), "publish-data", owners=(self.org_user,)
+        )
+
+        self.assertEqual(refusal.status_code, 403)
+        self.assertEqual(
+            refusal.data,
+            {
+                "error": "enrol_required",
+                "audience": "publish-data",
+                "organization": "denoinc",
+            },
+        )
+
+    def test_the_refusal_names_the_change_the_organisation_requires(self):
+        """Of several gated changes, the one the organisation requires is
+        named, not the first."""
+        changes = (("require-auth-toggle", True), ("publish-data", True))
+        self.assertIsNone(self.view.gated_change_refusal(self._request(), changes))
+
+        refusal = self.view.gated_change_refusal(
+            self._request(), changes, owners=(self.org_user,)
+        )
+
+        self.assertEqual(refusal.status_code, 403)
+        self.assertEqual(refusal.data["audience"], "publish-data")
+        self.assertEqual(refusal.data["organization"], "denoinc")
 
 
 @override_settings(

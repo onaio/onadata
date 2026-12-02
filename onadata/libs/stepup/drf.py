@@ -73,6 +73,20 @@ def locked_form_for_gates(xform):
     return locked_for_gates(xform)
 
 
+def _enrol_required_body(reason, audiences) -> dict:
+    """The 403 body for ``reason``, an ``EnrolRequired``. It names the
+    audience refused and, when an organisation's requirement refused it, the
+    organisation."""
+    body = {
+        "error": ENROL_REQUIRED,
+        "audience": getattr(reason, "audience", audiences[0]),
+    }
+    organization = getattr(reason, "organization", None)
+    if organization:
+        body["organization"] = organization
+    return body
+
+
 class RequiresStepUp:
     """Refuse a gated action unless the request carries a single-use grant.
 
@@ -108,7 +122,7 @@ class RequiresStepUp:
             )
         if reason == ENROL_REQUIRED:
             return Response(
-                {"error": ENROL_REQUIRED},
+                _enrol_required_body(reason, audiences),
                 status=status.HTTP_403_FORBIDDEN,
             )
         challenge = build_challenge(audiences[0], request.user)

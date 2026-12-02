@@ -34,8 +34,6 @@ from onadata.libs.test_utils.stepup import (
     gating,
 )
 
-ENROL_REQUIRED = {"error": "enrol_required"}
-
 
 @override_settings(ENABLE_TWO_FACTOR=True)
 class OrgTwoFactorTestCase(TestAbstractViewSet):
@@ -77,8 +75,19 @@ class OrgTwoFactorTestCase(TestAbstractViewSet):
         self.assertEqual(self._required(), actions)
 
     def assert_enrol_required(self, response):
+        """Refused by an organisation's requirement, which the body names
+        with the action it requires."""
         self.assertEqual(response.status_code, 403, response.data)
-        self.assertEqual(response.data, ENROL_REQUIRED)
+        self.assertEqual(
+            set(response.data), {"error", "audience", "organization"}, response.data
+        )
+        self.assertEqual(response.data["error"], "enrol_required")
+        self.assertIn(response.data["audience"], ORG_SCOPED_ACTIONS)
+        self.assertTrue(
+            OrganizationProfile.objects.filter(
+                user__username=response.data["organization"]
+            ).exists()
+        )
 
 
 @gating("publish-data", "share-project-admin", "change-password")
@@ -436,7 +445,15 @@ class TestTwoFactorPolicyGate(StepUpGateTestCase, OrgTwoFactorTestCase):
 
         response = self._patch_org({"two_factor_required_actions": []})
 
-        self.assert_enrol_required(response)
+        self.assertEqual(response.status_code, 403, response.data)
+        self.assertEqual(
+            response.data,
+            {
+                "error": "enrol_required",
+                "audience": GATE_ORG_TWO_FACTOR_POLICY,
+                "organization": "denoinc",
+            },
+        )
         self.assertEqual(self._required(), ["publish-data"])
 
 

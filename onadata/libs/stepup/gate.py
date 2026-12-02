@@ -31,6 +31,18 @@ ONE_GATED_CHANGE_PER_REQUEST = "one_gated_change_per_request"
 GRANT_HEADER = "X-Step-Up-Grant"
 
 
+class EnrolRequired(str):
+    """``ENROL_REQUIRED``, naming the ``audience`` refused and the username of
+    the ``organization`` whose requirement refused it, or None when the
+    deployment's policy did."""
+
+    def __new__(cls, audience: str, organization=None):
+        reason = super().__new__(cls, ENROL_REQUIRED)
+        reason.audience = audience
+        reason.organization = organization
+        return reason
+
+
 class StepUpRefused(Exception):
     """A gated change was refused where no response can be returned.
 
@@ -138,9 +150,9 @@ def refusal_reason(request, action: str, owners=(), covers=()):
 
 
 def _no_factor_refusal(request, action: str, owners, covers):
-    """``None``, or ``ENROL_REQUIRED`` when the policy or an organisation in
-    ``owners`` refuses a user with no second factor."""
-    audience = action
+    """``None``, or an ``EnrolRequired`` when the policy or an organisation
+    in ``owners`` refuses a user with no second factor."""
+    audience, organization = action, None
     # Only an exact skip_gate opens the gate, so a misspelt policy refuses.
     if no_factor_policy() != POLICY_SKIP_GATE:
         message = _("Step-up refused: no second factor enrolled.")
@@ -156,7 +168,7 @@ def _no_factor_refusal(request, action: str, owners, covers):
             "factor for %(action)s."
         ) % {"organization": organization, "action": audience}
     _audit(request, Actions.STEP_UP_ENROL_REQUIRED, message, audience, logging.WARNING)
-    return ENROL_REQUIRED
+    return EnrolRequired(audience, organization)
 
 
 def _spend_presented_grant(request, action: str, spent: set):

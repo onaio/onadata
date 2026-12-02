@@ -101,7 +101,12 @@ A gated request can also get these answers:
 
 - **403** with ``"error": "enrol_required"``. The user has no second factor,
   and the deployment or the organisation does not let such users through.
-  Tell the user to enrol an authenticator.
+  The ``audience`` field names the refused action. If an organisation
+  refused it, the ``organization`` field gives the username of that
+  organisation. Tell the user to enrol an authenticator::
+
+      {"error": "enrol_required", "audience": "publish-data", "organization": "demo-org"}
+
 - **503** with ``"error": "step_up_unavailable"``. The deployment is in
   federated mode, but no provider is configured, or the provider has no
   endpoints. ``GET /api/v1/stepup/start`` gives the same answer. Start and
@@ -503,7 +508,9 @@ managers of the organisation get these two fields. Only owners can change
 them.
 
 In local mode, the gate then refuses a user with no second factor, with
-**403** and ``"error": "enrol_required"``. This occurs if the action touches a
+**403** and ``"error": "enrol_required"``. The ``audience`` field names the
+action that the organisation requires, and the ``organization`` field names
+the organisation. This occurs if the action touches a
 project, form, team or setting that such an organisation owns. A transfer
 counts the account that it leaves and the account that it goes to. A form can
 have an owner that is not the owner of its project. Thus, a project change
