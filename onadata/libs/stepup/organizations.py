@@ -41,10 +41,11 @@ def _owner_ids_by_action(owners, scoped) -> dict:
     return dict.fromkeys(scoped, _owner_ids(owners))
 
 
-def requiring_organization(owners, actions):
-    """The username of an organisation among ``owners`` whose
-    ``two_factor_required_actions`` covers any of ``actions``, an action name
-    or several, or None.
+def organization_requirement(owners, actions):
+    """``(username, action)`` for an organisation among ``owners`` whose
+    ``two_factor_required_actions`` covers ``action``, one of ``actions``, an
+    action name or several, or None. ``action`` is the first of ``actions``
+    that the organisation requires.
 
     ``owners`` is one set of owners for every action, or a mapping from an
     action to the owners of what that action touches. An organisation counts
@@ -59,9 +60,11 @@ def requiring_organization(owners, actions):
     The query reads the primary database. A lagging replica can miss a
     requirement that the organisation has set.
     """
-    scoped = ORG_SCOPED_ACTIONS.intersection(
-        (actions,) if isinstance(actions, str) else actions
-    )
+    scoped = [
+        action
+        for action in dict.fromkeys((actions,) if isinstance(actions, str) else actions)
+        if action in ORG_SCOPED_ACTIONS
+    ]
     if not scoped or not onadata_manages_second_factor():
         return None
     ids_by_action = _owner_ids_by_action(owners, scoped)
@@ -78,13 +81,11 @@ def requiring_organization(owners, actions):
     )
     return next(
         (
-            username
+            (username, action)
             for user_id, username, required in requirements
-            if any(
-                user_id in ids_by_action[action]
-                and requires_two_factor(required, action)
-                for action in scoped
-            )
+            for action in scoped
+            if user_id in ids_by_action[action]
+            and requires_two_factor(required, action)
         ),
         None,
     )

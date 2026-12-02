@@ -5,9 +5,11 @@ from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase, override_settings
 
 from onadata.apps.api.models.organization_profile import OrganizationProfile
-from onadata.libs.stepup.organizations import requiring_organization
+from onadata.libs.stepup.organizations import organization_requirement
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.tests.stepup.test_drf import _GateHarness
+
+DENOINC_PUBLISH = ("denoinc", "publish-data")
 
 
 @override_settings(ENABLE_TWO_FACTOR=True)
@@ -32,23 +34,23 @@ class OrgHarness(_GateHarness):
 class TestRequiringOrganization(OrgHarness):
     def test_returns_the_organisation_that_requires_the_action(self):
         """Returns the organisation that requires the action."""
-        self.assertIsNone(requiring_organization((self.org_user,), "publish-data"))
+        self.assertIsNone(organization_requirement((self.org_user,), "publish-data"))
         self._require(["publish-data"])
 
         self.assertEqual(
-            requiring_organization((self.org_user,), "publish-data"), "denoinc"
+            organization_requirement((self.org_user,), "publish-data"), DENOINC_PUBLISH
         )
 
     def test_any_of_several_actions_counts(self):
         """Any of several actions counts."""
         self._require(["share-team-admin"])
-        self.assertIsNone(requiring_organization((self.org_user,), "grant-org-admin"))
+        self.assertIsNone(organization_requirement((self.org_user,), "grant-org-admin"))
 
         self.assertEqual(
-            requiring_organization(
+            organization_requirement(
                 (self.org_user,), ("grant-org-admin", "share-team-admin")
             ),
-            "denoinc",
+            ("denoinc", "share-team-admin"),
         )
 
     def test_accepts_primary_keys(self):
@@ -56,7 +58,8 @@ class TestRequiringOrganization(OrgHarness):
         self._require(["publish-data"])
 
         self.assertEqual(
-            requiring_organization((self.org_user.pk,), "publish-data"), "denoinc"
+            organization_requirement((self.org_user.pk,), "publish-data"),
+            DENOINC_PUBLISH,
         )
 
     def test_refuses_an_owner_that_is_not_a_user_or_its_key(self):
@@ -65,7 +68,7 @@ class TestRequiringOrganization(OrgHarness):
 
         for owner in (self.organization, str(self.org_user.pk), True):
             with self.subTest(owner=owner), self.assertRaises(TypeError):
-                requiring_organization((owner,), "publish-data")
+                organization_requirement((owner,), "publish-data")
 
     def test_looks_up_every_owner_in_one_query(self):
         """Looks up every owner in one query."""
@@ -73,17 +76,19 @@ class TestRequiringOrganization(OrgHarness):
         owners = (self.person, self.org_user, self.user.pk, None)
 
         with self.assertNumQueries(1):
-            found = requiring_organization(owners, "publish-data")
+            found = organization_requirement(owners, "publish-data")
 
-        self.assertEqual(found, "denoinc")
+        self.assertEqual(found, DENOINC_PUBLISH)
 
     def test_no_query_for_an_account_action_or_no_owners(self):
         """No query for an account action or no owners."""
         self._require(["all"])
 
         with self.assertNumQueries(0):
-            self.assertIsNone(requiring_organization((self.org_user,), "change-email"))
-            self.assertIsNone(requiring_organization((), "publish-data"))
+            self.assertIsNone(
+                organization_requirement((self.org_user,), "change-email")
+            )
+            self.assertIsNone(organization_requirement((), "publish-data"))
 
     def test_owners_are_read_lazily(self):
         """A generator of owners is not consumed for an account action."""
@@ -93,10 +98,10 @@ class TestRequiringOrganization(OrgHarness):
             consumed.append(True)
             yield self.org_user
 
-        requiring_organization(owners(), "change-email")
+        organization_requirement(owners(), "change-email")
 
         self.assertEqual(consumed, [])
-        self.assertIsNone(requiring_organization(owners(), "publish-data"))
+        self.assertIsNone(organization_requirement(owners(), "publish-data"))
         self.assertEqual(consumed, [True])
 
 
@@ -108,11 +113,11 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgHarness):
         """With ``ENABLE_TWO_FACTOR`` off, no organisation is read."""
         self._require(["all"])
         self.assertEqual(
-            requiring_organization((self.org_user,), "publish-data"), "denoinc"
+            organization_requirement((self.org_user,), "publish-data"), DENOINC_PUBLISH
         )
 
         with override_settings(ENABLE_TWO_FACTOR=False), self.assertNumQueries(0):
-            found = requiring_organization((self.org_user,), "publish-data")
+            found = organization_requirement((self.org_user,), "publish-data")
 
         self.assertIsNone(found)
 
@@ -120,11 +125,11 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgHarness):
         """The identity provider owns the factor there."""
         self._require(["all"])
         self.assertEqual(
-            requiring_organization((self.org_user,), "publish-data"), "denoinc"
+            organization_requirement((self.org_user,), "publish-data"), DENOINC_PUBLISH
         )
 
         with override_settings(STEP_UP={"MODE": "federated"}):
-            found = requiring_organization((self.org_user,), "publish-data")
+            found = organization_requirement((self.org_user,), "publish-data")
 
         self.assertIsNone(found)
 
@@ -152,27 +157,27 @@ class TestRequiringOrganizationPerAction(OrgHarness):
         """An org counts only for the actions that touch it."""
         actions = ("grant-org-admin", "share-team-admin")
         self.assertEqual(
-            requiring_organization((self.org_user, self.other_user), actions),
-            "otherinc",
+            organization_requirement((self.org_user, self.other_user), actions),
+            ("otherinc", "grant-org-admin"),
         )
 
-        self.assertIsNone(requiring_organization(self._owners(), actions))
+        self.assertIsNone(organization_requirement(self._owners(), actions))
 
     def test_an_org_refuses_an_action_that_touches_it(self):
         """An org refuses an action that touches it."""
         self._require(["grant-org-admin"])
 
-        found = requiring_organization(
+        found = organization_requirement(
             self._owners(), ("grant-org-admin", "share-team-admin")
         )
 
-        self.assertEqual(found, "denoinc")
+        self.assertEqual(found, ("denoinc", "grant-org-admin"))
 
     def test_an_action_missing_from_the_mapping_has_no_owners(self):
         """An action missing from the mapping has no owners."""
         self._require(["publish-data"])
 
-        self.assertIsNone(requiring_organization(self._owners(), "publish-data"))
+        self.assertIsNone(organization_requirement(self._owners(), "publish-data"))
 
     def test_only_the_owners_of_the_actions_asked_for_are_read(self):
         """Only the owners of the actions asked for are read."""
@@ -182,7 +187,7 @@ class TestRequiringOrganizationPerAction(OrgHarness):
             consumed.append(True)
             yield self.other_user
 
-        found = requiring_organization(
+        found = organization_requirement(
             {"grant-org-admin": (self.org_user,), "share-team-admin": owners()},
             "grant-org-admin",
         )
@@ -212,6 +217,6 @@ class TestRequirementReadsThePrimary(TransactionTestCase):
             stale = OrganizationProfile.objects.get(pk=organization.pk)
             self.assertEqual(stale.two_factor_required_actions, [])
 
-            found = requiring_organization((org_user,), "publish-data")
+            found = organization_requirement((org_user,), "publish-data")
 
-        self.assertEqual(found, "denoinc")
+        self.assertEqual(found, DENOINC_PUBLISH)

@@ -7,7 +7,7 @@ from django.utils.translation import gettext as _
 
 from oidc.stepup_grants import spend_grant
 
-from onadata.libs.stepup.organizations import requiring_organization
+from onadata.libs.stepup.organizations import organization_requirement
 from onadata.libs.stepup.policy import (
     POLICY_SKIP_GATE,
     is_gated,
@@ -140,20 +140,22 @@ def refusal_reason(request, action: str, owners=(), covers=()):
 def _no_factor_refusal(request, action: str, owners, covers):
     """``None``, or ``ENROL_REQUIRED`` when the policy or an organisation in
     ``owners`` refuses a user with no second factor."""
+    audience = action
     # Only an exact skip_gate opens the gate, so a misspelt policy refuses.
     if no_factor_policy() != POLICY_SKIP_GATE:
         message = _("Step-up refused: no second factor enrolled.")
     else:
-        organization = requiring_organization(
+        requirement = organization_requirement(
             owners, (action, *changed_gated_actions(covers))
         )
-        if organization is None:
+        if requirement is None:
             return None
+        organization, audience = requirement
         message = _(
             "Step-up refused: organisation %(organization)s requires a second "
-            "factor."
-        ) % {"organization": organization}
-    _audit(request, Actions.STEP_UP_ENROL_REQUIRED, message, action, logging.WARNING)
+            "factor for %(action)s."
+        ) % {"organization": organization, "action": audience}
+    _audit(request, Actions.STEP_UP_ENROL_REQUIRED, message, audience, logging.WARNING)
     return ENROL_REQUIRED
 
 

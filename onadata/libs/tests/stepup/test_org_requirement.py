@@ -11,7 +11,7 @@ from onadata.libs.stepup.gate import (
     change_refusal,
     refusal_reason,
 )
-from onadata.libs.stepup.organizations import requiring_organization
+from onadata.libs.stepup.organizations import organization_requirement
 from onadata.libs.stepup.policy import (
     GATE_ORG_TWO_FACTOR_POLICY,
     GATE_REMOVE_ORG_ADMIN,
@@ -118,6 +118,28 @@ class TestRefusalReasonWithOwners(OrgHarness):
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].audit, {"audience": "publish-data"})
         self.assertIn("denoinc", records[0].getMessage())
+
+    def test_the_refusal_audits_the_action_the_organisation_requires(self):
+        """A covered change that the organisation requires is the one
+        audited, not the first gated change."""
+        self._require(["share-project-admin"])
+
+        with self.assertLogs("audit_logger", level="DEBUG") as captured:
+            reason = refusal_reason(
+                self._request(),
+                "publish-data",
+                (self.org_user,),
+                covers=(("share-project-admin", True),),
+            )
+
+        self.assertEqual(reason, ENROL_REQUIRED)
+        (record,) = [
+            r
+            for r in captured.records
+            if getattr(r, "formhub_action", None) == "step-up-enrol-required"
+        ]
+        self.assertEqual(record.audit, {"audience": "share-project-admin"})
+        self.assertIn("share-project-admin", record.getMessage())
 
     def test_an_action_the_organisation_does_not_list_proceeds(self):
         """An action the organisation does not list proceeds."""
@@ -240,7 +262,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
     @override_settings(STEP_UP={**SKIP_GATE, "NO_FACTOR_POLICY": "deny_prompt_enrol"})
     def test_deny_prompt_enrol_still_refuses_without_a_requirement(self):
         """``deny_prompt_enrol`` still refuses without a requirement."""
-        self.assertIsNone(requiring_organization((self.org_user,), "publish-data"))
+        self.assertIsNone(organization_requirement((self.org_user,), "publish-data"))
 
         reason = refusal_reason(self._request(), "publish-data", (self.org_user,))
 
