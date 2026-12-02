@@ -40,7 +40,11 @@ from onadata.libs.stepup.policy import (
     GATE_SHARE_FORM_ADMIN,
     GATE_SHARE_PROJECT_ADMIN,
 )
-from onadata.libs.stepup.sharing import admin_roles_granted, grants_admin_role
+from onadata.libs.stepup.sharing import (
+    admin_roles_granted,
+    grants_admin_role,
+    project_admin_roles_granted,
+)
 from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_MANAGER,
     EDITOR_BECOMES_OWNER,
@@ -236,7 +240,8 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         """The admin role check runs only when the deployment gates project admin
         shares."""
         with patch(
-            f"{PROJECT_VIEWSET}.admin_roles_granted", wraps=admin_roles_granted
+            f"{PROJECT_VIEWSET}.project_admin_roles_granted",
+            wraps=project_admin_roles_granted,
         ) as check:
             self.assert_challenged(self._share("tom", OwnerRole.name))
             self.assertTrue(check.called)
