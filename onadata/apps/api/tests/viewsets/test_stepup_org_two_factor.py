@@ -84,6 +84,7 @@ class OrgTwoFactorTestCase(TestAbstractViewSet):
 @gating("publish-data", "share-project-admin", "change-password")
 class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
     def test_an_owner_sets_the_actions_deduplicated_and_sorted(self):
+        """An owner sets the actions deduplicated and sorted."""
         response = self._patch_org(
             {
                 "two_factor_required_actions": [
@@ -100,12 +101,14 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
         self.assertEqual(self._required(), expected)
 
     def test_an_owner_sets_all(self):
+        """An owner sets ``["all"]``."""
         response = self._patch_org({"two_factor_required_actions": ["all"]})
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self._required(), ["all"])
 
     def test_an_owner_clears_the_actions(self):
+        """An owner clears the actions."""
         self._require(["all"])
 
         response = self._patch_org({"two_factor_required_actions": []})
@@ -114,6 +117,7 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
         self.assertEqual(self._required(), [])
 
     def test_an_unknown_action_is_rejected(self):
+        """An unknown action is rejected."""
         for actions in (["no-such-action"], ["publish-data", "change-password"]):
             response = self._patch_org({"two_factor_required_actions": actions})
 
@@ -122,6 +126,7 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
         self.assertEqual(self._required(), [])
 
     def test_all_mixed_with_other_actions_is_rejected(self):
+        """``"all"`` mixed with other actions is rejected."""
         response = self._patch_org(
             {"two_factor_required_actions": ["all", "publish-data"]}
         )
@@ -131,6 +136,7 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
         self.assertEqual(self._required(), [])
 
     def test_anonymous_users_do_not_see_the_fields(self):
+        """Anonymous users do not see the fields."""
         response = self._get_org()
         self.assertEqual(response.data["two_factor_required_actions"], [])
         self.assertIn("two_factor_action_choices", response.data)
@@ -152,6 +158,7 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
 
     @gating()
     def test_choices_are_empty_when_nothing_is_gated(self):
+        """Choices are empty when nothing is gated."""
         # setUp cached the profile under the class's settings.
         cache.clear()
 
@@ -188,6 +195,8 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgTwoFactorTestCase):
                 test()
 
     def test_the_choices_are_empty(self):
+        """The choices are empty."""
+
         def test():
             response = self._get_org()
 
@@ -197,6 +206,8 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgTwoFactorTestCase):
         self._each_deployment(test)
 
     def test_a_requirement_is_rejected(self):
+        """A requirement is rejected."""
+
         def test():
             response = self._patch_org(
                 {"two_factor_required_actions": ["publish-data"]}
@@ -209,6 +220,8 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgTwoFactorTestCase):
         self._each_deployment(test)
 
     def test_a_requirement_is_rejected_on_create(self):
+        """A requirement is rejected on create."""
+
         def test():
             view = OrganizationProfileViewSet.as_view({"post": "create"})
             request = self.factory.post(
@@ -229,6 +242,8 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgTwoFactorTestCase):
         self._each_deployment(test)
 
     def test_an_owner_clears_an_old_requirement(self):
+        """An owner clears an old requirement."""
+
         def test():
             self._require(["all"])
 
@@ -285,6 +300,7 @@ class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
     saves after it, writes the old policy back."""
 
     def test_the_row_is_read_for_update_before_the_save(self):
+        """The row is read for update before the save."""
         with CaptureQueriesContext(connection) as queries:
             response = self._patch_org({"name": "Renamed"})
 
@@ -315,12 +331,14 @@ class TestTwoFactorPolicyGate(StepUpGateTestCase, OrgTwoFactorTestCase):
     audience = GATE_ORG_TWO_FACTOR_POLICY
 
     def test_changing_the_actions_is_challenged(self):
+        """Changing the actions is challenged."""
         response = self._patch_org({"two_factor_required_actions": ["all"]})
 
         self.assert_challenged(response)
         self.assertEqual(self._required(), [])
 
     def test_a_grant_lets_the_change_through(self):
+        """A grant lets the change through."""
         grant = self._grant()
 
         response = self._patch_org(
@@ -332,6 +350,7 @@ class TestTwoFactorPolicyGate(StepUpGateTestCase, OrgTwoFactorTestCase):
         self.assert_spent(grant)
 
     def test_writing_back_the_same_actions_is_not_challenged(self):
+        """Writing back the same actions is not challenged."""
         self._require(["publish-data", "share-project-admin"])
         self.assert_challenged(
             self._patch_org({"two_factor_required_actions": ["publish-data"]})
@@ -351,6 +370,7 @@ class TestTwoFactorPolicyGate(StepUpGateTestCase, OrgTwoFactorTestCase):
         self.assertEqual(self._required(), ["publish-data", "share-project-admin"])
 
     def test_changing_it_with_require_auth_is_refused_whole(self):
+        """Changing it with ``require_auth`` is refused whole."""
         response = self._patch_org(
             {"two_factor_required_actions": ["all"], "require_auth": True}
         )
@@ -360,6 +380,7 @@ class TestTwoFactorPolicyGate(StepUpGateTestCase, OrgTwoFactorTestCase):
         self.assertEqual(self._required(), [])
 
     def test_an_owner_with_no_factor_is_refused_once_the_org_requires_it(self):
+        """An owner with no factor is refused once the org requires it."""
         TOTPDevice.objects.filter(user=self.user).delete()
         self.assertEqual(
             self._patch_org({"two_factor_required_actions": ["all"]}).status_code,
@@ -372,6 +393,7 @@ class TestTwoFactorPolicyGate(StepUpGateTestCase, OrgTwoFactorTestCase):
         self.assertEqual(self._required(), ["all"])
 
     def test_a_requirement_that_does_not_list_itself_still_guards_itself(self):
+        """A requirement that does not list itself still guards itself."""
         TOTPDevice.objects.filter(user=self.user).delete()
         self._require(["publish-data"])
         self.assertEqual(self._required(), ["publish-data"])
@@ -399,6 +421,7 @@ class TestTwoFactorSettingOnV2(StepUpGateTestCase, OrgTwoFactorTestCase):
         )
 
     def test_reads_the_fields(self):
+        """Reads the fields."""
         self._require(["publish-data"])
 
         response = self._get_org(viewset=OrganizationProfileViewSetV2)
@@ -414,6 +437,7 @@ class TestTwoFactorSettingOnV2(StepUpGateTestCase, OrgTwoFactorTestCase):
         self.assertNotIn("two_factor_action_choices", anonymous.data)
 
     def test_a_grant_lets_the_change_through_and_refreshes_both_caches(self):
+        """A grant lets the change through and refreshes both caches."""
         for cached in self._get_both():
             self.assertEqual(cached.data["two_factor_required_actions"], [])
         grant = self._grant()
@@ -433,6 +457,7 @@ class TestTwoFactorSettingOnV2(StepUpGateTestCase, OrgTwoFactorTestCase):
             )
 
     def test_an_invalid_value_is_rejected_and_keeps_the_grant(self):
+        """An invalid value is rejected and keeps the grant."""
         grant = self._grant()
 
         response = self._patch_v2(
@@ -467,6 +492,7 @@ class TestTwoFactorRequiredActionsOnCreate(StepUpGateTestCase, OrgTwoFactorTestC
         return OrganizationProfile.objects.filter(user__username="acme").first()
 
     def test_creating_applies_the_requested_actions_without_a_grant(self):
+        """Creating applies the requested actions without a grant."""
         for viewset, org in (
             (OrganizationProfileViewSet, "acme"),
             (OrganizationProfileViewSetV2, "acme2"),
@@ -485,6 +511,7 @@ class TestTwoFactorRequiredActionsOnCreate(StepUpGateTestCase, OrgTwoFactorTestC
             )
 
     def test_creating_stores_the_actions_deduplicated_and_sorted(self):
+        """Creating stores the actions deduplicated and sorted."""
         response = self._create(
             {
                 "two_factor_required_actions": [
@@ -502,12 +529,14 @@ class TestTwoFactorRequiredActionsOnCreate(StepUpGateTestCase, OrgTwoFactorTestC
         )
 
     def test_creating_without_the_field_requires_nothing(self):
+        """Creating without the field requires nothing."""
         response = self._create({})
 
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(self._acme().two_factor_required_actions, [])
 
     def test_creating_with_an_invalid_value_creates_nothing(self):
+        """Creating with an invalid value creates nothing."""
         response = self._create({"two_factor_required_actions": ["all", "x"]})
 
         self.assertEqual(response.status_code, 400)
@@ -549,6 +578,7 @@ class TestOrgTwoFactorEnforcement(OrgTwoFactorTestCase):
         return ManagerRole.user_has_role(self.alice, self.project)
 
     def test_a_listed_action_is_refused_to_a_user_with_no_factor(self):
+        """A listed action is refused to a user with no factor."""
         self._require(["share-project-admin"])
 
         response = self._share()
@@ -560,6 +590,7 @@ class TestOrgTwoFactorEnforcement(OrgTwoFactorTestCase):
         self.assertTrue(self._alice_manages())
 
     def test_an_action_the_org_does_not_list_is_allowed(self):
+        """An action the org does not list is allowed."""
         self._require(["publish-data"])
         self.assert_enrol_required(self._patch_project(self.project, {"public": True}))
 
@@ -569,6 +600,7 @@ class TestOrgTwoFactorEnforcement(OrgTwoFactorTestCase):
         self.assertTrue(self._alice_manages())
 
     def test_a_transfer_into_a_requiring_org_is_refused(self):
+        """A transfer into a requiring org is refused."""
         self._project_create({"name": "personal"})
         personal = self.project
         self.assertEqual(personal.organization, self.user)
@@ -586,6 +618,7 @@ class TestOrgTwoFactorEnforcement(OrgTwoFactorTestCase):
         self.assertEqual(personal.organization, self.organization.user)
 
     def test_a_transfer_out_of_a_requiring_org_is_refused(self):
+        """A transfer out of a requiring org is refused."""
         self._require(["transfer-project"])
         user_url = f"http://testserver/api/v1/users/{self.user.username}"
 
@@ -599,6 +632,7 @@ class TestOrgTwoFactorEnforcement(OrgTwoFactorTestCase):
         self.assertEqual(response.status_code, 200, response.data)
 
     def test_publishing_an_org_form_is_refused(self):
+        """Publishing an org form is refused."""
         self._publish_xls_form_to_project()
         self.assertEqual(self.xform.user, self.organization.user)
         self._require(["publish-data"])

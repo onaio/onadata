@@ -116,12 +116,14 @@ class TestProjectFormOwners(TeamWiringTestCase):
     def test_publishing_the_project_is_refused_when_the_form_owner_requires_it(
         self,
     ):
+        """Publishing the project is refused when the form owner requires it."""
         self._require_of(self.other, [GATE_PUBLISH_DATA])
 
         self.assert_enrol_required(self._patch_project({"public": True}))
         self.assertFalse(self._form_is_public())
 
     def test_publishing_the_project_goes_through_when_not_required(self):
+        """Publishing the project goes through when not required."""
         self._require_of(self.other, [])
 
         response = self._patch_project({"public": True})
@@ -130,6 +132,7 @@ class TestProjectFormOwners(TeamWiringTestCase):
         self.assertTrue(self._form_is_public())
 
     def test_a_transfer_is_refused_when_the_form_owner_requires_it(self):
+        """A transfer is refused when the form owner requires it."""
         third = self._third_org()
         self._require_of(self.other, [GATE_TRANSFER_PROJECT])
 
@@ -140,6 +143,7 @@ class TestProjectFormOwners(TeamWiringTestCase):
         self.assert_org_owns(self.xform.user, self.other)
 
     def test_a_transfer_goes_through_when_not_required(self):
+        """A transfer goes through when not required."""
         third = self._third_org()
         self._require_of(self.other, [])
 
@@ -150,12 +154,14 @@ class TestProjectFormOwners(TeamWiringTestCase):
         self.assert_org_owns(self.xform.user, third)
 
     def test_sharing_the_project_is_refused_when_the_form_owner_requires_it(self):
+        """Sharing the project is refused when the form owner requires it."""
         self._require_of(self.other, [GATE_SHARE_PROJECT_ADMIN])
 
         self.assert_enrol_required(self._share_project())
         self.assertFalse(self._alice_manages_the_form())
 
     def test_sharing_the_project_goes_through_when_not_required(self):
+        """Sharing the project goes through when not required."""
         self._require_of(self.other, [])
 
         self.assertEqual(self._share_project().status_code, 204)
@@ -172,12 +178,14 @@ class TestProjectFormOwners(TeamWiringTestCase):
         self.assert_enrol_required(self._share_project())
 
     def test_sharing_with_a_team_is_refused_when_the_form_owner_requires_it(self):
+        """Sharing with a team is refused when the form owner requires it."""
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._share_with_team())
         self.assertFalse(self._alice_manages_the_form())
 
     def test_sharing_with_a_team_goes_through_when_not_required(self):
+        """Sharing with a team goes through when not required."""
         self._require_of(self.other, [])
 
         self.assertEqual(self._share_with_team().status_code, 204)
@@ -203,6 +211,7 @@ class TestProjectFormOwners(TeamWiringTestCase):
     def test_a_team_share_counts_that_form_when_its_meta_perms_promote_a_user(
         self,
     ):
+        """A team share counts that form when its meta permissions promote a user."""
         self._team_manages_the_form_only()
         bob = self._create_user("bob", "bob", create_profile=True)
         EditorRole.add(bob, self.xform)
@@ -214,12 +223,14 @@ class TestProjectFormOwners(TeamWiringTestCase):
         self.assertFalse(self._team_manages(self.org_project))
 
     def test_inviting_a_manager_is_refused_when_the_form_owner_requires_it(self):
+        """Inviting a manager is refused when the form owner requires it."""
         self._require_of(self.other, [GATE_INVITE_PROJECT_ADMIN])
 
         self.assert_enrol_required(self._invite_a_manager())
         self.assertFalse(self.org_project.invitations.exists())
 
     def test_inviting_a_manager_goes_through_when_not_required(self):
+        """Inviting a manager goes through when not required."""
         self._require_of(self.other, [])
 
         response = self._invite_a_manager()
@@ -271,12 +282,14 @@ class TestPublicProjectDataViewOwners(DataViewOwnersTestCase):
     """Making the project public publishes the dataview's rows."""
 
     def test_publishing_is_refused_when_the_source_org_requires_it(self):
+        """Publishing is refused when the source org requires it."""
         self._require_of(self.other, [GATE_PUBLISH_DATA])
 
         self.assert_enrol_required(self._make_public())
         self.assertFalse(self._project_is_public())
 
     def test_publishing_goes_through_when_the_source_org_does_not(self):
+        """Publishing goes through when the source org does not."""
         self._require_of(self.other, [])
 
         response = self._make_public()
@@ -285,6 +298,7 @@ class TestPublicProjectDataViewOwners(DataViewOwnersTestCase):
         self.assertTrue(self._project_is_public())
 
     def test_the_source_projects_org_counts_for_a_form_it_does_not_own(self):
+        """The source project's org counts for a form it does not own."""
         XForm.objects.filter(pk=self.xform.pk).update(user=self.user)
         self._require_of(self.other, [GATE_PUBLISH_DATA])
 
@@ -292,6 +306,7 @@ class TestPublicProjectDataViewOwners(DataViewOwnersTestCase):
         self.assertFalse(self._project_is_public())
 
     def test_a_dataview_over_public_data_does_not_count_its_source(self):
+        """A dataview over public data does not count its source."""
         XForm.objects.filter(pk=self.xform.pk).update(shared_data=True)
         self._require_of(self.other, [GATE_PUBLISH_DATA])
 

@@ -31,6 +31,7 @@ class OrgHarness(_GateHarness):
 
 class TestRequiringOrganization(OrgHarness):
     def test_returns_the_organisation_that_requires_the_action(self):
+        """Returns the organisation that requires the action."""
         self.assertIsNone(requiring_organization((self.org_user,), "publish-data"))
         self._require(["publish-data"])
 
@@ -39,6 +40,7 @@ class TestRequiringOrganization(OrgHarness):
         )
 
     def test_any_of_several_actions_counts(self):
+        """Any of several actions counts."""
         self._require(["share-team-admin"])
         self.assertIsNone(requiring_organization((self.org_user,), "grant-org-admin"))
 
@@ -50,6 +52,7 @@ class TestRequiringOrganization(OrgHarness):
         )
 
     def test_accepts_primary_keys(self):
+        """Accepts primary keys."""
         self._require(["publish-data"])
 
         self.assertEqual(
@@ -65,6 +68,7 @@ class TestRequiringOrganization(OrgHarness):
                 requiring_organization((owner,), "publish-data")
 
     def test_looks_up_every_owner_in_one_query(self):
+        """Looks up every owner in one query."""
         self._require(["publish-data"])
         owners = (self.person, self.org_user, self.user.pk, None)
 
@@ -74,6 +78,7 @@ class TestRequiringOrganization(OrgHarness):
         self.assertEqual(found, "denoinc")
 
     def test_no_query_for_an_account_action_or_no_owners(self):
+        """No query for an account action or no owners."""
         self._require(["all"])
 
         with self.assertNumQueries(0):
@@ -144,6 +149,7 @@ class TestRequiringOrganizationPerAction(OrgHarness):
         }
 
     def test_an_org_counts_only_for_the_actions_that_touch_it(self):
+        """An org counts only for the actions that touch it."""
         actions = ("grant-org-admin", "share-team-admin")
         self.assertEqual(
             requiring_organization((self.org_user, self.other_user), actions),
@@ -153,6 +159,7 @@ class TestRequiringOrganizationPerAction(OrgHarness):
         self.assertIsNone(requiring_organization(self._owners(), actions))
 
     def test_an_org_refuses_an_action_that_touches_it(self):
+        """An org refuses an action that touches it."""
         self._require(["grant-org-admin"])
 
         found = requiring_organization(
@@ -162,11 +169,13 @@ class TestRequiringOrganizationPerAction(OrgHarness):
         self.assertEqual(found, "denoinc")
 
     def test_an_action_missing_from_the_mapping_has_no_owners(self):
+        """An action missing from the mapping has no owners."""
         self._require(["publish-data"])
 
         self.assertIsNone(requiring_organization(self._owners(), "publish-data"))
 
     def test_only_the_owners_of_the_actions_asked_for_are_read(self):
+        """Only the owners of the actions asked for are read."""
         consumed = []
 
         def owners():
@@ -189,6 +198,7 @@ class TestRequirementReadsThePrimary(TransactionTestCase):
     ``lagging_replica`` does."""
 
     def test_a_requirement_the_replica_does_not_have_yet_counts(self):
+        """A requirement the replica does not have yet counts."""
         creator = get_user_model().objects.create(username="ana")
         org_user = get_user_model().objects.create(username="denoinc")
         organization = OrganizationProfile.objects.create(

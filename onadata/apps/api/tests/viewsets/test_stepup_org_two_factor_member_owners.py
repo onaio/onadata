@@ -83,6 +83,7 @@ class TestOwnersTeamJoinAlone(MemberOwnersTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.other_project))
 
     def test_appointing_the_owner_goes_through_when_not_required(self):
+        """Appointing the owner goes through when not required."""
         self._require_of(self.other, [])
 
         response = self._add_member(OwnerRole.name)
@@ -127,6 +128,7 @@ class TestJoiningTheOwnersTeam(MemberOwnersTestCase):
         return view(request, pk=self.owners_team.pk)
 
     def test_the_managed_projects_org_does_not_count_for_the_org_role(self):
+        """The managed project's org does not count for the org role."""
         self._require_of(self.other, [GATE_GRANT_ORG_ADMIN])
 
         response = self._join()
@@ -136,12 +138,14 @@ class TestJoiningTheOwnersTeam(MemberOwnersTestCase):
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.other_project))
 
     def test_the_managed_projects_org_counts_for_the_project_role(self):
+        """The managed project's org counts for the project role."""
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._join())
         self.assertFalse(self.organization.is_organization_owner(self.alice))
 
     def test_the_teams_org_counts_for_the_org_role(self):
+        """The team's org counts for the org role."""
         self._require_of(self.other, [])
         self._require([GATE_GRANT_ORG_ADMIN])
 
@@ -178,6 +182,7 @@ class TestPromotingAMember(MemberOwnersTestCase):
     def test_promotion_ignores_the_org_of_a_project_the_members_team_manages(
         self,
     ):
+        """Promotion ignores the org of a project the members team manages."""
         self._require_of(self.other, ["all"])
 
         response = self._add_member(ManagerRole.name)
@@ -186,6 +191,7 @@ class TestPromotingAMember(MemberOwnersTestCase):
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.org_project))
 
     def test_promotion_counts_the_owner_of_a_form_she_gets_a_role_on(self):
+        """Promotion counts the owner of a form she gets a role on."""
         xform = self._form_other_owns_in_the_org_project()
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
@@ -193,6 +199,7 @@ class TestPromotingAMember(MemberOwnersTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, xform))
 
     def test_promotion_with_that_form_goes_through_when_not_required(self):
+        """Promotion with that form goes through when not required."""
         xform = self._form_other_owns_in_the_org_project()
         self._require_of(self.other, [])
 

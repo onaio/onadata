@@ -565,6 +565,7 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
     def test_gating_org_actions_without_the_policy_is_an_error(self):
+        """Gating org actions without the policy is an error."""
         errors = check_org_two_factor_requirement_is_guarded()
 
         self.assertEqual([e.id for e in errors], ["stepup.E003"])
@@ -572,6 +573,7 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
     def test_gating_org_actions_without_the_policy_stops_the_start(self):
+        """Gating org actions without the policy stops the start."""
         with self.assertRaisesMessage(ImproperlyConfigured, "stepup.E003"):
             require_valid_step_up_settings()
 
@@ -582,6 +584,7 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
         }
     )
     def test_gating_the_policy_too_lets_the_server_start(self):
+        """Gating the policy too lets the server start."""
         require_valid_step_up_settings()
 
     @override_settings(
@@ -592,14 +595,17 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
         }
     )
     def test_deny_prompt_enrol_is_silent(self):
+        """``deny_prompt_enrol`` is silent."""
         self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "federated"})
     def test_federated_mode_is_silent(self):
+        """Federated mode is silent."""
         self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
     def test_the_error_names_the_missing_actions(self):
+        """The error names the missing actions."""
         (error,) = check_org_two_factor_requirement_is_guarded()
 
         self.assertIn("org-two-factor-policy", error.hint)
@@ -627,10 +633,12 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
         }
     )
     def test_gating_the_policy_too_is_silent(self):
+        """Gating the policy too is silent."""
         self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["change-email"], "MODE": "local"})
     def test_gating_only_account_actions_is_silent(self):
+        """Gating only account actions is silent."""
         self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["remove-org-admin"], "MODE": "local"})

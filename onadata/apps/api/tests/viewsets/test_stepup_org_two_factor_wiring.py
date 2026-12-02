@@ -149,12 +149,14 @@ class TestDataViewOwners(OrgWiringTestCase):
         )
 
     def test_creating_a_public_dataview_is_refused_when_the_org_requires_it(self):
+        """Creating a public dataview is refused when the org requires it."""
         self._require([GATE_PUBLISH_DATA])
 
         self.assert_enrol_required(self._create(self.public_project))
         self.assertFalse(DataView.objects.exists())
 
     def test_creating_a_public_dataview_goes_through_when_not_required(self):
+        """Creating a public dataview goes through when not required."""
         self._require([GATE_TRANSFER_PROJECT])
 
         response = self._create(self.public_project)
@@ -163,6 +165,7 @@ class TestDataViewOwners(OrgWiringTestCase):
         self.assertEqual(DataView.objects.get().project, self.public_project)
 
     def test_moving_a_dataview_into_public_is_refused_when_the_org_requires_it(self):
+        """Moving a dataview into public is refused when the org requires it."""
         dataview = self._private_dataview()
         self._require([GATE_PUBLISH_DATA])
 
@@ -171,6 +174,7 @@ class TestDataViewOwners(OrgWiringTestCase):
         self.assertEqual(dataview.project, self.org_project)
 
     def test_moving_a_dataview_into_public_goes_through_when_not_required(self):
+        """Moving a dataview into public goes through when not required."""
         dataview = self._private_dataview()
         self._require([])
 
@@ -181,6 +185,7 @@ class TestDataViewOwners(OrgWiringTestCase):
         self.assertEqual(dataview.project, self.public_project)
 
     def test_the_dataview_projects_org_counts_for_a_personal_form(self):
+        """The dataview's project's org counts for a personal form."""
         self._project_create({"name": "personal"})
         self._publish_xls_form_to_project(xlsform_path=TUTORIAL)
         personal_form = self.xform
@@ -218,6 +223,7 @@ class TestMergedXFormOwners(OrgWiringTestCase):
         return forms
 
     def test_merging_into_an_org_project_is_refused_when_the_org_requires_it(self):
+        """Merging into an org project is refused when the org requires it."""
         forms = self._personal_forms()
         self._require([GATE_TRANSFER_PROJECT])
 
@@ -225,6 +231,7 @@ class TestMergedXFormOwners(OrgWiringTestCase):
         self.assertFalse(MergedXForm.objects.exists())
 
     def test_merging_into_an_org_project_goes_through_when_not_required(self):
+        """Merging into an org project goes through when not required."""
         forms = self._personal_forms()
         self._require([])
 
@@ -258,6 +265,7 @@ class TestMergedXFormOwners(OrgWiringTestCase):
 
     @gating(GATE_PUBLISH_DATA)
     def test_the_source_forms_project_org_refuses_a_public_merge(self):
+        """The source form's project's org refuses a public merge."""
         forms = self._personal_forms_in_org_project()
         public = self._own_public_project()
         self._require([GATE_PUBLISH_DATA])
@@ -269,6 +277,7 @@ class TestMergedXFormOwners(OrgWiringTestCase):
     def test_a_public_merge_of_org_project_forms_goes_through_when_not_required(
         self,
     ):
+        """A public merge of org project forms goes through when not required."""
         forms = self._personal_forms_in_org_project()
         public = self._own_public_project()
         self._require([GATE_TRANSFER_PROJECT])
@@ -330,6 +339,7 @@ class TestShareFormOwners(OrgWiringTestCase):
         return view(request, pk=xform.pk)
 
     def test_sharing_as_manager_is_refused_when_the_org_requires_it(self):
+        """Sharing as manager is refused when the org requires it."""
         xform = self._org_form()
         self._require([GATE_SHARE_FORM_ADMIN])
 
@@ -337,6 +347,7 @@ class TestShareFormOwners(OrgWiringTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, xform))
 
     def test_sharing_as_manager_goes_through_when_not_required(self):
+        """Sharing as manager goes through when not required."""
         xform = self._org_form()
         self._require([GATE_PUBLISH_DATA])
 
@@ -346,6 +357,7 @@ class TestShareFormOwners(OrgWiringTestCase):
         self.assertTrue(ManagerRole.user_has_role(self.alice, xform))
 
     def test_the_forms_project_org_counts_for_a_personal_form(self):
+        """The form's project's org counts for a personal form."""
         xform = self._personal_form_in_org_project()
         self._require([GATE_SHARE_FORM_ADMIN])
 
@@ -378,6 +390,7 @@ class TestXFormUpdateOwners(OrgWiringTestCase):
         return view(request, pk=self.xform.pk)
 
     def test_moving_into_an_org_project_is_refused_when_the_org_requires_it(self):
+        """Moving into an org project is refused when the org requires it."""
         self._require([GATE_TRANSFER_PROJECT])
 
         self.assert_enrol_required(self._move(self.org_project))
@@ -385,6 +398,7 @@ class TestXFormUpdateOwners(OrgWiringTestCase):
         self.assertEqual(self.xform.project, self.personal_project)
 
     def test_moving_into_an_org_project_goes_through_when_not_required(self):
+        """Moving into an org project goes through when not required."""
         self._require([GATE_PUBLISH_DATA])
 
         response = self._move(self.org_project)
@@ -414,12 +428,14 @@ class TestOrgProfileOwners(OrgWiringTestCase):
         return view(request, user=self.organization.user.username)
 
     def test_toggling_require_auth_is_refused_when_the_org_requires_it(self):
+        """Toggling ``require_auth`` is refused when the org requires it."""
         self._require([GATE_REQUIRE_AUTH])
 
         self.assert_enrol_required(self._toggle_require_auth())
         self.assertFalse(self._org_profile().require_auth)
 
     def test_toggling_require_auth_goes_through_when_not_required(self):
+        """Toggling ``require_auth`` goes through when not required."""
         self._require([GATE_PUBLISH_DATA])
 
         response = self._toggle_require_auth()
@@ -466,12 +482,14 @@ class TestMetaDataOwners(OrgWiringTestCase):
         self.assertEqual(bool(MetaData.public_link(content_object)), on)
 
     def test_a_form_link_is_refused_when_the_org_requires_it(self):
+        """A form link is refused when the org requires it."""
         self._require([GATE_PUBLISH_DATA])
 
         self.assert_enrol_required(self._create_link("xform", self.xform))
         self._assert_link(self.xform, False)
 
     def test_a_form_link_goes_through_when_not_required(self):
+        """A form link goes through when not required."""
         self._require([])
 
         response = self._create_link("xform", self.xform)
@@ -480,12 +498,14 @@ class TestMetaDataOwners(OrgWiringTestCase):
         self._assert_link(self.xform, True)
 
     def test_a_project_link_is_refused_when_the_org_requires_it(self):
+        """A project link is refused when the org requires it."""
         self._require([GATE_PUBLISH_DATA])
 
         self.assert_enrol_required(self._create_link("project", self.org_project))
         self._assert_link(self.org_project, False)
 
     def test_a_project_link_goes_through_when_not_required(self):
+        """A project link goes through when not required."""
         self._require([])
 
         response = self._create_link("project", self.org_project)
@@ -494,6 +514,7 @@ class TestMetaDataOwners(OrgWiringTestCase):
         self._assert_link(self.org_project, True)
 
     def test_a_submission_link_is_refused_when_its_forms_org_requires_it(self):
+        """A submission link is refused when its form's org requires it."""
         instance = self._org_submission()
         self._require([GATE_PUBLISH_DATA])
 
@@ -501,6 +522,7 @@ class TestMetaDataOwners(OrgWiringTestCase):
         self._assert_link(instance, False)
 
     def test_a_submission_link_goes_through_when_not_required(self):
+        """A submission link goes through when not required."""
         instance = self._org_submission()
         self._require([])
 
@@ -510,6 +532,7 @@ class TestMetaDataOwners(OrgWiringTestCase):
         self._assert_link(instance, True)
 
     def test_the_forms_project_org_counts_for_a_personal_form(self):
+        """The form's project's org counts for a personal form."""
         xform = self._personal_form_in_org_project()
         self._require([GATE_PUBLISH_DATA])
 
@@ -556,12 +579,14 @@ class TestOpenDataOwners(OrgWiringTestCase):
         )
 
     def test_creating_a_link_is_refused_when_the_org_requires_it(self):
+        """Creating a link is refused when the org requires it."""
         self._require([GATE_PUBLISH_DATA])
 
         self.assert_enrol_required(self._create())
         self.assertFalse(OpenData.objects.exists())
 
     def test_creating_a_link_goes_through_when_not_required(self):
+        """Creating a link goes through when not required."""
         self._require([])
 
         response = self._create()
@@ -570,6 +595,7 @@ class TestOpenDataOwners(OrgWiringTestCase):
         self.assertTrue(OpenData.objects.get(object_id=self.xform.pk).active)
 
     def test_reactivating_a_link_is_refused_when_the_org_requires_it(self):
+        """Reactivating a link is refused when the org requires it."""
         open_data = self._inactive_link()
         self._require([GATE_PUBLISH_DATA])
 
@@ -578,6 +604,7 @@ class TestOpenDataOwners(OrgWiringTestCase):
         self.assertFalse(open_data.active)
 
     def test_reactivating_a_link_goes_through_when_not_required(self):
+        """Reactivating a link goes through when not required."""
         open_data = self._inactive_link()
         self._require([])
 
@@ -588,6 +615,7 @@ class TestOpenDataOwners(OrgWiringTestCase):
         self.assertTrue(open_data.active)
 
     def test_the_forms_project_org_counts_for_a_personal_form(self):
+        """The form's project's org counts for a personal form."""
         xform = self._personal_form_in_org_project()
         self._require([GATE_PUBLISH_DATA])
 
@@ -644,12 +672,14 @@ class TestRestServiceOwners(OrgWiringTestCase):
         return list(RestService.objects.values_list("service_url", flat=True))
 
     def test_creating_a_webhook_is_refused_when_the_org_requires_it(self):
+        """Creating a webhook is refused when the org requires it."""
         self._require([GATE_CHANGE_WEBHOOK])
 
         self.assert_enrol_required(self._create())
         self.assertFalse(RestService.objects.exists())
 
     def test_creating_a_webhook_goes_through_when_not_required(self):
+        """Creating a webhook goes through when not required."""
         self._require([])
 
         response = self._create()
@@ -658,6 +688,7 @@ class TestRestServiceOwners(OrgWiringTestCase):
         self.assertEqual(self._service_urls(), [SERVICE_URL])
 
     def test_redirecting_a_webhook_is_refused_when_the_org_requires_it(self):
+        """Redirecting a webhook is refused when the org requires it."""
         service = self._service()
         self._require([GATE_CHANGE_WEBHOOK])
 
@@ -668,6 +699,7 @@ class TestRestServiceOwners(OrgWiringTestCase):
         self.assertEqual(service.service_url, SERVICE_URL)
 
     def test_redirecting_a_webhook_goes_through_when_not_required(self):
+        """Redirecting a webhook goes through when not required."""
         service = self._service()
         self._require([])
 
@@ -678,6 +710,7 @@ class TestRestServiceOwners(OrgWiringTestCase):
         self.assertEqual(service.service_url, OTHER_URL)
 
     def test_the_forms_project_org_counts_for_a_personal_form(self):
+        """The form's project's org counts for a personal form."""
         xform = self._personal_form_in_org_project()
         self._require([GATE_CHANGE_WEBHOOK])
 
@@ -688,12 +721,14 @@ class TestRestServiceOwners(OrgWiringTestCase):
         self.assertEqual(self._service_urls(), [SERVICE_URL])
 
     def test_the_page_refuses_a_webhook_when_the_org_requires_it(self):
+        """The page refuses a webhook when the org requires it."""
         self._require([GATE_CHANGE_WEBHOOK])
 
         self.assert_page_enrol_required(self._post_page())
         self.assertFalse(RestService.objects.exists())
 
     def test_the_page_adds_a_webhook_when_not_required(self):
+        """The page adds a webhook when not required."""
         self._require([])
 
         response = self._post_page()

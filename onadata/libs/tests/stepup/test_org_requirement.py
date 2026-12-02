@@ -40,6 +40,7 @@ ACCOUNT_ONLY_ACTIONS = {
 
 class TestOrgScopedActions(TestCase):
     def test_account_only_actions_are_not_org_scoped(self):
+        """Account only actions are not org scoped."""
         self.assertLessEqual(ACCOUNT_ONLY_ACTIONS, KNOWN_ACTIONS)
         self.assertFalse(ACCOUNT_ONLY_ACTIONS & ORG_SCOPED_ACTIONS)
         self.assertEqual(ORG_SCOPED_ACTIONS, KNOWN_ACTIONS - ACCOUNT_ONLY_ACTIONS)
@@ -47,19 +48,23 @@ class TestOrgScopedActions(TestCase):
 
 class TestRequiresTwoFactor(TestCase):
     def test_a_listed_action_is_covered(self):
+        """A listed action is covered."""
         self.assertTrue(requires_two_factor(["publish-data"], "publish-data"))
         self.assertFalse(requires_two_factor(["publish-data"], "transfer-project"))
 
     def test_all_covers_every_org_scoped_action(self):
+        """``"all"`` covers every org scoped action."""
         for action in ORG_SCOPED_ACTIONS:
             self.assertTrue(requires_two_factor(["all"], action), action)
 
     def test_all_does_not_cover_account_actions(self):
+        """``"all"`` does not cover account actions."""
         self.assertTrue(requires_two_factor(["all"], "publish-data"))
         for action in ACCOUNT_ONLY_ACTIONS:
             self.assertFalse(requires_two_factor(["all"], action), action)
 
     def test_any_requirement_covers_changing_itself_and_removing_owners(self):
+        """Any requirement covers changing itself and removing owners."""
         for action in (GATE_ORG_TWO_FACTOR_POLICY, GATE_REMOVE_ORG_ADMIN):
             with self.subTest(action=action):
                 self.assertFalse(requires_two_factor([], action))
@@ -79,6 +84,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
     organisation owning the target requires two-factor for the action."""
 
     def test_a_requiring_organisation_refuses_a_user_with_no_factor(self):
+        """A requiring organisation refuses a user with no factor."""
         self.assertIsNone(
             refusal_reason(self._request(), "publish-data", (self.org_user,))
         )
@@ -89,6 +95,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
         self.assertEqual(reason, ENROL_REQUIRED)
 
     def test_the_refusal_is_audited(self):
+        """The refusal is audited."""
         self._require(["publish-data"])
 
         with self.assertLogs("audit_logger", level="DEBUG") as captured:
@@ -105,6 +112,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
         self.assertIn("denoinc", records[0].getMessage())
 
     def test_an_action_the_organisation_does_not_list_proceeds(self):
+        """An action the organisation does not list proceeds."""
         self._require(["share-project-admin"])
         self.assertEqual(
             refusal_reason(self._request(), "share-project-admin", (self.org_user,)),
@@ -118,6 +126,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
     def test_a_covered_change_the_organisation_requires_refuses(self):
         # One grant covers every gated change in such a request, but the
         # organisation's rule applies to each of them.
+        """A covered change the organisation requires refuses."""
         self._require(["share-project-admin"])
         self.assertIsNone(
             refusal_reason(self._request(), "publish-data", (self.org_user,))
@@ -133,6 +142,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
         self.assertEqual(reason, ENROL_REQUIRED)
 
     def test_a_covered_change_that_does_not_happen_is_ignored(self):
+        """A covered change that does not happen is ignored."""
         self._require(["share-project-admin"])
 
         reason = refusal_reason(
@@ -145,6 +155,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
         self.assertIsNone(reason)
 
     def test_without_owners_nothing_changes(self):
+        """Without owners nothing changes."""
         self._require(["all"])
         self.assertEqual(
             refusal_reason(self._request(), "publish-data", (self.org_user,)),
@@ -154,6 +165,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
         self.assertIsNone(refusal_reason(self._request(), "publish-data"))
 
     def test_all_leaves_account_actions_alone(self):
+        """``"all"`` leaves account actions alone."""
         self._require(["all"])
         self.assertEqual(
             refusal_reason(self._request(), "publish-data", (self.org_user,)),
@@ -178,6 +190,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
         )
 
     def test_a_user_with_a_factor_is_challenged_as_before(self):
+        """A user with a factor is challenged as before."""
         self._require(["publish-data"])
         TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
 
@@ -186,6 +199,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
         self.assertEqual(reason, STEP_UP_REQUIRED)
 
     def test_change_refusal_passes_owners_on(self):
+        """Change refusal passes owners on."""
         self._require(["publish-data"])
         changes = (("publish-data", True), ("share-project-admin", False))
         self.assertEqual(
@@ -217,6 +231,7 @@ class TestRefusalReasonWithOwners(OrgHarness):
 
     @override_settings(STEP_UP={**SKIP_GATE, "NO_FACTOR_POLICY": "deny_prompt_enrol"})
     def test_deny_prompt_enrol_still_refuses_without_a_requirement(self):
+        """``deny_prompt_enrol`` still refuses without a requirement."""
         self.assertIsNone(requiring_organization((self.org_user,), "publish-data"))
 
         reason = refusal_reason(self._request(), "publish-data", (self.org_user,))
@@ -231,6 +246,7 @@ class TestFederatedModeIgnoresTheOrganisation(OrgHarness):
     answer."""
 
     def test_a_user_with_no_local_factor_is_challenged_not_refused(self):
+        """A user with no local factor is challenged not refused."""
         self.assertEqual(
             refusal_reason(self._request(), "publish-data"), STEP_UP_REQUIRED
         )

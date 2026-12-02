@@ -74,18 +74,21 @@ class AdminRemovalTestCase(OrgWiringTestCase):
 @gating(GATE_REMOVE_ORG_ADMIN)
 class TestOrgMemberRemoval(AdminRemovalTestCase):
     def test_removing_an_owner_is_refused_when_the_org_requires_anything(self):
+        """Removing an owner is refused when the org requires anything."""
         self._require(UNRELATED)
 
         self.assert_enrol_required(self._remove_alice())
         self.assertTrue(self._alice_is_owner())
 
     def test_removing_an_owner_goes_through_when_not_required(self):
+        """Removing an owner goes through when not required."""
         self._require([])
 
         self.assertEqual(self._remove_alice().status_code, 200)
         self.assertFalse(self._alice_is_owner())
 
     def test_removing_a_manager_is_refused_when_the_org_requires_anything(self):
+        """Removing a manager is refused when the org requires anything."""
         add_user_to_organization(self.organization, self.alice, ManagerRole.name)
         self.assertFalse(self._alice_is_owner())
         self._require(UNRELATED)
@@ -144,6 +147,7 @@ class TestOrgMemberRemoval(AdminRemovalTestCase):
 @gating(GATE_REMOVE_ORG_ADMIN)
 class TestOrgMemberDemotion(AdminRemovalTestCase):
     def test_demoting_an_owner_is_refused_when_the_org_requires_anything(self):
+        """Demoting an owner is refused when the org requires anything."""
         self._require(UNRELATED)
 
         for role in (ManagerRole.name, EditorRole.name):
@@ -152,6 +156,7 @@ class TestOrgMemberDemotion(AdminRemovalTestCase):
                 self.assertTrue(self._alice_is_owner())
 
     def test_demoting_an_owner_goes_through_when_not_required(self):
+        """Demoting an owner goes through when not required."""
         self._require([])
 
         response = self._members("put", role=EditorRole.name)
@@ -169,6 +174,7 @@ class TestOrgMemberDemotion(AdminRemovalTestCase):
         self.assertTrue(self._alice_is_owner())
 
     def test_demoting_a_manager_is_refused_when_the_org_requires_anything(self):
+        """Demoting a manager is refused when the org requires anything."""
         add_user_to_organization(self.organization, self.alice, ManagerRole.name)
         self.assertFalse(self._alice_is_owner())
         self._require(UNRELATED)
@@ -199,12 +205,14 @@ class TestOrgDeletion(AdminRemovalTestCase):
         return OrganizationProfile.objects.filter(pk=self.organization.pk).exists()
 
     def test_deleting_the_org_is_refused_when_it_requires_anything(self):
+        """Deleting the org is refused when it requires anything."""
         self._require(UNRELATED)
 
         self.assert_enrol_required(self._delete_org())
         self.assertTrue(self._org_exists())
 
     def test_deleting_the_org_goes_through_when_not_required(self):
+        """Deleting the org goes through when not required."""
         self._require([])
 
         self.assertEqual(self._delete_org().status_code, 204)
@@ -223,6 +231,7 @@ class TestOrgDeletion(AdminRemovalTestCase):
         self.assertTrue(self._org_exists())
 
     def test_deleting_the_org_profile_goes_through_when_not_required(self):
+        """Deleting the org profile goes through when not required."""
         self._require([])
 
         self.assertEqual(self._delete_profile().status_code, 204)
@@ -256,18 +265,21 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
     def test_leaving_the_owners_team_is_refused_when_the_org_requires_anything(
         self,
     ):
+        """Leaving the Owners team is refused when the org requires anything."""
         self._require(UNRELATED)
 
         self.assert_enrol_required(self._leave(self.owners_team))
         self.assertTrue(self._in_team(self.owners_team))
 
     def test_leaving_the_owners_team_goes_through_when_not_required(self):
+        """Leaving the Owners team goes through when not required."""
         self._require([])
 
         self.assertEqual(self._leave(self.owners_team).status_code, 201)
         self.assertFalse(self._in_team(self.owners_team))
 
     def test_leaving_another_team_goes_through(self):
+        """Leaving another team goes through."""
         self._require(UNRELATED)
 
         self.assertEqual(self._leave(self.other_team).status_code, 201)
@@ -276,6 +288,7 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
     def test_deleting_the_owners_team_is_refused_when_the_org_requires_anything(
         self,
     ):
+        """Deleting the Owners team is refused when the org requires anything."""
         self._require(UNRELATED)
 
         self.assert_enrol_required(self._delete(self.owners_team))
@@ -315,6 +328,7 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
         self.assertFalse(Team.objects.filter(pk=self.owners_team.pk).exists())
 
     def test_renaming_another_team_goes_through(self):
+        """Renaming another team goes through."""
         self._require(UNRELATED)
 
         self.assertEqual(self._rename(self.other_team, "renamed").status_code, 200)
@@ -322,6 +336,7 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
         self.assertTrue(self.other_team.name.endswith("#renamed"))
 
     def test_deleting_another_team_goes_through(self):
+        """Deleting another team goes through."""
         self._require(UNRELATED)
 
         self.assertEqual(self._delete(self.other_team).status_code, 204)

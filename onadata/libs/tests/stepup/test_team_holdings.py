@@ -73,6 +73,7 @@ class TestTeamAdminHoldings(TestBase):
         self.assertIsNotNone(obj.deleted_at)
 
     def test_a_deleted_project_is_not_counted(self):
+        """A deleted project is not counted."""
         ManagerRole.add(self.team, self.project)
         self.assertEqual(self._team_role_on(self.project), ManagerRole.name)
         self.assertEqual(self._holdings(), ({self.project.pk}, set()))
@@ -83,6 +84,7 @@ class TestTeamAdminHoldings(TestBase):
         self.assertEqual(self._holdings(), NOTHING)
 
     def test_a_deleted_form_is_not_counted(self):
+        """A deleted form is not counted."""
         ManagerRole.add(self.team, self.xform)
         self.assertEqual(self._team_role_on(self.xform), ManagerRole.name)
         self.assertEqual(self._holdings(), (set(), {self.xform.pk}))
@@ -93,6 +95,7 @@ class TestTeamAdminHoldings(TestBase):
         self.assertEqual(self._holdings(), NOTHING)
 
     def test_an_admin_role_held_directly_on_a_form_is_counted(self):
+        """An admin role held directly on a form is counted."""
         for role in (ManagerRole, OwnerRole):
             with self.subTest(role=role.name):
                 role.add(self.team, self.xform)
@@ -106,6 +109,7 @@ class TestTeamAdminHoldings(TestBase):
                 )
 
     def test_a_lesser_role_meta_perms_raise_to_manager_is_counted(self):
+        """A lesser role that meta permissions raise to manager is counted."""
         self._set_meta_perms(EDITOR_BECOMES_MANAGER)
         EditorRole.add(self.team, self.xform)
         self.assertEqual(self._team_role_on(self.xform), EditorRole.name)
@@ -117,6 +121,8 @@ class TestTeamAdminHoldings(TestBase):
         )
 
     def test_a_deleted_form_meta_perms_raise_to_manager_is_not_counted(self):
+        """A deleted form whose meta permissions raise a role to manager is
+        not counted."""
         self._set_meta_perms(EDITOR_BECOMES_MANAGER)
         EditorRole.add(self.team, self.xform)
         self.assertEqual(self._holdings(), (set(), {self.xform.pk}))
@@ -128,6 +134,7 @@ class TestTeamAdminHoldings(TestBase):
         self.assertEqual(list(team_holding_owners([self.team])), [])
 
     def test_a_lesser_role_no_meta_perms_raise_is_not_counted(self):
+        """A lesser role that no meta permissions raise is not counted."""
         EditorRole.add(self.team, self.xform)
         self.assertEqual(self._team_role_on(self.xform), EditorRole.name)
         meta_perms = list(
@@ -148,6 +155,7 @@ class TestTeamAdminHoldings(TestBase):
         self.assertEqual(list(team_holding_owners([self.team])), [])
 
     def test_a_team_managing_a_project_reaches_admin_in_one_query(self):
+        """A team managing a project reaches admin in one query."""
         ManagerRole.add(self.team, self.project)
         self.assertEqual(self._team_role_on(self.project), ManagerRole.name)
 

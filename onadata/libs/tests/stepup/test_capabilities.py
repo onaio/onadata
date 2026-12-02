@@ -36,6 +36,7 @@ class TestTwoFactorDisabled(TestCase):
                 self.assertFalse(capabilities[control])
 
     def test_an_organisation_cannot_require_two_factor(self):
+        """An organisation cannot require two-factor."""
         self.assertFalse(account_capabilities()["orgTwoFactorRequirement"])
 
     def test_changing_a_password_is_unaffected(self):

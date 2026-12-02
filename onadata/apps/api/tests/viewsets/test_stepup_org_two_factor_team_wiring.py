@@ -119,12 +119,14 @@ class TestTeamShareOwners(TeamWiringTestCase):
         return ManagerRole.user_has_role(self.alice, project)
 
     def test_sharing_an_admin_role_is_refused_when_the_org_requires_it(self):
+        """Sharing an admin role is refused when the org requires it."""
         self._require([GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._share(self.org_project))
         self.assertFalse(self._alice_manages(self.org_project))
 
     def test_sharing_an_admin_role_goes_through_when_not_required(self):
+        """Sharing an admin role goes through when not required."""
         self._require([])
 
         response = self._share(self.org_project)
@@ -133,6 +135,7 @@ class TestTeamShareOwners(TeamWiringTestCase):
         self.assertTrue(self._alice_manages(self.org_project))
 
     def test_the_projects_org_counts_when_it_is_not_the_teams(self):
+        """The project's org counts when it is not the team's."""
         other = self._other_org()
         self._project_create(
             {"name": "other project", "owner": _url("users", other.user.username)}
@@ -168,6 +171,7 @@ class TestTeamMoveOwners(TeamWiringTestCase):
         return self.team.organization
 
     def test_moving_a_team_out_is_refused_when_its_org_requires_it(self):
+        """Moving a team out is refused when its org requires it."""
         self._require([GATE_SHARE_TEAM_ADMIN])
         self._require_of(self.other, [])
 
@@ -175,6 +179,7 @@ class TestTeamMoveOwners(TeamWiringTestCase):
         self.assert_org_owns(self._team_org())
 
     def test_moving_a_team_in_is_refused_when_the_new_org_requires_it(self):
+        """Moving a team in is refused when the new org requires it."""
         self._require([])
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
@@ -182,6 +187,7 @@ class TestTeamMoveOwners(TeamWiringTestCase):
         self.assert_org_owns(self._team_org())
 
     def test_moving_a_team_goes_through_when_neither_org_requires_it(self):
+        """Moving a team goes through when neither org requires it."""
         self._require([])
         self._require_of(self.other, [])
 
@@ -200,12 +206,14 @@ class TestTeamJoinOwners(TeamWiringTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.org_project))
 
     def test_joining_an_admin_team_is_refused_when_the_org_requires_it(self):
+        """Joining an admin team is refused when the org requires it."""
         self._require([GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._join(self.team))
         self.assertFalse(self._in_team(self.team))
 
     def test_joining_an_admin_team_goes_through_when_not_required(self):
+        """Joining an admin team goes through when not required."""
         self._require([])
 
         response = self._join(self.team)
@@ -235,6 +243,7 @@ class TestJoinOwnersTeamChecksEveryAction(TeamWiringTestCase):
         self.assertFalse(self._in_team(self.owner_team))
 
     def test_an_org_requiring_only_the_second_action_refuses_the_join(self):
+        """An org requiring only the second action refuses the join."""
         self._require([GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._join(self.owner_team))
@@ -242,6 +251,7 @@ class TestJoinOwnersTeamChecksEveryAction(TeamWiringTestCase):
         self.assertFalse(self.organization.is_organization_owner(self.alice))
 
     def test_joining_the_owners_team_goes_through_when_not_required(self):
+        """Joining the Owners team goes through when not required."""
         self._require([])
 
         response = self._join(self.owner_team)
@@ -278,18 +288,21 @@ class TestTeamHoldingsOwners(TeamWiringTestCase):
         return third, view(request, pk=self.team.pk)
 
     def test_joining_is_refused_when_the_managed_projects_org_requires_it(self):
+        """Joining is refused when the managed project's org requires it."""
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._join(self.team))
         self.assertFalse(self._in_team(self.team))
 
     def test_joining_goes_through_when_the_managed_projects_org_does_not(self):
+        """Joining goes through when the managed project's org does not."""
         self._require_of(self.other, [])
 
         self.assertEqual(self._join(self.team).status_code, 201)
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.other_project))
 
     def test_moving_is_refused_when_the_managed_projects_org_requires_it(self):
+        """Moving is refused when the managed project's org requires it."""
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
         _third, response = self._move_to_a_third_org()
@@ -299,6 +312,7 @@ class TestTeamHoldingsOwners(TeamWiringTestCase):
         self.assert_org_owns(self.team.organization)
 
     def test_moving_goes_through_when_the_managed_projects_org_does_not(self):
+        """Moving goes through when the managed project's org does not."""
         self._require_of(self.other, [])
 
         third, response = self._move_to_a_third_org()
@@ -331,6 +345,7 @@ class TestTeamLesserHoldingsOwners(TeamWiringTestCase):
         return get_role(get_perms(self.team, project), project)
 
     def test_joining_ignores_the_org_of_a_project_the_team_only_reads(self):
+        """Joining ignores the org of a project the team only reads."""
         self.assertEqual(self._team_role_on(self.other_project), ReadOnlyRole.name)
 
         response = self._join(self.team)
@@ -341,6 +356,7 @@ class TestTeamLesserHoldingsOwners(TeamWiringTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.other_project))
 
     def test_joining_counts_the_org_once_the_team_manages_its_project(self):
+        """Joining counts the org once the team manages its project."""
         ShareTeamProject(self.team, self.other_project, ManagerRole.name).save()
         self.assertEqual(self._team_role_on(self.other_project), ManagerRole.name)
 
@@ -388,6 +404,7 @@ class TestMembersTeamLesserHoldingsOwners(OrgWiringTestCase):
     def test_adding_a_member_ignores_the_org_of_a_project_the_team_enters_data_on(
         self,
     ):
+        """Adding a member ignores the org of a project the team enters data on."""
         self._share_other_project(DataEntryRole)
 
         self.assertEqual(self._add_member().status_code, 201)
@@ -395,6 +412,7 @@ class TestMembersTeamLesserHoldingsOwners(OrgWiringTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.other_project))
 
     def test_adding_a_member_counts_the_org_once_the_team_manages_its_project(self):
+        """Adding a member counts the org once the team manages its project."""
         self._share_other_project(ManagerRole)
 
         self.assert_enrol_required(self._add_member())
@@ -433,12 +451,14 @@ class TestMembersTeamHoldingsOwners(OrgWiringTestCase):
     def test_adding_a_member_is_refused_when_a_managed_projects_org_requires_it(
         self,
     ):
+        """Adding a member is refused when a managed project's org requires it."""
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._add_member())
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.other_project))
 
     def test_adding_a_member_goes_through_when_no_managed_projects_org_does(self):
+        """Adding a member goes through when no managed project's org does."""
         self._require_of(self.other, [])
 
         self.assertEqual(self._add_member().status_code, 201)
@@ -480,6 +500,7 @@ class TestOwnersTeamHoldingsOwners(OrgWiringTestCase):
     def test_appointing_an_owner_is_refused_when_a_managed_projects_org_requires_it(
         self,
     ):
+        """Appointing an owner is refused when a managed project's org requires it."""
         self._require_of(self.other, ["all"])
 
         self.assert_enrol_required(self._add_owner())
@@ -488,6 +509,7 @@ class TestOwnersTeamHoldingsOwners(OrgWiringTestCase):
     def test_appointing_an_owner_goes_through_when_no_managed_projects_org_does(
         self,
     ):
+        """Appointing an owner goes through when no managed project's org does."""
         self._require_of(self.other, [])
 
         self.assertEqual(self._add_owner().status_code, 201)
@@ -515,6 +537,7 @@ class OrgMembersWiringTestCase(OrgWiringTestCase):
 @gating(GATE_GRANT_ORG_ADMIN)
 class TestOrgMembersOwners(OrgMembersWiringTestCase):
     def test_appointing_an_owner_is_refused_when_the_org_requires_it(self):
+        """Appointing an owner is refused when the org requires it."""
         self._require([GATE_GRANT_ORG_ADMIN])
 
         self.assert_enrol_required(self._add_owner())
@@ -531,6 +554,7 @@ class TestOrgMembersChecksEveryAction(OrgMembersWiringTestCase):
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.org_project))
 
     def test_an_org_requiring_only_the_second_action_refuses_the_owner(self):
+        """An org requiring only the second action refuses the owner."""
         self._require([GATE_SHARE_TEAM_ADMIN])
 
         self.assert_enrol_required(self._add_owner())
@@ -538,6 +562,7 @@ class TestOrgMembersChecksEveryAction(OrgMembersWiringTestCase):
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.org_project))
 
     def test_adding_the_owner_goes_through_when_not_required(self):
+        """Adding the owner goes through when not required."""
         self._require([])
 
         response = self._add_owner()
@@ -570,12 +595,14 @@ class TestRotateKeyOwners(OrgWiringTestCase):
         return view(request, user=self.organization.user.username)
 
     def test_rotating_the_key_is_refused_when_the_org_requires_it(self, rotate):
+        """Rotating the key is refused when the org requires it."""
         self._require([GATE_ROTATE_ORG_KEY])
 
         self.assert_enrol_required(self._rotate())
         rotate.assert_not_called()
 
     def test_rotating_the_key_goes_through_when_not_required(self, rotate):
+        """Rotating the key goes through when not required."""
         rotate.return_value = self._key("new-key")
         self._require([])
 
@@ -613,6 +640,7 @@ class TestFormMoveOwners(OrgWiringTestCase):
         self.assert_org_owns(self.xform.user)
 
     def test_moving_a_form_in_is_refused_when_the_org_requires_it(self):
+        """Moving a form in is refused when the org requires it."""
         self._personal_form()
         self._require([GATE_TRANSFER_PROJECT])
 
@@ -620,6 +648,7 @@ class TestFormMoveOwners(OrgWiringTestCase):
         self.assertEqual(self._project_of_the_form(), self.personal_project)
 
     def test_moving_a_form_in_goes_through_when_not_required(self):
+        """Moving a form in goes through when not required."""
         self._personal_form()
         self._require([])
 
@@ -629,6 +658,7 @@ class TestFormMoveOwners(OrgWiringTestCase):
         self.assertEqual(self._project_of_the_form(), self.org_project)
 
     def test_moving_an_org_form_out_is_refused_when_the_org_requires_it(self):
+        """Moving an org form out is refused when the org requires it."""
         self._org_form()
         self._require([GATE_TRANSFER_PROJECT])
 
@@ -640,6 +670,7 @@ class TestFormMoveOwners(OrgWiringTestCase):
 
     @gating(GATE_TRANSFER_PROJECT, GATE_SHARE_FORM_ADMIN)
     def test_an_org_requiring_only_the_covered_action_refuses_the_move(self):
+        """An org requiring only the covered action refuses the move."""
         alice = self._move_appointing_an_admin()
         self._require([GATE_SHARE_FORM_ADMIN])
 
@@ -649,6 +680,7 @@ class TestFormMoveOwners(OrgWiringTestCase):
 
     @gating(GATE_TRANSFER_PROJECT, GATE_SHARE_FORM_ADMIN)
     def test_a_move_appointing_an_admin_goes_through_when_not_required(self):
+        """A move appointing an admin goes through when not required."""
         alice = self._move_appointing_an_admin()
         self._require([])
 
@@ -716,12 +748,14 @@ class TestProjectInvitationOwners(OrgWiringTestCase):
         return response, invitation
 
     def test_inviting_an_owner_is_refused_when_the_org_requires_it(self, _send):
+        """Inviting an owner is refused when the org requires it."""
         self._require([GATE_INVITE_PROJECT_ADMIN])
 
         self.assert_enrol_required(self._create())
         self.assertFalse(self.org_project.invitations.exists())
 
     def test_inviting_an_owner_goes_through_when_not_required(self, _send):
+        """Inviting an owner goes through when not required."""
         self._require([])
 
         response = self._create()
@@ -730,6 +764,7 @@ class TestProjectInvitationOwners(OrgWiringTestCase):
         self.assertEqual(self.org_project.invitations.get().role, OwnerRole.name)
 
     def test_raising_an_invitation_is_refused_when_the_org_requires_it(self, _send):
+        """Raising an invitation is refused when the org requires it."""
         self._require([GATE_INVITE_PROJECT_ADMIN])
 
         response, invitation = self._raise_to_owner()
@@ -738,6 +773,7 @@ class TestProjectInvitationOwners(OrgWiringTestCase):
         self.assertEqual(invitation.role, EditorRole.name)
 
     def test_raising_an_invitation_goes_through_when_not_required(self, _send):
+        """Raising an invitation goes through when not required."""
         self._require([])
 
         response, invitation = self._raise_to_owner()
@@ -777,12 +813,14 @@ class TestFormPagesOwners(OrgWiringTestCase):
         return XForm.objects.get(pk=(xform or self.xform).pk).shared
 
     def test_sharing_a_form_is_refused_when_the_org_requires_it(self):
+        """Sharing a form is refused when the org requires it."""
         self._require([GATE_PUBLISH_DATA])
 
         self.assert_page_enrol_required(self._share_form())
         self.assertFalse(self._shared())
 
     def test_sharing_a_form_goes_through_when_not_required(self):
+        """Sharing a form goes through when not required."""
         self._require([])
 
         response = self._share_form()
@@ -791,6 +829,7 @@ class TestFormPagesOwners(OrgWiringTestCase):
         self.assertTrue(self._shared())
 
     def test_sharing_counts_the_forms_project_org_for_a_personal_form(self):
+        """Sharing counts the form's project's org for a personal form."""
         xform = self._personal_form_in_org_project()
         self.assertFalse(xform.shared)
         self._require([GATE_PUBLISH_DATA])
@@ -802,12 +841,14 @@ class TestFormPagesOwners(OrgWiringTestCase):
         self.assertTrue(self._shared(xform))
 
     def test_turning_on_the_public_link_is_refused_when_the_org_requires_it(self):
+        """Turning on the public link is refused when the org requires it."""
         self._require([GATE_PUBLISH_DATA])
 
         self.assert_page_enrol_required(self._turn_link_on())
         self.assertFalse(MetaData.public_link(self.xform))
 
     def test_turning_on_the_public_link_goes_through_when_not_required(self):
+        """Turning on the public link goes through when not required."""
         self._require([])
 
         response = self._turn_link_on()
