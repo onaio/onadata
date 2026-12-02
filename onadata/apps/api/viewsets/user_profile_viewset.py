@@ -221,6 +221,25 @@ def _merged_metadata(stored, incoming):
     return merged
 
 
+@transaction.atomic
+def _save_new_password(user_profile, new_password):
+    """Save ``new_password`` and when it was set, and nothing else.
+
+    A request that carries only a password grant must not write back a stale
+    email, require_auth or consent record. The profile row is locked and read
+    again before the edit time is merged into its metadata. It is locked
+    before the user row, in the order a profile update takes them."""
+    profile = UserProfile.objects.select_for_update().get(pk=user_profile.pk)
+    user = user_profile.user
+    user.set_password(new_password)
+    user.save(update_fields=["password"])
+    profile.metadata = {
+        **(profile.metadata or {}),
+        "last_password_edit": timezone.now().isoformat(),
+    }
+    profile.save(update_fields=["metadata", "date_modified"])
+
+
 # pylint: disable=too-many-ancestors
 class UserProfileViewSet(
     RequiresStepUp,
@@ -364,12 +383,7 @@ class UserProfileViewSet(
             return refusal
 
         data = {"username": user_profile.user.username}
-        metadata = user_profile.metadata or {}
-        metadata["last_password_edit"] = timezone.now().isoformat()
-        user_profile.user.set_password(new_password)
-        user_profile.metadata = metadata
-        user_profile.user.save()
-        user_profile.save()
+        _save_new_password(user_profile, new_password)
         data.update(invalidate_and_regen_tokens(user=user_profile.user))
 
         return Response(status=status.HTTP_200_OK, data=data)

@@ -394,6 +394,41 @@ class TestEmailAndPasswordGates(StepUpGateTestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password(new_password))
 
+    def test_a_password_change_writes_back_no_stale_profile_value(self):
+        """A concurrent change to the email or require_auth survives a
+        request that carries only a password grant."""
+        stale = UserProfile.objects.select_related("user").get(user=self.user)
+        UserProfile.objects.filter(pk=stale.pk).update(
+            require_auth=not stale.require_auth
+        )
+        type(self.user).objects.filter(pk=self.user.pk).update(
+            email="changed@example.org"
+        )
+        self.assertNotEqual(stale.user.email, "changed@example.org")
+        new_password = "Tr0ub4dor-and-3-horses"
+        view = UserProfileViewSet.as_view({"post": "change_password"})
+        request = self.factory.post(
+            "/",
+            data={
+                "current_password": self.login_password,
+                "new_password": new_password,
+                "grant": issue_grant(self.user.pk, "change-password"),
+            },
+            format="json",
+            **self.extra,
+        )
+
+        with patch.object(UserProfileViewSet, "get_object", return_value=stale):
+            response = view(request, user=self.user.username)
+
+        self.assertEqual(response.status_code, 200)
+        profile = UserProfile.objects.get(pk=stale.pk)
+        self.assertEqual(profile.require_auth, not stale.require_auth)
+        self.assertIn("last_password_edit", profile.metadata)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "changed@example.org")
+        self.assertTrue(self.user.check_password(new_password))
+
     @patch(
         "onadata.libs.serializers.user_profile_serializer."
         "send_verification_email.delay"
