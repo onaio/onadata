@@ -7,7 +7,13 @@ when a gate needs the owners.
 
 from django.db import DEFAULT_DB_ALIAS
 
-from onadata.apps.logger.models import DataView, Instance, Project, XForm
+from onadata.apps.logger.models import (
+    DataView,
+    Instance,
+    MergedXForm,
+    Project,
+    XForm,
+)
 from onadata.libs.stepup.sharing import roles_not_held, team_admin_objects
 
 
@@ -46,6 +52,30 @@ def private_dataview_owners(project):
         )
         .order_by()
         .values_list("xform__user_id", "xform__project__organization_id")
+        .distinct()
+    ):
+        yield user_id
+        yield organization_id
+
+
+def private_merged_source_owners(project):
+    """The accounts owning each active source form, and its project, whose
+    data is not public, of a merged dataset in ``project`` that is not public.
+
+    Saving ``project`` public makes each such merged dataset public, and a
+    public merged dataset serves the submissions of its source forms. Reads
+    the primary, as :func:`private_dataview_owners` does."""
+    for user_id, organization_id in (
+        MergedXForm.objects.using(DEFAULT_DB_ALIAS)
+        .filter(
+            project=project,
+            deleted_at__isnull=True,
+            shared=False,
+            xforms__deleted_at__isnull=True,
+            xforms__shared_data=False,
+        )
+        .order_by()
+        .values_list("xforms__user_id", "xforms__project__organization_id")
         .distinct()
     ):
         yield user_id

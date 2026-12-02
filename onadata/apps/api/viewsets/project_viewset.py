@@ -64,6 +64,7 @@ from onadata.libs.stepup.owners import (
     granted_owners,
     new_role_owners,
     private_dataview_owners,
+    private_merged_source_owners,
     project_owners,
 )
 from onadata.libs.stepup.policy import (
@@ -125,11 +126,12 @@ def _transfer_owners(project, validated_data):
 
 def _publish_owners(project):
     """The project's owner and the owners of the data that saving it public
-    publishes: its private forms, and the private forms its dataviews read.
-    A dataview in the project can read a form in another account's
-    project."""
+    publishes: its private forms, the private forms its dataviews read, and
+    the private sources of its merged datasets. A dataview or merged dataset
+    in the project can read a form in another account's project."""
     yield from project_owners(project)
     yield from form_user_ids(project.xform_set.filter(shared=False))
+    yield from private_merged_source_owners(project)
     if not project.shared:
         yield from private_dataview_owners(project)
 

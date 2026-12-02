@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from guardian.shortcuts import get_perms
 
+from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_team_wiring import (
     TeamWiringTestCase,
 )
@@ -24,8 +25,9 @@ from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
     _url,
 )
 from onadata.apps.api.tools import add_user_to_team
+from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
-from onadata.apps.logger.models import DataView, XForm
+from onadata.apps.logger.models import DataView, MergedXForm, XForm
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import EditorRole, ManagerRole
 from onadata.libs.stepup.policy import (
@@ -327,3 +329,66 @@ class TestTransferDataViewOwners(DataViewOwnersTestCase):
         self.org_project.refresh_from_db()
         self.assert_org_owns(self.org_project.organization)
         self.assertFalse(self.org_project.shared)
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestPublicProjectMergedDatasetOwners(OrgWiringTestCase):
+    """A private merged dataset in ``self.org_project`` reads private forms in
+    a project that ``otherinc`` owns. Saving the project public makes the
+    merged dataset public, and it serves those forms' submissions. ``denoinc``
+    requires nothing, so only ``otherinc`` can refuse."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = self._other_org()
+        self._project_create(
+            {"name": "other project", "owner": _url("users", self.other.user.username)}
+        )
+        other_project = self.project
+        sources = [
+            self._publish_markdown(MD, self.user, project=other_project, id_string=name)
+            for name in ("a", "b")
+        ]
+        for xform in sources:
+            self.assert_org_owns(xform.project.organization, self.other)
+            self.assertFalse(xform.shared_data)
+        self._require([])
+        self.merged = self._merge(sources)
+        self.assertFalse(self.merged.shared)
+        self.assertFalse(self.org_project.shared)
+
+    def _merge(self, xforms):
+        view = MergedXFormViewSet.as_view({"post": "create"})
+        data = {
+            "xforms": [_url("forms", xform.pk) for xform in xforms],
+            "name": "Merged Dataset",
+            "project": _url("projects", self.org_project.pk),
+        }
+        response = view(self.factory.post("/", data=data, **self.extra))
+        self.assertEqual(response.status_code, 201, response.data)
+        return MergedXForm.objects.get(pk=response.data["id"])
+
+    def _make_public(self):
+        view = ProjectViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch("/", data={"public": True}, **self.extra)
+        return view(request, pk=self.org_project.pk)
+
+    def _merged_is_public(self):
+        self.merged.refresh_from_db()
+        return self.merged.shared
+
+    def test_publishing_is_refused_when_the_source_org_requires_it(self):
+        """``otherinc`` owns the merged dataset's source project."""
+        self._require_of(self.other, [GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._make_public())
+        self.assertFalse(self._merged_is_public())
+
+    def test_publishing_goes_through_when_the_source_org_does_not(self):
+        """The same save goes through once ``otherinc`` requires nothing."""
+        self._require_of(self.other, [])
+
+        response = self._make_public()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(self._merged_is_public())
