@@ -24,8 +24,12 @@ from onadata.apps.api.viewsets.organization_profile_viewset import (
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
-from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, GATE_REMOVE_ORG_ADMIN
-from onadata.libs.test_utils.stepup import gating
+from onadata.libs.stepup.policy import (
+    GATE_PUBLISH_DATA,
+    GATE_REMOVE_ORG_ADMIN,
+    GATE_SHARE_TEAM_ADMIN,
+)
+from onadata.libs.test_utils.stepup import StepUpGateTestCase, gating
 
 #: An action unrelated to removing an owner. Requiring it is enough.
 UNRELATED = [GATE_PUBLISH_DATA]
@@ -261,6 +265,21 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
         self.owners_team.refresh_from_db()
         self.assertEqual(self.owners_team.name, name)
 
+    def test_renaming_the_owners_team_goes_through_when_not_required(self):
+        """The same rename, once the organisation requires nothing."""
+        self._require([])
+
+        self.assertEqual(self._rename(self.owners_team, "former").status_code, 200)
+        self.owners_team.refresh_from_db()
+        self.assertTrue(self.owners_team.name.endswith("#former"))
+
+    def test_deleting_the_owners_team_goes_through_when_not_required(self):
+        """The same deletion, once the organisation requires nothing."""
+        self._require([])
+
+        self.assertEqual(self._delete(self.owners_team).status_code, 204)
+        self.assertFalse(Team.objects.filter(pk=self.owners_team.pk).exists())
+
     def test_renaming_another_team_goes_through(self):
         self._require(UNRELATED)
 
@@ -273,3 +292,80 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
 
         self.assertEqual(self._delete(self.other_team).status_code, 204)
         self.assertFalse(Team.objects.filter(pk=self.other_team.pk).exists())
+
+
+class OwnersTeamMoveTestCase(AdminRemovalTestCase):
+    """Moving the Owners team to ``otherinc`` removes ``denoinc``'s owners
+    and hands the team's roles to ``otherinc``'s admins."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = self._other_org()
+        self.owners_team = get_or_create_organization_owners_team(self.organization)
+
+    def _move(self, headers=None):
+        """Renamed too, as ``otherinc`` has an Owners team already."""
+        view = TeamViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch(
+            "/",
+            data={"name": "former", "organization": self.other.user.username},
+            format="json",
+            **{**self.extra, **(headers or {})},
+        )
+        return view(request, pk=self.owners_team.pk)
+
+    def _team_org(self):
+        self.owners_team.refresh_from_db()
+        return self.owners_team.organization
+
+
+@gating(GATE_REMOVE_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
+class TestOwnersTeamMove(OwnersTeamMoveTestCase):
+    def test_moving_is_refused_when_the_new_org_requires_the_share(self):
+        """``otherinc`` requires the team share the move makes."""
+        self._require([])
+        self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
+
+        self.assert_enrol_required(self._move())
+        self.assert_org_owns(self._team_org())
+
+    def test_moving_is_refused_when_the_org_requires_anything(self):
+        """The move removes ``denoinc``'s owners."""
+        self._require(UNRELATED)
+        self._require_of(self.other, [])
+
+        self.assert_enrol_required(self._move())
+        self.assert_org_owns(self._team_org())
+
+    def test_moving_goes_through_when_neither_org_requires_anything(self):
+        """The same move, once neither organisation requires anything."""
+        self._require([])
+        self._require_of(self.other, [])
+
+        response = self._move()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assert_org_owns(self._team_org(), self.other)
+
+
+@gating(GATE_REMOVE_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
+class TestOwnersTeamMoveWithAFactor(StepUpGateTestCase, OwnersTeamMoveTestCase):
+    """``self.user`` has a factor. The move makes two gated changes, and a
+    request carries one grant."""
+
+    audience = GATE_REMOVE_ORG_ADMIN
+
+    def test_moving_is_challenged(self):
+        """Without a grant, the team stays."""
+        self.assert_challenged(self._move())
+        self.assert_org_owns(self._team_org())
+
+    def test_one_grant_moves_the_owners_team(self):
+        """The grant for the first gated change covers the other."""
+        grant = self._grant()
+
+        response = self._move(self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assert_org_owns(self._team_org(), self.other)
+        self.assert_spent(grant)

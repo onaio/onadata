@@ -190,33 +190,40 @@ class TeamViewSet(
             )
         return None
 
-    def _move_refusal(self, request, team, validated_data):
-        """A moved team keeps its roles on the old organisation's projects and
-        forms, so moving it hands them to the new organisation's admins."""
+    def _update_refusal(self, request, team, validated_data):
+        """A renamed or moved Owners team no longer makes its members owners
+        of the organisation. A moved team keeps its roles on the old
+        organisation's projects and forms, so moving it hands them to the new
+        organisation's admins.
+
+        Moving the Owners team is both, and one grant covers it, under the
+        first audience the deployment gates. Each change counts only the
+        owners of what it touches."""
         organization = validated_data.get("organization")
-        if not is_gated(GATE_SHARE_TEAM_ADMIN) or organization in (
-            None,
-            team.organization,
-        ):
+        gated = changed_gated_actions(
+            (
+                (
+                    GATE_REMOVE_ORG_ADMIN,
+                    lambda: is_organization_owners_team(team)
+                    and _renames_or_moves(team, validated_data),
+                ),
+                (
+                    GATE_SHARE_TEAM_ADMIN,
+                    organization not in (None, team.organization),
+                ),
+            )
+        )
+        if not gated:
             return None
         return self.check_step_up(
             request,
-            GATE_SHARE_TEAM_ADMIN,
-            owners=chain((organization,), team_owners(team)),
+            gated[0],
+            owners={
+                GATE_REMOVE_ORG_ADMIN: (team.organization_id,),
+                GATE_SHARE_TEAM_ADMIN: chain((organization,), team_owners(team)),
+            },
+            covers=((action, True) for action in gated[1:]),
         )
-
-    def _update_refusal(self, request, team, validated_data):
-        """A renamed or moved Owners team no longer makes its members owners
-        of the organisation."""
-        if is_organization_owners_team(team) and _renames_or_moves(
-            team, validated_data
-        ):
-            refusal = self.check_step_up(
-                request, GATE_REMOVE_ORG_ADMIN, owners=(team.organization_id,)
-            )
-            if refusal is not None:
-                return refusal
-        return self._move_refusal(request, team, validated_data)
 
     def update(self, request, *args, **kwargs):
         return self.gated_update(
