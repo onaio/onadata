@@ -27,7 +27,11 @@ from onadata.libs.filters import TeamOrgFilter
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
-from onadata.libs.permissions import ROLES, is_organization_admin
+from onadata.libs.permissions import (
+    ROLES,
+    is_anonymous_username,
+    is_organization_admin,
+)
 from onadata.libs.serializers.share_team_project_serializer import (
     RemoveTeamFromProjectSerializer,
     ShareTeamProjectSerializer,
@@ -169,7 +173,10 @@ class TeamViewSet(
                 "username"
             )
 
-            if username:
+            if request.method == "POST" and is_anonymous_username(username):
+                status_code = status.HTTP_400_BAD_REQUEST
+                data["username"] = [_("Cannot add the anonymous user to a team.")]
+            elif username:
                 try:
                     user = User.objects.get(username__iexact=username)
                 except User.DoesNotExist:

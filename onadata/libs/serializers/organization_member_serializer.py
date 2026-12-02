@@ -19,6 +19,7 @@ from onadata.apps.main.models.user_profile import UserProfile
 from onadata.libs.permissions import (
     ROLES,
     OwnerRole,
+    is_anonymous_username,
     is_organization,
 )
 from onadata.libs.serializers.fields.organization_field import OrganizationField
@@ -90,6 +91,11 @@ class OrganizationMemberSerializer(serializers.Serializer):
         role = attrs.get("role")
         organization = attrs.get("organization")
         username = attrs.get("username")
+
+        if username and not remove and is_anonymous_username(username):
+            raise serializers.ValidationError(
+                {"username": _("Cannot add the anonymous user to an organization.")}
+            )
 
         # check if roles are downgrading and the user is the last admin
         if username and (remove or role != OwnerRole.name):

@@ -1,5 +1,8 @@
 import json
 
+from django.conf import settings
+from django.contrib.auth import get_user_model
+
 from guardian.shortcuts import assign_perm, get_perms
 
 from onadata.apps.api import tools
@@ -169,6 +172,50 @@ class TestTeamViewSet(TestAbstractViewSet, TestBase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data, [])
         self.assertNotIn(self.team.group_ptr, self.user.groups.all())
+
+    def _anonymous_user(self):
+        anonymous, _created = get_user_model().objects.get_or_create(
+            username=settings.ANONYMOUS_DEFAULT_USERNAME
+        )
+        return anonymous
+
+    def _team_members(self, method, username):
+        view = TeamViewSet.as_view({"post": "members", "delete": "members"})
+        request = getattr(self.factory, method)(
+            "/",
+            data=json.dumps({"username": username}),
+            content_type="application/json",
+            **self.extra,
+        )
+        return view(request, pk=self.team.pk)
+
+    def test_add_anonymous_user_to_team_is_refused(self):
+        """The team's roles would reach every signed-out request."""
+        self._team_create()
+        anonymous = self._anonymous_user()
+        self.assertEqual(
+            self._team_members("post", self.user.username).status_code, 201
+        )
+
+        response = self._team_members("post", anonymous.username.lower())
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data, {"username": ["Cannot add the anonymous user to a team."]}
+        )
+        self.assertFalse(self.team.user_set.filter(pk=anonymous.pk).exists())
+
+    def test_remove_anonymous_user_from_team(self):
+        """The anonymous user can still be removed from a team it is in."""
+        self._team_create()
+        anonymous = self._anonymous_user()
+        add_user_to_team(self.team, anonymous)
+        self.assertTrue(self.team.user_set.filter(pk=anonymous.pk).exists())
+
+        response = self._team_members("delete", anonymous.username)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(self.team.user_set.filter(pk=anonymous.pk).exists())
 
     def test_team_share(self):
         self._team_create()
