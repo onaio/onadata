@@ -7,7 +7,10 @@ from onadata.libs.stepup.capabilities import account_capabilities
 
 SERVERS = {"kc": {"STEP_UP": {"CLAIM": "acr"}}}
 
+#: ENABLE_TWO_FACTOR is on, so the two-factor controls are off because the
+#: provider owns the factor, not because two-factor is off.
 FEDERATED = {
+    "ENABLE_TWO_FACTOR": True,
     "STEP_UP": {"MODE": "federated"},
     "OPENID_CONNECT_AUTH_SERVERS": SERVERS,
     "STEP_UP_IDP_NAME": "",
@@ -22,6 +25,7 @@ class TestTwoFactorDisabled(TestCase):
     """
 
     def test_the_two_factor_controls_are_all_unavailable(self):
+        """Each control is off."""
         capabilities = account_capabilities()["twoFactor"]
 
         for control in ("enroll", "disable", "recoveryCodes", "verify"):
@@ -38,6 +42,7 @@ class TestAccountCapabilities(TestCase):
     # case tests who manages two-factor, not whether it is on.
     @override_settings(STEP_UP={"MODE": "local"}, ENABLE_TWO_FACTOR=True)
     def test_onadata_owning_identity_can_manage_everything(self):
+        """Local mode with two-factor on offers every control."""
         caps = account_capabilities()
 
         self.assertTrue(caps["password"]["change"])
@@ -57,8 +62,10 @@ class TestAccountCapabilities(TestCase):
         self.assertFalse(caps["twoFactor"]["enroll"])
         self.assertFalse(caps["twoFactor"]["disable"])
         self.assertFalse(caps["twoFactor"]["recoveryCodes"])
+        self.assertFalse(caps["twoFactor"]["verify"])
         self.assertEqual(caps["identityProvider"], "")
 
     @override_settings(**{**FEDERATED, "STEP_UP_IDP_NAME": "Acme SSO"})
     def test_a_deployment_fronts_a_name_its_users_recognise(self):
+        """``STEP_UP_IDP_NAME`` is what the client shows."""
         self.assertEqual(account_capabilities()["identityProvider"], "Acme SSO")
