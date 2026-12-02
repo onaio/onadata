@@ -15,34 +15,20 @@ class LibsConfig(AppConfig):
         # pylint: disable=import-outside-toplevel
         from django.core.checks import register
 
-        from onadata.libs.stepup.checks import (
-            STEP_UP_CHECK_TAG,
-            check_federated_step_up_binds_by_email,
-            check_federated_step_up_gates_email,
-            check_federated_step_up_has_a_popup_origin,
-            check_federated_step_up_has_a_server,
-            check_oauth_approval_can_step_up,
-            check_removed_enrolment_password_setting,
-            check_step_up_actions_are_known,
-            check_step_up_has_two_factor_enabled,
-            check_step_up_is_well_formed,
-            check_step_up_mode_is_known,
-            check_step_up_no_factor_policy_is_known,
-            check_step_up_not_silently_bypassable,
-        )
+        from onadata.libs.stepup import checks
 
         for check in (
-            check_step_up_is_well_formed,
-            check_step_up_actions_are_known,
-            check_step_up_no_factor_policy_is_known,
-            check_step_up_not_silently_bypassable,
-            check_step_up_mode_is_known,
-            check_step_up_has_two_factor_enabled,
-            check_removed_enrolment_password_setting,
-            check_federated_step_up_gates_email,
-            check_federated_step_up_binds_by_email,
-            check_federated_step_up_has_a_server,
-            check_federated_step_up_has_a_popup_origin,
-            check_oauth_approval_can_step_up,
+            checks.check_step_up_is_well_formed,
+            checks.check_step_up_actions_are_known,
+            checks.check_step_up_no_factor_policy_is_known,
+            checks.check_step_up_not_silently_bypassable,
+            checks.check_step_up_mode_is_known,
+            checks.check_step_up_has_two_factor_enabled,
+            checks.check_removed_enrolment_password_setting,
+            checks.check_federated_step_up_gates_email,
+            checks.check_federated_step_up_binds_by_email,
+            checks.check_federated_step_up_has_a_server,
+            checks.check_federated_step_up_has_a_popup_origin,
+            checks.check_oauth_approval_can_step_up,
         ):
-            register(check, STEP_UP_CHECK_TAG)
+            register(check, checks.STEP_UP_CHECK_TAG)

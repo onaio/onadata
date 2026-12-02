@@ -20,6 +20,8 @@ User = get_user_model()
 class ProjectInvitationSerializer(serializers.ModelSerializer):
     """Serializer for ProjectInvitation model object"""
 
+    _can_save = False
+
     class Meta:
         model = ProjectInvitation
         fields = (
@@ -98,7 +100,7 @@ class ProjectInvitationSerializer(serializers.ModelSerializer):
         self._can_save = True
 
     def save(self, **kwargs):
-        if not getattr(self, "_can_save", False):
+        if not self._can_save:
             self.check_can_save()
         return super().save(**kwargs)
 
