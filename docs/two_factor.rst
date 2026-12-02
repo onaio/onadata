@@ -508,7 +508,9 @@ project, form, team or setting that such an organisation owns. A transfer
 counts the account that it leaves and the account that it goes to. A form can
 have an owner that is not the owner of its project. Thus, a project change
 also counts the owner of each form that it moves, makes public, or gives a new
-owner or manager role on. A dataview in a public project shows its rows to
+owner or manager role on. A merged dataset shows the data of its source forms.
+Thus, a change to a merged dataset also counts the owner of each source form,
+and the owner of the project of that form. A dataview in a public project shows its rows to
 all users. A dataview can read a form in a project of a different account.
 Thus, when a project becomes public, the gate also counts the owner of each
 form that a dataview in the project reads, and the owner of the project of

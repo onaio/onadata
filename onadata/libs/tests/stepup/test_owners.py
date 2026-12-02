@@ -19,6 +19,7 @@ from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.serializers.merged_xform_serializer import MergedXFormSerializer
 from onadata.libs.stepup.owners import (
     content_owners,
+    form_owners,
     form_user_ids,
     granted_owners,
     new_role_owners,
@@ -184,7 +185,7 @@ class TestPrivateDataviewOwners(TestBase):
                 model.objects.filter(pk=obj.pk).update(deleted_at=None)
 
 
-class TestPrivateMergedSourceOwners(TestBase):
+class MergedDatasetTestCase(TestBase):
     """A private merged dataset in ``self.project`` reads two private forms
     of ``self.user``, one of them in a project that ``denoinc`` owns."""
 
@@ -219,6 +220,46 @@ class TestPrivateMergedSourceOwners(TestBase):
         serializer = MergedXFormSerializer(data=data, context={"request": request})
         self.assertTrue(serializer.is_valid(), serializer.errors)
         return MergedXForm.objects.get(pk=serializer.save().pk)
+
+
+class TestFormOwnersOfAMergedDataset(MergedDatasetTestCase):
+    """A merged dataset serves its source forms' submissions."""
+
+    def test_counts_each_source_form_and_its_project(self):
+        """``denoinc`` owns only the project of a source form."""
+        self.assertEqual(self.project.organization, self.user)
+        self.assertEqual(self.merged.user, self.user)
+
+        owners = set(form_owners(self.merged))
+
+        self.assertEqual(owners, {self.user.pk, self.org_user.pk})
+
+    def test_counts_the_sources_of_a_merged_dataset_read_as_a_form(self):
+        """Gates read a merged dataset through the form queryset."""
+        xform = XForm.objects.get(pk=self.merged.pk)
+        self.assertNotIsInstance(xform, MergedXForm)
+
+        self.assertIn(self.org_user.pk, set(form_owners(xform)))
+
+    def test_a_deleted_source_still_counts(self):
+        """A webhook on the merged dataset is copied to every source form."""
+        XForm.objects.filter(pk=self.sources[1].pk).update(deleted_at=timezone.now())
+
+        self.assertIn(self.org_user.pk, set(form_owners(self.merged)))
+
+    def test_a_form_that_is_not_merged_reads_no_sources(self):
+        """Only its own owner and its project's count, with no query."""
+        xform = XForm.objects.select_related("project").get(pk=self.sources[1].pk)
+
+        with self.assertNumQueries(0):
+            owners = list(form_owners(xform))
+
+        self.assertEqual(owners, [self.user.pk, self.org_user.pk])
+
+
+class TestPrivateMergedSourceOwners(MergedDatasetTestCase):
+    """The private sources of a private merged dataset in ``self.project``
+    count."""
 
     def _owners(self):
         return set(private_merged_source_owners(self.project))

@@ -23,9 +23,30 @@ def project_owners(project):
 
 
 def form_owners(xform):
-    """The accounts owning ``xform``: its own and its project's."""
+    """The accounts owning ``xform``: its own and its project's.
+
+    A merged dataset serves the submissions of its source forms, and a
+    webhook on it is copied to each of them, so the owners of each source
+    form, and of its project, count too."""
     yield xform.user_id
     yield xform.project.organization_id
+    if xform.is_merged_dataset:
+        yield from _merged_source_owners(xform.pk)
+
+
+def _merged_source_owners(merged_pk):
+    """The accounts owning each source form, and its project, of the merged
+    dataset ``merged_pk``, deleted ones too. Reads the primary, as
+    :func:`private_dataview_owners` does."""
+    for user_id, organization_id in (
+        MergedXForm.objects.using(DEFAULT_DB_ALIAS)
+        .filter(pk=merged_pk)
+        .order_by()
+        .values_list("xforms__user_id", "xforms__project__organization_id")
+        .distinct()
+    ):
+        yield user_id
+        yield organization_id
 
 
 def form_user_ids(xforms):
