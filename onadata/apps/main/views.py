@@ -2016,7 +2016,8 @@ def _application_field_changed(form, field):
     """Whether ``field`` holds a value other than the stored one.
 
     Not ``form.changed_data``: for a field with a callable default, such as
-    ``client_secret``, that reads the old value from the POST."""
+    ``client_secret``, that reads the old value from the POST.
+    """
     stored = form.initial.get(field)
     posted = form.cleaned_data.get(field)
     if field in _APPLICATION_LIST_FIELDS:
