@@ -43,7 +43,13 @@ from onadata.apps.logger.models.project import Project
 from onadata.apps.main.models import UserProfile
 from onadata.apps.messaging.viewsets import MessagingViewSet
 from onadata.libs.exceptions import EncryptionError
-from onadata.libs.permissions import ROLES, DataEntryRole, ManagerRole, OwnerRole
+from onadata.libs.permissions import (
+    ROLES,
+    DataEntryRole,
+    EditorRole,
+    ManagerRole,
+    OwnerRole,
+)
 from onadata.libs.utils.cache_tools import (
     PROJ_OWNER_CACHE,
     PROJ_PERM_CACHE,
@@ -780,13 +786,13 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         self.assertTrue(members_team.user_set.filter(username="aboy").exists())
         self.assertFalse(members_team.user_set.filter(username="alice").exists())
 
-    def _org_members(self, method, username):
+    def _org_members(self, method, username, **data):
         view = OrganizationProfileViewSet.as_view(
-            {"post": "members", "delete": "members"}
+            {"post": "members", "put": "members", "delete": "members"}
         )
         request = getattr(self.factory, method)(
             "/",
-            data=json.dumps({"username": username}),
+            data=json.dumps({"username": username, **data}),
             content_type="application/json",
             **self.extra,
         )
@@ -810,6 +816,29 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
             {"username": ["Cannot add the anonymous user to an organization."]},
         )
         members_team = Team.objects.get(name="denoinc#members")
+        self.assertFalse(members_team.user_set.filter(pk=anonymous.pk).exists())
+
+    def test_put_anonymous_user_in_org_is_refused(self):
+        """A PUT adds a user who is not a member yet, so it refuses the
+        anonymous user as a POST does."""
+        self._org_create()
+        anonymous = User.objects.get_or_create(
+            username=settings.ANONYMOUS_DEFAULT_USERNAME
+        )[0]
+        self._create_user_profile(extra_post_data={"username": "aboy"})
+        self.assertEqual(
+            self._org_members("put", "aboy", role=EditorRole.name).status_code, 200
+        )
+
+        response = self._org_members("put", anonymous.username, role=EditorRole.name)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data,
+            {"username": ["Cannot add the anonymous user to an organization."]},
+        )
+        members_team = Team.objects.get(name="denoinc#members")
+        self.assertTrue(members_team.user_set.filter(username="aboy").exists())
         self.assertFalse(members_team.user_set.filter(pk=anonymous.pk).exists())
 
     def test_remove_anonymous_user_from_org(self):
