@@ -56,10 +56,16 @@ Do not put the grant in the query string. The server does not read a grant
 from the query string. A grant that is not valid gets the same **401**.
 
 The request that presents a grant spends it. A spent grant also covers a
-second gate on the same action in the same request. A new team or
-organisation member is a special case. If both ``grant-org-admin`` and
-``share-team-admin`` gate the change, one grant for the first gated audience
-covers it.
+second gate on the same action in the same request. For these changes, one
+grant for the first gated audience covers all the gates of the change:
+
+- a new member of a team or an organisation, or a change to the role of an
+  organisation member: ``grant-org-admin``, ``share-team-admin`` and
+  ``remove-org-admin``;
+- a move of the Owners team to another organisation: ``remove-org-admin``
+  and ``share-team-admin``;
+- a change to the ``username`` of an organisation on
+  ``/api/v1/profiles/{org}``: ``change-username`` and ``remove-org-admin``.
 
 This example changes the email address in local mode. An email change also
 needs the current ``password``. First, send the change with no grant::
@@ -103,8 +109,9 @@ A gated request can also get these answers:
   step-up state or the grant. Try again later.
 - **400** with ``"error": "one_gated_change_per_request"`` and an
   ``audiences`` list. The request makes more than one gated change, and one
-  grant cannot cover two gates. Change the values one at a time. The server
-  refuses the request before it spends the grant.
+  grant does not cover them. For example, one update of a project or form
+  both transfers it and publishes its data. Change the values one at a time.
+  The server refuses the request before it spends the grant.
 - **400** for a request that is not valid. The server validates the request
   before it spends the grant, so the grant stays valid. Correct the request
   and send it again with the same grant.
