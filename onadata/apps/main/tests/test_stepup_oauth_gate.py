@@ -365,6 +365,32 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         application.refresh_from_db()
         self.assertEqual(application.allowed_origins, "")
 
+    def test_changing_any_other_gated_field_without_a_grant_is_refused(self):
+        """A change to one of these fields alone answers 403 and stores
+        nothing."""
+        application_model = get_application_model()
+        changes = {
+            "hash_client_secret": False,
+            "algorithm": application_model.HS256_ALGORITHM,
+            "client_id": "another-client-id",
+            "post_logout_redirect_uris": OTHER_REDIRECT_URI,
+        }
+        for field, value in changes.items():
+            with self.subTest(field=field):
+                # HS256 is valid only for a confidential client.
+                application = self._application(
+                    user=self.user, client_type=application_model.CLIENT_CONFIDENTIAL
+                )
+                stored = application_model.objects.values().get(pk=application.pk)
+                self.assertNotEqual(stored[field], value)
+
+                response = self._update(application, **{field: value})
+
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(
+                    application_model.objects.values().get(pk=application.pk), stored
+                )
+
     def test_a_new_client_secret_without_a_grant_is_refused(self):
         """Without a grant, a new client secret answers 403 and the old secret stays."""
         application = self._application(user=self.user)
