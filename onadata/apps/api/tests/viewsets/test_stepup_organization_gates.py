@@ -7,6 +7,7 @@ manager roles, and its encryption key.
 from unittest.mock import patch
 
 from django.contrib.contenttypes.models import ContentType
+from django.test import override_settings
 
 from oidc.stepup_grants import issue_grant, spend_grant
 
@@ -34,6 +35,8 @@ from onadata.libs.permissions import (
     OwnerRole,
     get_team_project_default_permissions,
 )
+
+ORG_VIEWSET = "onadata.apps.api.viewsets.organization_profile_viewset"
 
 
 @gating("require-auth-toggle")
@@ -190,6 +193,19 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertIn(self.alice, get_organization_members(self.organization))
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.organization))
+
+    @override_settings(STEP_UP={"MODE": "local", "ACTIONS": ["change-email"]})
+    def test_a_member_add_skips_the_lookups_where_nothing_it_needs_is_gated(self):
+        """The members team is read only for a gate that applies."""
+        with patch(
+            f"{ORG_VIEWSET}.get_organization_members_team",
+            wraps=get_organization_members_team,
+        ) as members_team:
+            response = self._add_member("owner")
+
+        self.assertEqual(response.status_code, 201)
+        members_team.assert_not_called()
+        self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
 
     def test_appointing_a_manager_through_v2_is_challenged(self):
         response = self._member_request(

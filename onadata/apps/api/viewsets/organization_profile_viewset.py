@@ -53,6 +53,7 @@ from onadata.libs.stepup.policy import (
     GATE_REQUIRE_AUTH,
     GATE_ROTATE_ORG_KEY,
     GATE_SHARE_TEAM_ADMIN,
+    is_gated,
 )
 from onadata.libs.stepup.sharing import (
     admin_role,
@@ -162,6 +163,8 @@ class OrganizationProfileViewSet(
         grant covers both, under the first audience the deployment gates."""
         username = validated_data.get("username")
         if validated_data.get("remove") or not username:
+            return None
+        if not (is_gated(GATE_GRANT_ORG_ADMIN) or is_gated(GATE_SHARE_TEAM_ADMIN)):
             return None
         user = User.objects.get(username=username)
         role_name = validated_data.get("role")
