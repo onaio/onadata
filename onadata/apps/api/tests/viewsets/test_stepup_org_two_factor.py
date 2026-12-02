@@ -294,10 +294,12 @@ class TestAnOldRequirementWithTwoFactorOff(OrgTwoFactorTestCase):
         self.assertEqual(self._required(), [])
 
 
+@gating(GATE_ORG_TWO_FACTOR_POLICY)
 class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
     """The save writes the whole row, the policy too. Without a row lock, an
     edit that loads the profile before another request sets a policy, and
-    saves after it, writes the old policy back."""
+    saves after it, writes the old policy back. The update locks the row only
+    where an action is gated, and a policy has effect only there."""
 
     def test_the_row_is_read_for_update_before_the_save(self):
         """The row is read for update before the save."""
