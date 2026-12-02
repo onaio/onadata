@@ -246,6 +246,10 @@ Set send_existing_data to `true`
 
 	<pre class="prettyprint">PATCH /api/v1/restservices/<code>pk</code></pre>
 
+.. note::
+
+   A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 *Payload*
 ::
 

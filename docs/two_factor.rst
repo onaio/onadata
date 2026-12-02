@@ -9,8 +9,11 @@ Each endpoint on this page acts on the authenticated caller only. No endpoint
 accepts a username. Thus, no caller can change the second factor of another
 user.
 
-All endpoints are under ``/api/v1/totp``. If a deployment does not enable
-two-factor (``ENABLE_TWO_FACTOR``), they answer **404**. On some deployments,
+The second-factor endpoints are under ``/api/v1/totp``. The step-up
+endpoints are under ``/api/v1/stepup``, and ``/api/v1/user/capabilities``
+tells a client which controls to show. If a deployment does not enable
+two-factor (``ENABLE_TWO_FACTOR``), the ``/api/v1/totp`` endpoints answer
+**404**. On some deployments,
 an identity provider owns the second factor, not Ona. There, the management
 endpoints answer **409** with ``"error": "not_managed_here"``. Read the
 ``status`` answer before you show any of these controls.
@@ -514,6 +517,14 @@ to the security audit log:
    above or on a code step of the login page.
 -  ``two-factor-recovery-codes-generated``. A user replaced the recovery set.
 -  ``two-factor-recovery-codes-viewed``. A user read the unspent set again.
+
+It also records each decision of a step-up gate:
+
+-  ``step-up-grant-spent``. A gated change used a grant.
+-  ``step-up-grant-rejected``. A gated change sent a grant that was not
+   valid, so the server asked for a new one.
+-  ``step-up-enrol-required``. A gated change came from a user with no second
+   factor, and ``NO_FACTOR_POLICY`` refused it.
 
 The server sends an email to the account owner when a user enrols an
 authenticator, disables two-factor, or replaces the recovery set. The owner

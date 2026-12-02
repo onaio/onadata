@@ -271,3 +271,5 @@ Delete Metadata
 .. raw:: html
 
     <pre class="prettyprint">DELETE /api/v1/metadata/<code>{pk}</code></pre>
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
