@@ -8,6 +8,7 @@ from collections import defaultdict
 from typing import Any
 
 from django.apps import apps
+from django.conf import settings
 from django.db.models import Q
 from django.db.models.base import ModelBase
 from django.http import Http404
@@ -514,6 +515,13 @@ def is_organization_user(user):
     a profile, so a missing profile means the user is not an organization.
     """
     return hasattr(user, "profile") and is_organization(user.profile)
+
+
+def is_anonymous_username(username) -> bool:
+    """Whether ``username`` names the user that signed-out requests act as.
+
+    A role shared with that user is shared with everyone who is signed out."""
+    return str(username).casefold() == settings.ANONYMOUS_DEFAULT_USERNAME.casefold()
 
 
 def get_role(permissions, obj):

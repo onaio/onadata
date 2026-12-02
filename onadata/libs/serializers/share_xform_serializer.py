@@ -8,7 +8,7 @@ from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from onadata.libs.models.share_xform import ShareXForm
-from onadata.libs.permissions import ROLES
+from onadata.libs.permissions import ROLES, is_anonymous_username
 from onadata.libs.serializers.fields.xform_field import XFormField
 
 
@@ -47,6 +47,10 @@ class ShareXFormSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 _(f"User '{value}' does not exist.")
             ) from e
+        if is_anonymous_username(value):
+            raise serializers.ValidationError(
+                _("Cannot share with the anonymous user.")
+            )
 
         return value
 

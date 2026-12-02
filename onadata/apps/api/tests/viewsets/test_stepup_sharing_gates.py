@@ -10,6 +10,8 @@ active. Removing the gate then fails that test too.
 import json
 from unittest.mock import patch
 
+from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
 
@@ -31,6 +33,7 @@ from onadata.libs.permissions import (
     EditorRole,
     ManagerRole,
     OwnerRole,
+    ReadOnlyRole,
 )
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
@@ -980,3 +983,54 @@ class TestInviteThroughMetaPermsGate(StepUpGateTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.project.invitations.get().role, EditorRole.name)
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestShareWithTheAnonymousUser(StepUpGateTestCase):
+    """Signed-out requests act as the anonymous user. A share with it makes
+    the data readable without signing in, so neither share route accepts it.
+    """
+
+    audience = GATE_PUBLISH_DATA
+
+    def setUp(self):
+        super().setUp()
+        self._publish_xls_form_to_project()
+        self.anonymous, _created = get_user_model().objects.get_or_create(
+            username=settings.ANONYMOUS_DEFAULT_USERNAME
+        )
+        self.alice = self._user("alice")
+
+    def _share_form(self, username):
+        view = XFormViewSet.as_view({"post": "share"})
+        request = self.factory.post(
+            "/", data={"username": username, "role": ReadOnlyRole.name}, **self.extra
+        )
+        return view(request, pk=self.xform.pk)
+
+    def _share_project(self, username):
+        view = ProjectViewSet.as_view({"put": "share"})
+        request = self.factory.put(
+            "/", data={"username": username, "role": ReadOnlyRole.name}, **self.extra
+        )
+        return view(request, pk=self.project.pk)
+
+    def test_a_form_share_with_the_anonymous_user_is_refused(self):
+        """A read-only share is not an admin share, so no gate stops it."""
+        self.assertEqual(self._share_form("alice").status_code, 204)
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.xform))
+
+        response = self._share_form(self.anonymous.username)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ReadOnlyRole.user_has_role(self.anonymous, self.xform))
+
+    def test_a_project_share_with_the_anonymous_user_is_refused(self):
+        """The share would reach every form in the project."""
+        self.assertEqual(self._share_project("alice").status_code, 204)
+
+        response = self._share_project(self.anonymous.username)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ReadOnlyRole.user_has_role(self.anonymous, self.project))
+        self.assertFalse(ReadOnlyRole.user_has_role(self.anonymous, self.xform))

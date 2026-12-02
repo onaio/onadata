@@ -1529,8 +1529,14 @@ def set_perm(request, username, id_string):  # noqa C901
         return HttpResponseBadRequest()
 
     if perm_type in ["edit", "view", "report", "remove"]:
+        targets = User.objects.all()
+        if perm_type != "remove":
+            # A role given to this user is given to everyone signed out.
+            targets = targets.exclude(
+                username__iexact=settings.ANONYMOUS_DEFAULT_USERNAME
+            )
         try:
-            user = User.objects.get(username=for_user)
+            user = targets.get(username=for_user)
         except User.DoesNotExist:
             messages.add_message(
                 request,

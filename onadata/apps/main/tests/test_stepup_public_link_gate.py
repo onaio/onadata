@@ -6,6 +6,8 @@ legacy form permissions page.
 
 from unittest.mock import patch
 
+from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.test.utils import override_settings
 from django.urls import reverse
 
@@ -17,6 +19,7 @@ from onadata.apps.main.tests.test_base import TestBase
 from onadata.apps.main.views import set_perm
 
 PUBLISH_DATA = "publish-data"
+User = get_user_model()
 
 
 @override_settings(
@@ -94,6 +97,24 @@ class TestPublicLinkGate(TestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(self._link_is_on())
+
+    def test_a_view_permission_for_the_anonymous_user_is_refused(self):
+        """Signed-out requests act as that user, so the form's data would be
+        readable without signing in."""
+        anonymous, _created = User.objects.get_or_create(
+            username=settings.ANONYMOUS_DEFAULT_USERNAME
+        )
+        alice = User.objects.create(username="alice")
+
+        for user in (alice, anonymous):
+            self.client.post(
+                self.perm_url,
+                {"perm_type": "view", "for_user": user.username},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        self.assertTrue(alice.has_perm("view_xform", self.xform))
+        self.assertFalse(anonymous.has_perm("view_xform", self.xform))
 
     def test_turning_an_on_link_on_writes_nothing(self):
         """The request is waved through because the link is on. A write
