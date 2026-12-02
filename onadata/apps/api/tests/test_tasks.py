@@ -1,7 +1,7 @@
 """Tests for module onadata.apps.api.tasks"""
 
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -150,6 +150,24 @@ class ShareProjectAsyncTestCase(TestBase):
         share_project_async.delay(self.project.id, "alice", "manager", True)
 
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+
+    def test_a_repeat_checks_the_role_under_the_project_shares_lock(self):
+        """A repeat share locks the shares of the project before it checks the
+        role, so a role change cannot commit between the check and the share."""
+        calls = Mock()
+        calls.holds_roles.return_value = False
+        with patch(
+            "onadata.apps.api.tasks.lock_project_shares", calls.lock_project_shares
+        ), patch("onadata.apps.api.tasks.holds_roles", calls.holds_roles):
+            share_project_async.delay(
+                self.project.id, "alice", "manager", repeat_only=True
+            )
+
+        self.assertEqual(
+            [name for name, _args, _kwargs in calls.mock_calls],
+            ["lock_project_shares", "holds_roles"],
+        )
+        calls.lock_project_shares.assert_called_once_with(self.project.id)
 
     @patch("onadata.apps.api.tasks.logger.exception")
     def test_invalid_project_id(self, mock_log):

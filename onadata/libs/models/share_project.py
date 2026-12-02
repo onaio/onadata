@@ -4,9 +4,8 @@ ShareProject model - facilitate sharing of a project to a user.
 """
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import connection, transaction
 
-from onadata.apps.logger.models.project import Project
 from onadata.libs.permissions import (
     ROLES,
     ManagerRole,
@@ -28,6 +27,26 @@ from onadata.libs.utils.xform_utils import (
 
 # pylint: disable=invalid-name
 User = get_user_model()
+
+# The first key of the advisory lock that ``lock_project_shares`` takes. Give
+# any other advisory lock in onadata a different first key.
+PROJECT_SHARES_LOCK_SPACE = 1
+
+
+def lock_project_shares(project_pk):
+    """Wait for, and hold until the transaction ends, the lock that orders the
+    share changes of a project.
+
+    It is an advisory lock, not a lock on the project row. A share writes form
+    permissions, which take a key share lock on each form row. A form save can
+    hold its form row and then update the project row. A lock on the project
+    row would take the two rows in the opposite order and could deadlock.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, %s)",
+            [PROJECT_SHARES_LOCK_SPACE, project_pk],
+        )
 
 
 def remove_xform_permissions(project, user, role):
@@ -69,6 +88,7 @@ class ShareProject:
     def save(self, **kwargs):
         """Assigns role permissions to a project for the user."""
         # pylint: disable=too-many-nested-blocks
+        lock_project_shares(self.project.pk)
         clear_project_owner_cache(self.project.pk)
         safe_cache_delete(f"{PROJ_PERM_CACHE}{self.project.pk}")
         if self.remove:
@@ -110,8 +130,6 @@ class ShareProject:
 
     @transaction.atomic()
     def __remove_user(self):
-        # Waits for a repeat share of this project that is being checked.
-        Project.objects.select_for_update().filter(pk=self.project.pk).first()
         role = ROLES.get(self.role)
 
         if role and self.user and self.project:

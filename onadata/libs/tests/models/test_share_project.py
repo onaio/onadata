@@ -2,13 +2,18 @@
 
 from unittest.mock import call, patch
 
+from django.db import connection, transaction
+
 from guardian.shortcuts import get_perms
 
 from onadata.apps.logger.models.data_view import DataView
 from onadata.apps.logger.models.entity_list import EntityList
 from onadata.apps.logger.models.xform import XForm
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.models.share_project import ShareProject
+from onadata.libs.models.share_project import (
+    PROJECT_SHARES_LOCK_SPACE,
+    ShareProject,
+)
 from onadata.libs.permissions import ManagerRole, ReadOnlyRole
 from onadata.libs.tests.models.dataview_test_utils import create_cross_project_dataview
 
@@ -123,3 +128,29 @@ class ShareProjectTestCase(TestBase):
                 call(f"ps-project_permissions-{self.project.pk}"),
             ]
         )
+
+    def test_a_role_change_holds_the_project_shares_lock(self, mock_propagate):
+        """A change to a lower role takes the lock a repeat share holds while it
+        checks the role."""
+        ManagerRole.add(self.alice, self.project)
+        self.assertFalse(self._holds_project_shares_lock())
+
+        with transaction.atomic():
+            ShareProject(self.project, self.alice.username, ReadOnlyRole.name).save()
+            # The lock lasts until the outer transaction ends.
+            self.assertTrue(self._holds_project_shares_lock())
+
+        self.assertFalse(self._holds_project_shares_lock())
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.project))
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+        mock_propagate.assert_called_once_with(args=[self.project.pk])
+
+    def _holds_project_shares_lock(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                "AND classid = %s AND objid = %s AND objsubid = 2 "
+                "AND pid = pg_backend_pid() AND granted",
+                [PROJECT_SHARES_LOCK_SPACE, self.project.pk],
+            )
+            return cursor.fetchone()[0] > 0

@@ -22,7 +22,7 @@ from multidb.pinning import use_master
 from onadata.apps.api import tools
 from onadata.apps.logger.models import Instance, Project, ProjectInvitation, XForm
 from onadata.celeryapp import app
-from onadata.libs.models.share_project import ShareProject
+from onadata.libs.models.share_project import ShareProject, lock_project_shares
 from onadata.libs.stepup.sharing import holds_roles, project_admin_roles_granted
 from onadata.libs.utils.cache_tools import (
     XFORM_REGENERATE_INSTANCE_JSON_TASK,
@@ -240,8 +240,7 @@ def share_project_async(project_id, username, role, remove=False, repeat_only=Fa
 
 @transaction.atomic
 def _repeat_project_share(project, username, role):
-    # The project row lock orders this check with a removal of a share.
-    project = Project.objects.select_for_update().get(pk=project.pk)
+    lock_project_shares(project.pk)
     user = User.objects.filter(username=username).first()
     if user is None or not holds_roles(
         user, project_admin_roles_granted(project, role)
