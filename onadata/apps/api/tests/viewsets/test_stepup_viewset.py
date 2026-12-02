@@ -353,5 +353,7 @@ class TestFederatedStepUp(TestCase):
         self.assertIn("context hook failed", report)
         self.assertIn("verify_step_up_context", report)
         self.assertIn("********************", report)
-        self.assertNotIn(CALLBACK_CODE, report)
-        self.assertNotIn(self.state, report)
+        for secret in (CALLBACK_CODE, self.state):
+            at = report.find(secret)
+            # On failure, show where the report leaks it.
+            self.assertEqual(at, -1, report[max(0, at - 1500) : at + 100])
