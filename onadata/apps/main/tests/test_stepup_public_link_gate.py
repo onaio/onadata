@@ -203,6 +203,19 @@ class TestLegacyRemoveLinks(TestBase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(MetaData.objects.filter(pk=layer.pk).exists())
 
+    def test_an_external_export_link_still_deletes_an_external_export(self):
+        """The link keeps working for the type it lists."""
+        export = MetaData.objects.create(
+            content_object=self.xform,
+            data_type="external_export",
+            data_value="template|https://exports.example.test/template",
+        )
+
+        response = self.client.get(self._url("delete-metadata", export, "external_del"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(MetaData.objects.filter(pk=export.pk).exists())
+
     def test_the_media_link_still_deletes_media(self):
         """The link keeps working for the type it lists."""
         media = MetaData.objects.create(
