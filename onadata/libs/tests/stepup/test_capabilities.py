@@ -3,7 +3,10 @@
 
 from django.test import TestCase, override_settings
 
-from onadata.libs.stepup.capabilities import account_capabilities
+from onadata.libs.stepup.capabilities import (
+    account_capabilities,
+    onadata_manages_second_factor,
+)
 
 SERVERS = {"kc": {"STEP_UP": {"CLAIM": "acr"}}}
 
@@ -80,3 +83,21 @@ class TestAccountCapabilities(TestCase):
     def test_a_deployment_fronts_a_name_its_users_recognise(self):
         """``STEP_UP_IDP_NAME`` is what the client shows."""
         self.assertEqual(account_capabilities()["identityProvider"], "Acme SSO")
+
+
+class TestOnaDataManagesSecondFactor(TestCase):
+    """Only local mode with ``ENABLE_TWO_FACTOR`` on enrols and checks the
+    factor in OnaData."""
+
+    def test_each_deployment(self):
+        """True only for local mode with two-factor on."""
+        for step_up, enabled, expected in (
+            ({"MODE": "local"}, True, True),
+            ({"MODE": "local"}, False, False),
+            ({"MODE": "federated"}, True, False),
+            ({"MODE": "unknown"}, True, False),
+        ):
+            with self.subTest(step_up=step_up, enabled=enabled), override_settings(
+                STEP_UP=step_up, ENABLE_TWO_FACTOR=enabled
+            ):
+                self.assertIs(onadata_manages_second_factor(), expected)
