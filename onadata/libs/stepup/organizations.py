@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from django.db import DEFAULT_DB_ALIAS
 
+from onadata.libs.stepup.capabilities import onadata_manages_second_factor
 from onadata.libs.stepup.policy import ORG_SCOPED_ACTIONS, requires_two_factor
 
 
@@ -38,13 +39,16 @@ def requiring_organization(owners, actions):
     Owners that are not organisations are skipped. One query covers every
     owner.
 
+    Where OnaData does not manage the second factor, nobody can enrol one, so
+    a stored requirement has no effect and nothing is read.
+
     The query reads the primary database. A lagging replica can miss a
     requirement that the organisation has set.
     """
     scoped = ORG_SCOPED_ACTIONS.intersection(
         (actions,) if isinstance(actions, str) else actions
     )
-    if not scoped:
+    if not scoped or not onadata_manages_second_factor():
         return None
     ids_by_action = _owner_ids_by_action(owners, scoped)
     owner_ids = frozenset().union(*ids_by_action.values())

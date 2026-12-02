@@ -240,6 +240,45 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgTwoFactorTestCase):
         self._each_deployment(test)
 
 
+POLICY_AND_PUBLISH = {
+    "MODE": "local",
+    "NO_FACTOR_POLICY": "skip_gate",
+    "ACTIONS": [GATE_ORG_TWO_FACTOR_POLICY, "publish-data"],
+}
+
+
+@override_settings(STEP_UP=POLICY_AND_PUBLISH)
+class TestAnOldRequirementWithTwoFactorOff(OrgTwoFactorTestCase):
+    """With ``ENABLE_TWO_FACTOR`` off nobody can enrol, so a requirement
+    stored earlier binds no one, even where changing it is gated."""
+
+    def setUp(self):
+        super().setUp()
+        self._project_create({"owner": self.org_url})
+        self._require(["all"])
+
+    def _publish(self):
+        view = ProjectViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch("/", data={"public": True}, **self.extra)
+        return view(request, pk=self.project.pk)
+
+    def test_a_publish_and_a_clear_go_through(self):
+        """Both go through, though both are refused while OnaData manages
+        the factor."""
+        self.assert_enrol_required(self._publish())
+        self.assert_enrol_required(self._patch_org({"two_factor_required_actions": []}))
+
+        with override_settings(ENABLE_TWO_FACTOR=False):
+            published = self._publish()
+            cleared = self._patch_org({"two_factor_required_actions": []})
+
+        self.assertEqual(published.status_code, 200, published.data)
+        self.project.refresh_from_db()
+        self.assertTrue(self.project.shared)
+        self.assertEqual(cleared.status_code, 200, cleared.data)
+        self.assertEqual(self._required(), [])
+
+
 class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
     """The save writes the whole row, the policy too. Without a row lock, an
     edit that loads the profile before another request sets a policy, and
