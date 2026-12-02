@@ -713,6 +713,17 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self._reload()
         self.assertEqual(self.project.name, "renamed")
 
+    @override_settings(STEP_UP={"MODE": "local", "ACTIONS": ["transfer-project"]})
+    def test_the_publish_check_does_not_run_where_publishing_is_not_gated(self):
+        """Its query runs only where a deployment gates the action."""
+        Project.objects.filter(pk=self.project.pk).update(shared=True)
+
+        with patch(f"{PROJECT_VIEWSET}._publishes_data") as publishes:
+            response = self._patch({"name": "renamed"})
+
+        self.assertEqual(response.status_code, 200)
+        publishes.assert_not_called()
+
     def test_an_invalid_update_keeps_the_grant(self):
         """Validation comes first, so a blank name does not spend it."""
         self.assert_challenged(self._patch({"public": True}))
@@ -745,6 +756,15 @@ class TestPublishFormDataGate(StepUpGateTestCase):
             "/", data=data, **{**self.extra, **(headers or {})}
         )
         return view(request, pk=self.xform.pk)
+
+    @override_settings(STEP_UP={"MODE": "local", "ACTIONS": ["transfer-project"]})
+    def test_the_publish_check_does_not_run_where_publishing_is_not_gated(self):
+        """Each form check runs only where a deployment gates its action."""
+        with patch(f"{XFORM_VIEWSET}._publishes_data") as publishes:
+            response = self._patch({"description": "renamed"})
+
+        self.assertEqual(response.status_code, 200)
+        publishes.assert_not_called()
 
     def test_making_form_data_public_is_challenged(self):
         response = self._patch({"public_data": True})

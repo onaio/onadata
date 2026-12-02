@@ -170,8 +170,8 @@ class ProjectViewSet(
         return self.gated_change_refusal(
             request,
             (
-                (GATE_TRANSFER_PROJECT, _transfers(project, validated_data)),
-                (GATE_PUBLISH_DATA, _publishes_data(project, validated_data)),
+                (GATE_TRANSFER_PROJECT, lambda: _transfers(project, validated_data)),
+                (GATE_PUBLISH_DATA, lambda: _publishes_data(project, validated_data)),
             ),
         )
 

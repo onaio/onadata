@@ -1082,13 +1082,16 @@ class XFormViewSet(
             (
                 (
                     GATE_TRANSFER_PROJECT,
-                    _moves_to_another_account(xform, validated_data),
+                    lambda: _moves_to_another_account(xform, validated_data),
                 ),
-                (GATE_PUBLISH_DATA, _publishes_data(xform, validated_data)),
-                (GATE_FORM_REQUIRE_AUTH, _drops_require_auth(xform, validated_data)),
+                (GATE_PUBLISH_DATA, lambda: _publishes_data(xform, validated_data)),
+                (
+                    GATE_FORM_REQUIRE_AUTH,
+                    lambda: _drops_require_auth(xform, validated_data),
+                ),
                 (
                     GATE_DISABLE_FORM_ENCRYPTION,
-                    _disables_encryption(xform, validated_data),
+                    lambda: _disables_encryption(xform, validated_data),
                 ),
             ),
         )
