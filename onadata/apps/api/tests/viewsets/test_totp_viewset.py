@@ -1540,13 +1540,16 @@ class TestFederatedRefusesLocalManagement(TestAbstractViewSet):
         return view(self.factory.post("/", data=data or {}, **self.extra))
 
     def test_enrolment_is_refused(self):
+        """A request to start a local enrolment answers 409."""
         self.assertEqual(self._post("enroll_start").status_code, 409)
 
     def test_enrolment_confirmation_is_refused(self):
+        """A request to confirm a local enrolment with a code answers 409."""
         response = self._post("enroll_confirm", {"code": "123456"})
         self.assertEqual(response.status_code, 409)
 
     def test_disable_is_refused(self):
+        """A request to disable the local device answers 409."""
         self.assertEqual(self._post("disable").status_code, 409)
 
     def test_recovery_code_generation_is_refused(self):

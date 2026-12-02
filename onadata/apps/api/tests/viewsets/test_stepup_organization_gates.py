@@ -59,6 +59,8 @@ class TestOrganisationRequireAuthGate(StepUpGateTestCase):
         return OrganizationProfile.objects.get(user__username="denoinc").require_auth
 
     def test_toggling_require_auth_is_challenged(self):
+        """Without a grant, turning on ``require_auth`` answers 401 and the value stays
+        off."""
         self.assertFalse(self._require_auth())
 
         response = self._patch_org({"require_auth": True})
@@ -68,6 +70,7 @@ class TestOrganisationRequireAuthGate(StepUpGateTestCase):
         self.assertFalse(self._require_auth())
 
     def test_a_grant_lets_the_toggle_through(self):
+        """A grant in the header lets ``require_auth`` turn on."""
         grant = issue_grant(self.user.pk, "require-auth-toggle")
 
         response = self._patch_org(
@@ -78,6 +81,7 @@ class TestOrganisationRequireAuthGate(StepUpGateTestCase):
         self.assertTrue(self._require_auth())
 
     def test_other_changes_are_not_challenged(self):
+        """A rename that leaves ``require_auth`` as it is needs no grant."""
         self.assertEqual(self._patch_org({"require_auth": True}).status_code, 401)
 
         response = self._patch_org({"name": "Dennis Inc", "require_auth": False})
@@ -171,6 +175,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertIn(self.alice, get_organization_members(self.organization))
 
     def test_appointing_an_owner_is_challenged(self):
+        """Without a grant, a new owner answers 401 and the user gets no owner role."""
         response = self._add_member("owner")
 
         self.assertEqual(response.status_code, 401)
@@ -178,6 +183,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.organization))
 
     def test_a_grant_lets_the_owner_through(self):
+        """A grant in the header makes the new member an owner."""
         grant = issue_grant(self.user.pk, "grant-org-admin")
 
         response = self._add_member("owner", {"HTTP_X_STEP_UP_GRANT": grant})
@@ -186,6 +192,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
 
     def test_other_roles_are_not_challenged(self):
+        """A new editor member needs no grant, but a new owner does."""
         self.assertEqual(self._add_member("owner").status_code, 401)
 
         response = self._add_member("editor")
@@ -208,6 +215,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
 
     def test_appointing_a_manager_through_v2_is_challenged(self):
+        """The v2 members route gates a new manager as v1 does."""
         response = self._member_request(
             "post", "manager", viewset=OrganizationProfileViewSetV2
         )
@@ -217,6 +225,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.organization))
 
     def test_re_appointing_an_owner_is_not_challenged(self):
+        """Adding an owner who already holds the role needs no grant."""
         self.assertEqual(self._add_member("owner").status_code, 401)
         self._make_alice("owner")
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
@@ -227,6 +236,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
 
     def test_demoting_an_owner_to_manager_is_not_challenged(self):
+        """A PUT that moves an owner down to manager needs no grant."""
         self.assertEqual(self._add_member("owner").status_code, 401)
         self._make_alice("owner")
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
@@ -249,6 +259,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertTrue(spend_grant(self.user.pk, "grant-org-admin", grant))
 
     def test_promoting_a_member_to_owner_through_v1_put_is_challenged(self):
+        """A v1 PUT that makes a member an owner answers 401 without a grant."""
         self._make_alice()
 
         response = self._member_request("put", "owner")
@@ -258,6 +269,7 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.organization))
 
     def test_a_grant_lets_the_owner_through_v2(self):
+        """A grant lets the v2 members route make the new member an owner."""
         grant = issue_grant(self.user.pk, "grant-org-admin")
 
         response = self._member_request(
@@ -412,6 +424,7 @@ class TestOrganisationKeyRotationGate(StepUpGateTestCase):
         return view(request, user="denoinc")
 
     def test_rotating_the_key_is_challenged(self, mock_rotate_key):
+        """Without a grant, a key rotation answers 401 and the key does not rotate."""
         response = self._rotate(self.kms_key.id)
 
         self.assertEqual(response.status_code, 401)
@@ -419,6 +432,7 @@ class TestOrganisationKeyRotationGate(StepUpGateTestCase):
         mock_rotate_key.assert_not_called()
 
     def test_a_grant_lets_the_rotation_through(self, mock_rotate_key):
+        """A grant in the header lets the key rotate."""
         mock_rotate_key.return_value = self._key("new-key")
         grant = issue_grant(self.user.pk, "rotate-org-key")
 

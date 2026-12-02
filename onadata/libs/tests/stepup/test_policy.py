@@ -14,6 +14,7 @@ from onadata.libs.stepup.policy import (
 @override_settings(STEP_UP={"ACTIONS": {"require-auth-toggle"}})
 class TestPolicy(TestCase):
     def test_only_listed_actions_are_gated(self):
+        """An action is gated only when ``ACTIONS`` lists it."""
         self.assertTrue(is_gated("require-auth-toggle"))
         self.assertFalse(is_gated("something-else"))
 
@@ -30,6 +31,8 @@ class TestPolicy(TestCase):
         EU_CONSENT_METADATA_PATH="eu_citizen_consent",
     )
     def test_a_string_setting_is_one_entry_not_its_characters(self):
+        """A string in ``ACTIONS`` or the consent path is one entry, not many
+        characters."""
         self.assertTrue(is_gated("change-email"))
         self.assertFalse(is_gated("c"))
         self.assertEqual(eu_consent_path(), ("eu_citizen_consent",))

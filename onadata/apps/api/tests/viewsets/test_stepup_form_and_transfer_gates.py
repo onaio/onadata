@@ -87,6 +87,8 @@ class TestTransferProjectGate(GateTestCase):
         return self.project.organization
 
     def test_transferring_a_project_is_challenged(self):
+        """Without a grant, a new owner answers 401 and the project stays with the
+        user."""
         response = self._patch({"owner": self.org_url})
 
         self.assert_challenged(response)
@@ -104,6 +106,7 @@ class TestTransferProjectGate(GateTestCase):
         self.assertEqual(self._owner(), self.user)
 
     def test_a_grant_lets_the_transfer_through(self):
+        """A grant moves the project to the organisation and is spent."""
         grant = self._grant()
 
         response = self._patch({"owner": self.org_url}, self._with_grant(grant))
@@ -113,6 +116,8 @@ class TestTransferProjectGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_keeping_the_owner_is_not_challenged(self):
+        """A PATCH that names the current owner needs no grant, so the rename is
+        saved."""
         self.assert_challenged(self._patch({"owner": self.org_url}))
 
         response = self._patch({"owner": self.user_url, "name": "renamed"})
@@ -189,6 +194,8 @@ class TestTransferProjectGate(GateTestCase):
 
     @gating(GATE_TRANSFER_PROJECT, GATE_PUBLISH_DATA)
     def test_a_transfer_that_also_publishes_is_refused_whole(self):
+        """A transfer that also makes the project public answers 400 and changes
+        nothing."""
         grant = self._grant()
 
         response = self._patch(
@@ -226,12 +233,15 @@ class TestFormRequireAuthGate(GateTestCase):
         return self.xform.require_auth
 
     def test_turning_off_require_auth_is_challenged(self):
+        """Without a grant, turning off ``require_auth`` answers 401 and the value stays
+        on."""
         response = self._patch_form({"require_auth": False})
 
         self.assert_challenged(response)
         self.assertTrue(self._require_auth())
 
     def test_a_grant_lets_require_auth_off(self):
+        """A grant turns off ``require_auth`` and is spent."""
         grant = self._grant()
 
         response = self._patch_form({"require_auth": False}, self._with_grant(grant))
@@ -241,6 +251,7 @@ class TestFormRequireAuthGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_turning_on_require_auth_is_not_challenged(self):
+        """Turning on ``require_auth`` needs no grant, but turning it off does."""
         self.assert_challenged(self._patch_form({"require_auth": False}))
         self._set_require_auth(False)
 
@@ -250,6 +261,8 @@ class TestFormRequireAuthGate(GateTestCase):
         self.assertTrue(self._require_auth())
 
     def test_keeping_require_auth_on_is_not_challenged(self):
+        """A PATCH that keeps ``require_auth`` on needs no grant, so the edit is
+        saved."""
         self.assert_challenged(self._patch_form({"require_auth": False}))
 
         response = self._patch_form({"require_auth": True, "description": "renamed"})
@@ -260,6 +273,8 @@ class TestFormRequireAuthGate(GateTestCase):
 
     @gating(GATE_FORM_REQUIRE_AUTH, GATE_PUBLISH_DATA)
     def test_dropping_require_auth_while_publishing_is_refused_whole(self):
+        """Turning off ``require_auth`` and publishing data at once answers 400 and
+        changes nothing."""
         grant = self._grant()
 
         response = self._patch_form(
@@ -299,12 +314,14 @@ class TestFormCreatorGate(GateTestCase):
         return self.xform.created_by
 
     def test_changing_the_creator_is_challenged(self):
+        """Without a grant, a new ``created_by`` answers 401 and the creator stays."""
         response = self._set_creator(self.alice)
 
         self.assert_challenged(response)
         self.assertEqual(self._creator(), self.user)
 
     def test_a_grant_lets_the_creator_change(self):
+        """A grant sets the new creator and is spent."""
         grant = self._grant()
 
         response = self._set_creator(self.alice, self._with_grant(grant))
@@ -314,6 +331,7 @@ class TestFormCreatorGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_keeping_the_creator_is_not_challenged(self):
+        """A PATCH that names the current creator needs no grant."""
         self.assert_challenged(self._set_creator(self.alice))
 
         response = self._set_creator(self.user)
@@ -342,12 +360,15 @@ class TestDisableFormEncryptionGate(GateTestCase):
         return self.xform.encrypted
 
     def test_disabling_encryption_is_challenged(self):
+        """Without a grant, turning off encryption answers 401 and the form stays
+        encrypted."""
         response = self._patch_form({"enable_kms_encryption": False})
 
         self.assert_challenged(response)
         self.assertTrue(self._encrypted())
 
     def test_a_grant_lets_encryption_off(self):
+        """A grant turns off encryption and is spent."""
         grant = self._grant()
 
         response = self._patch_form(
@@ -359,6 +380,7 @@ class TestDisableFormEncryptionGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_enabling_encryption_is_not_challenged(self):
+        """Turning on encryption needs no grant, but turning it off does."""
         self.assert_challenged(self._patch_form({"enable_kms_encryption": False}))
 
         response = self._patch_form({"enable_kms_encryption": True})
@@ -419,6 +441,8 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.xform.refresh_from_db()
 
     def test_moving_a_private_form_into_a_public_project_is_challenged(self):
+        """Without a grant, the move answers 401 and the form and its data stay
+        private."""
         response = self._move(self.public_project)
 
         self.assert_challenged(response)
@@ -427,6 +451,8 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertFalse(self.xform.shared_data)
 
     def test_a_grant_lets_the_form_move(self):
+        """A grant moves the form into the public project, shares its data and is
+        spent."""
         grant = self._grant()
 
         response = self._move(self.public_project, self._with_grant(grant))
@@ -438,6 +464,7 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_moving_into_a_private_project_is_not_challenged(self):
+        """A move into a private project needs no grant and keeps the data private."""
         self.assert_challenged(self._move(self.public_project))
         self._project_create({"name": "closed"})
         closed = self.project
@@ -451,6 +478,7 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertFalse(self.xform.shared_data)
 
     def test_moving_a_public_form_is_not_challenged(self):
+        """A form that is already public moves into a public project without a grant."""
         self.assert_challenged(self._move(self.public_project))
         XForm.objects.filter(pk=self.xform.pk).update(shared=True, shared_data=True)
 
@@ -493,6 +521,7 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertEqual(self.xform.project, self.private_project)
 
     def test_a_grant_lets_the_update_move_the_form(self):
+        """A grant lets an update move the form into the public project and is spent."""
         grant = self._grant()
 
         response = self._patch_project(self.public_project, self._with_grant(grant))
@@ -503,6 +532,7 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_moving_by_update_into_a_private_project_is_not_challenged(self):
+        """An update that moves the form into a private project needs no grant."""
         self.assert_challenged(self._patch_project(self.public_project))
         self._project_create({"name": "closed"})
         closed = self.project
@@ -683,12 +713,14 @@ class TestOpenDataLinkGate(GateTestCase):
         return open_data
 
     def test_creating_a_link_is_challenged(self):
+        """Without a grant, a new open-data link answers 401 and none is stored."""
         response = self._create()
 
         self.assert_challenged(response)
         self.assertFalse(OpenData.objects.exists())
 
     def test_a_grant_lets_the_link_be_created(self):
+        """A grant creates an active link, returns its uuid and is spent."""
         grant = self._grant()
 
         response = self._create(self._with_grant(grant))
@@ -700,6 +732,8 @@ class TestOpenDataLinkGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_asking_for_an_existing_link_is_not_challenged(self):
+        """A create for a form that has an active link returns that link without a
+        grant."""
         self.assert_challenged(self._create())
         open_data = self._link()
 
@@ -739,6 +773,7 @@ class TestOpenDataLinkGate(GateTestCase):
         self.assertFalse(OpenData.objects.exists())
 
     def test_reactivating_a_link_is_challenged(self):
+        """Without a grant, turning an inactive link on answers 401 and it stays off."""
         open_data = self._link(active=False)
 
         response = self._patch(open_data, {"active": True})
@@ -748,6 +783,7 @@ class TestOpenDataLinkGate(GateTestCase):
         self.assertFalse(open_data.active)
 
     def test_a_grant_reactivates_the_link(self):
+        """A grant turns an inactive link on and is spent."""
         open_data = self._link(active=False)
         grant = self._grant()
 
@@ -759,6 +795,8 @@ class TestOpenDataLinkGate(GateTestCase):
         self.assert_spent(grant)
 
     def test_pointing_a_link_at_another_form_is_challenged(self):
+        """Without a grant, a new ``object_id`` answers 401 and the link keeps its
+        form."""
         open_data = self._link()
         first_form = self.xform
         self._publish_xls_form_to_project(
@@ -781,6 +819,7 @@ class TestOpenDataLinkGate(GateTestCase):
         self.assertEqual(open_data.object_id, first_form.pk)
 
     def test_deactivating_a_link_is_not_challenged(self):
+        """Turning a link off needs no grant, but turning it on does."""
         open_data = self._link(active=False)
         self.assert_challenged(self._patch(open_data, {"active": True}))
         OpenData.objects.filter(pk=open_data.pk).update(active=True)
@@ -792,6 +831,7 @@ class TestOpenDataLinkGate(GateTestCase):
         self.assertFalse(open_data.active)
 
     def test_renaming_an_active_link_is_not_challenged(self):
+        """A rename that keeps an active link on needs no grant."""
         open_data = self._link(active=False)
         self.assert_challenged(self._patch(open_data, {"active": True}))
         OpenData.objects.filter(pk=open_data.pk).update(active=True)

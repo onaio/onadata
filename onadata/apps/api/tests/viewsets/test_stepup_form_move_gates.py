@@ -69,6 +69,7 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
         self.assertEqual(self._project_of_the_form(), self.first_project)
 
     def test_a_grant_lets_the_form_move(self):
+        """A grant moves the form, makes alice its owner and is spent."""
         self._set_meta_perms(EDITOR_BECOMES_OWNER)
         grant = self._grant()
 

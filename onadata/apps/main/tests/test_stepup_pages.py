@@ -58,6 +58,7 @@ class TestProfileSettingsPageGate(TestBase):
         )
 
     def test_changing_the_email_without_a_grant_is_refused(self):
+        """Without a grant, a new email answers 403 and the old email stays."""
         response = self._post({"email": NEW_EMAIL})
 
         self.assertEqual(response.status_code, 403)
@@ -65,6 +66,8 @@ class TestProfileSettingsPageGate(TestBase):
         self.assertEqual(self.user.email, EMAIL)
 
     def test_changing_require_auth_without_a_grant_is_refused(self):
+        """Without a grant, a flip of ``require_auth`` answers 403 and the value
+        stays."""
         before = UserProfile.objects.get(user=self.user).require_auth
 
         response = self._post({"require_auth": not before})
@@ -90,6 +93,7 @@ class TestProfileSettingsPageGate(TestBase):
         self.assertTrue(spend_grant(self.user.pk, "require-auth-toggle", grant))
 
     def test_an_edit_changing_no_gated_value_is_saved(self):
+        """A post that changes no gated value is saved, but an email change is not."""
         self.assertEqual(self._post({"email": NEW_EMAIL}).status_code, 403)
 
         response = self._post({"city": "Bobville"})
@@ -116,6 +120,7 @@ class TestProfileSettingsPageGate(TestBase):
         )
 
     def test_a_grant_in_the_form_lets_the_email_change_through(self):
+        """A grant sent as a form field lets the new email be saved."""
         grant = issue_grant(self.user.pk, "change-email")
 
         response = self._post({"email": NEW_EMAIL, "grant": grant})
@@ -147,6 +152,7 @@ class TestPasswordChangePageGate(TestBase):
         )
 
     def test_changing_the_password_without_a_grant_is_refused(self):
+        """Without a grant, the page answers 403 and the old password still works."""
         response = self._post()
 
         self.assertEqual(response.status_code, 403)
@@ -154,6 +160,7 @@ class TestPasswordChangePageGate(TestBase):
         self.assertTrue(self.user.check_password(self.login_password))
 
     def test_a_grant_lets_the_password_change_through(self):
+        """A grant sets the new password and redirects to the done page."""
         grant = issue_grant(self.user.pk, "change-password")
 
         response = self._post({"grant": grant})

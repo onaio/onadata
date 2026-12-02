@@ -58,6 +58,8 @@ class TestOwnersTeamGate(TeamGateTestCase):
         self.assertTrue(self._in_team(self.owner_team, self.alice))
 
     def test_joining_the_owners_team_is_challenged(self):
+        """Without a grant, a new Owners member answers 401 and does not become an
+        owner."""
         self.assertFalse(self._in_team(self.owner_team, self.alice))
 
         response = self._members("post", self.owner_team)
@@ -68,6 +70,7 @@ class TestOwnersTeamGate(TeamGateTestCase):
         self.assertFalse(self.organization.is_organization_owner(self.alice))
 
     def test_a_grant_lets_the_owner_through(self):
+        """A grant in the header adds the user to Owners and makes them an owner."""
         self.assertFalse(self._in_team(self.owner_team, self.alice))
         grant = issue_grant(self.user.pk, "grant-org-admin")
 
@@ -80,6 +83,7 @@ class TestOwnersTeamGate(TeamGateTestCase):
         self.assertTrue(self.organization.is_organization_owner(self.alice))
 
     def test_joining_another_team_is_not_challenged(self):
+        """Joining a team other than Owners needs no grant and makes no owner."""
         self.assertFalse(self._in_team(self.team, self.alice))
         self.assertEqual(self._members("post", self.owner_team).status_code, 401)
 
@@ -90,6 +94,7 @@ class TestOwnersTeamGate(TeamGateTestCase):
         self.assertFalse(self.organization.is_organization_owner(self.alice))
 
     def test_re_adding_an_owner_is_not_challenged(self):
+        """Adding a user who is already in Owners needs no grant."""
         self._make_alice_an_owner()
 
         response = self._members("post", self.owner_team)
@@ -98,6 +103,7 @@ class TestOwnersTeamGate(TeamGateTestCase):
         self.assertTrue(self._in_team(self.owner_team, self.alice))
 
     def test_removing_an_owner_is_not_challenged(self):
+        """Removing a user from Owners needs no grant."""
         self._make_alice_an_owner()
 
         response = self._members("delete", self.owner_team)
@@ -132,6 +138,7 @@ class TestTeamShareGate(TeamGateTestCase):
         self.assertTrue(ROLES[role].user_has_role(self.alice, self.project))
 
     def test_sharing_the_manager_role_is_challenged(self):
+        """Without a grant, a manager share answers 401 and the members get no role."""
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
 
         response = self._share("manager")
@@ -141,6 +148,7 @@ class TestTeamShareGate(TeamGateTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
 
     def test_a_grant_lets_the_owner_role_through(self):
+        """A grant in the header gives the team's members the owner role."""
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.project))
         grant = issue_grant(self.user.pk, "share-team-admin")
 
@@ -150,6 +158,7 @@ class TestTeamShareGate(TeamGateTestCase):
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.project))
 
     def test_other_roles_are_not_challenged(self):
+        """An editor share needs no grant, but a manager share does."""
         self.assertFalse(EditorRole.user_has_role(self.alice, self.project))
         self.assertEqual(self._share("manager").status_code, 401)
 
@@ -160,6 +169,7 @@ class TestTeamShareGate(TeamGateTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
 
     def test_a_role_the_team_holds_is_not_challenged(self):
+        """A share of the role the team already holds needs no grant."""
         self.assertEqual(self._share("manager").status_code, 401)
         self._give_the_team("manager")
 
@@ -466,6 +476,8 @@ class TestMoveTeamGate(TeamGateTestCase):
         return self.team.organization
 
     def test_moving_a_team_is_challenged(self):
+        """Without a grant, a move to another organisation answers 401 and the team
+        stays."""
         response = self._update(self.other_org.user.username)
 
         self.assertEqual(response.status_code, 401)
@@ -473,6 +485,8 @@ class TestMoveTeamGate(TeamGateTestCase):
         self.assertEqual(self._team_org(), self.organization.user)
 
     def test_a_grant_lets_the_team_move(self):
+        """A grant in the header moves the team to the other organisation and is
+        spent."""
         grant = issue_grant(self.user.pk, "share-team-admin")
 
         response = self._update(
@@ -484,6 +498,7 @@ class TestMoveTeamGate(TeamGateTestCase):
         self.assertFalse(spend_grant(self.user.pk, "share-team-admin", grant))
 
     def test_keeping_the_organisation_is_not_challenged(self):
+        """A PUT that names the current organisation needs no grant."""
         self.assertEqual(self._update(self.other_org.user.username).status_code, 401)
 
         response = self._update(self.organization.user.username)
@@ -492,6 +507,8 @@ class TestMoveTeamGate(TeamGateTestCase):
         self.assertEqual(self._team_org(), self.organization.user)
 
     def test_renaming_without_an_organisation_is_not_challenged(self):
+        """A PATCH that changes only the name needs no grant and keeps the
+        organisation."""
         view = TeamViewSet.as_view({"patch": "partial_update"})
         request = self.factory.patch(
             "/",

@@ -330,6 +330,8 @@ class TestHiddenPublicLinkGate(MetaDataGateTestCase):
         self.assertFalse(MetaData.public_link(self.xform))
 
     def test_retyping_the_hiding_row_is_challenged(self):
+        """Retyping the off row would uncover the on row, so it answers 401 and
+        stays."""
         response = self._update(
             self.hiding, {"data_type": "data_license", "data_value": "CC-BY"}
         )
@@ -340,6 +342,8 @@ class TestHiddenPublicLinkGate(MetaDataGateTestCase):
         self.assertFalse(MetaData.public_link(self.xform))
 
     def test_deleting_the_hiding_row_is_challenged(self):
+        """Deleting the off row would uncover the on row, so it answers 401 and
+        stays."""
         response = self._destroy(self.hiding)
 
         self.assert_challenged(response)
@@ -347,6 +351,7 @@ class TestHiddenPublicLinkGate(MetaDataGateTestCase):
         self.assertFalse(MetaData.public_link(self.xform))
 
     def test_a_grant_lets_the_hiding_row_go(self):
+        """A grant deletes the off row, which turns the hidden link on."""
         grant = self._grant()
 
         response = self._destroy(self.hiding, self._with_grant(grant))
@@ -356,6 +361,7 @@ class TestHiddenPublicLinkGate(MetaDataGateTestCase):
         self.assert_spent(grant)
 
     def test_deleting_the_hidden_row_is_not_challenged(self):
+        """Deleting the hidden on row needs no grant and leaves the link off."""
         self.assert_challenged(self._destroy(self.hiding))
 
         response = self._destroy(self.hidden)
@@ -365,6 +371,7 @@ class TestHiddenPublicLinkGate(MetaDataGateTestCase):
         self.assertFalse(MetaData.public_link(self.xform))
 
     def test_retyping_the_hidden_row_is_not_challenged(self):
+        """Retyping the hidden on row needs no grant and leaves the link off."""
         self.assert_challenged(self._destroy(self.hiding))
 
         response = self._update(
@@ -466,6 +473,7 @@ class TestHiddenTextItGate(MetaDataGateTestCase):
         self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
 
     def test_retyping_the_first_row_is_challenged(self):
+        """Retyping the first row would apply the hidden settings, so it answers 401."""
         response = self._update(
             self.first, {"data_type": "data_license", "data_value": "CC-BY"}
         )
@@ -476,6 +484,7 @@ class TestHiddenTextItGate(MetaDataGateTestCase):
         self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
 
     def test_deleting_the_first_row_is_challenged(self):
+        """Deleting the first row would apply the hidden settings, so it answers 401."""
         response = self._destroy(self.first)
 
         self.assert_challenged(response)
@@ -483,6 +492,7 @@ class TestHiddenTextItGate(MetaDataGateTestCase):
         self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
 
     def test_a_grant_lets_the_first_row_go(self):
+        """A grant deletes the first row, which makes the hidden settings apply."""
         grant = self._grant()
 
         response = self._destroy(self.first, self._with_grant(grant))
@@ -502,6 +512,7 @@ class TestHiddenTextItGate(MetaDataGateTestCase):
         self.assertEqual(MetaData.textit(self.xform), TEXTIT_SETTINGS)
 
     def test_retyping_the_hidden_row_is_not_challenged(self):
+        """Retyping the hidden row needs no grant, and the first row still applies."""
         self.assert_challenged(self._destroy(self.first))
 
         response = self._update(
@@ -536,6 +547,7 @@ class TestFirstRowWritesLockTheForm(MetaDataGateTestCase):
         self.assertLess(locks[0], writes[0])
 
     def test_a_create_locks_the_form(self):
+        """A create locks the form row before it inserts the metadata row."""
         with CaptureQueriesContext(connection) as queries:
             response = self._create("public_link", "False")
 
@@ -543,6 +555,7 @@ class TestFirstRowWritesLockTheForm(MetaDataGateTestCase):
         self.assert_form_locked_before_write(queries, 'INSERT INTO "main_metadata"')
 
     def test_an_update_locks_the_form(self):
+        """An update locks the form row before it writes the metadata row."""
         (row,) = _rows(self.xform, "public_link", ("False",))
 
         with CaptureQueriesContext(connection) as queries:
@@ -554,6 +567,7 @@ class TestFirstRowWritesLockTheForm(MetaDataGateTestCase):
         self.assert_form_locked_before_write(queries, 'UPDATE "main_metadata"')
 
     def test_a_delete_locks_the_form(self):
+        """A delete locks the form row before it deletes the public link row."""
         (row,) = _rows(self.xform, "public_link", ("False",))
 
         with CaptureQueriesContext(connection) as queries:
@@ -563,6 +577,7 @@ class TestFirstRowWritesLockTheForm(MetaDataGateTestCase):
         self.assert_form_locked_before_write(queries, 'DELETE FROM "main_metadata"')
 
     def test_a_textit_delete_locks_the_form(self):
+        """A delete locks the form row before it deletes the TextIt row."""
         (row,) = _rows(self.xform, TEXTIT, (TEXTIT_SETTINGS,))
 
         with CaptureQueriesContext(connection) as queries:

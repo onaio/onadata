@@ -52,6 +52,7 @@ class TestTokenRegenerationGates(StepUpGateTestCase):
         )
 
     def test_regenerating_the_api_token_is_challenged(self):
+        """Without a grant, the request answers 401 and the old API token stays."""
         old_token = self._api_token()
 
         response = self._regenerate()
@@ -116,6 +117,7 @@ class TestTokenRegenerationGates(StepUpGateTestCase):
         self.assertEqual(self._active_odk_tokens(), [old_token.pk])
 
     def test_a_grant_lets_the_odk_token_regeneration_through(self):
+        """A grant replaces the old ODK token with exactly one new active token."""
         old_token = ODKToken.objects.create(user=self.user)
         grant = issue_grant(self.user.pk, "regenerate-odk-token")
 

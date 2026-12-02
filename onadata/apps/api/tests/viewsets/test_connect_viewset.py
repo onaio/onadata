@@ -41,6 +41,8 @@ class TestCapabilitiesRoute(TestAbstractViewSet):
         self.view = ConnectViewSet.as_view({"get": "capabilities"})
 
     def test_local_mode_reports_onadata_as_the_owner(self):
+        """In local mode, OnaData manages two-factor and password change, with no
+        identity provider."""
         response = self.view(self.factory.get("/", **self.extra))
 
         self.assertEqual(response.status_code, 200)

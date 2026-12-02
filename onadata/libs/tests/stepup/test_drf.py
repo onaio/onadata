@@ -54,6 +54,8 @@ class TestRequiresStepUp(_GateHarness):
 
     @override_settings(STEP_UP=GATED)
     def test_an_enrolled_user_without_a_grant_is_challenged(self):
+        """An enrolled user with no grant gets a 401 and a ``local-totp`` challenge
+        header."""
         self._enrol()
 
         refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
@@ -69,6 +71,7 @@ class TestRequiresStepUp(_GateHarness):
 
     @override_settings(STEP_UP=GATED)
     def test_a_grant_for_this_action_passes(self):
+        """A grant issued for the gated action lets the request through."""
         self._enrol()
         grant = issue_grant(self.user.pk, "require-auth-toggle")
 
@@ -80,6 +83,7 @@ class TestRequiresStepUp(_GateHarness):
 
     @override_settings(STEP_UP=GATED)
     def test_a_grant_for_a_different_action_does_not(self):
+        """A grant issued for another action does not open this gate."""
         self._enrol()
         grant = issue_grant(self.user.pk, "disable")
 
@@ -91,6 +95,8 @@ class TestRequiresStepUp(_GateHarness):
 
     @override_settings(STEP_UP={"ACTIONS": set(), "MODE": "local"})
     def test_an_ungated_action_passes_untouched(self):
+        """An action that ``ACTIONS`` does not list needs no grant, even from an
+        enrolled user."""
         self._enrol()
 
         self.assertIsNone(
@@ -107,6 +113,8 @@ class TestRequiresStepUp(_GateHarness):
 
     @override_settings(STEP_UP={**GATED, "NO_FACTOR_POLICY": "deny_prompt_enrol"})
     def test_a_user_with_no_factor_is_refused_under_deny(self):
+        """Under ``deny_prompt_enrol``, a user with no factor gets a 403 and no
+        challenge header."""
         refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
 
         self.assertEqual(refusal.status_code, 403)
@@ -115,6 +123,7 @@ class TestRequiresStepUp(_GateHarness):
 
     @override_settings(STEP_UP={**GATED, "NO_FACTOR_POLICY": "deny_prompt_enroll"})
     def test_a_misspelt_policy_refuses_rather_than_skips(self):
+        """An unknown policy value fails closed and tells the user to enrol."""
         refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
 
         self.assertEqual(refusal.status_code, 403)
@@ -130,6 +139,8 @@ class TestFederatedGate(_GateHarness):
     challenges every user."""
 
     def test_a_user_with_no_local_device_is_still_challenged(self):
+        """A user with no local device gets an ``oidc`` challenge with an authorization
+        URL."""
         refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
 
         self.assertIsNotNone(refusal)
@@ -166,6 +177,8 @@ class TestUnavailableStepUp(_GateHarness):
     caller, so the gate answers as the start endpoint does."""
 
     def test_a_gate_that_cannot_build_a_challenge_answers_503(self):
+        """With no auth server configured, the gate answers 503 and no challenge
+        header."""
         refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
 
         self.assertIsNotNone(refusal)
@@ -180,6 +193,8 @@ class TestGateInputs(_GateHarness):
     refusal here comes from the input, not the policy."""
 
     def test_an_anonymous_request_is_challenged(self):
+        """An anonymous request gets a 401 challenge, so ``skip_gate`` does not let it
+        through."""
         request = self._request()
         request.user = AnonymousUser()
 
@@ -223,6 +238,8 @@ class TestGateAuditLog(_GateHarness):
             self.assertNotIn(grant, str(record.audit))
 
     def test_a_spent_grant_is_recorded(self):
+        """A spent grant writes one audit record that names the audience but not the
+        grant."""
         grant = issue_grant(self.user.pk, "require-auth-toggle")
 
         refusal, records = self._check(self._request({"grant": grant}))
@@ -231,6 +248,7 @@ class TestGateAuditLog(_GateHarness):
         self._assert_recorded(records, "step-up-grant-spent", grant)
 
     def test_a_grant_for_another_action_is_recorded_as_rejected(self):
+        """A grant for another action is logged as rejected, without its value."""
         grant = issue_grant(self.user.pk, "disable")
 
         refusal, records = self._check(self._request({"grant": grant}))
@@ -239,6 +257,7 @@ class TestGateAuditLog(_GateHarness):
         self._assert_recorded(records, "step-up-grant-rejected", grant)
 
     def test_a_replayed_grant_is_recorded_as_rejected(self):
+        """A grant used a second time is logged as rejected, without its value."""
         grant = issue_grant(self.user.pk, "require-auth-toggle")
         self.assertIsNone(
             self.view.check_step_up(
@@ -253,6 +272,7 @@ class TestGateAuditLog(_GateHarness):
 
     @override_settings(STEP_UP={**GATED, "NO_FACTOR_POLICY": "deny_prompt_enrol"})
     def test_an_enrol_required_refusal_is_recorded(self):
+        """A refusal that tells the user to enrol writes an audit record."""
         TOTPDevice.objects.filter(user=self.user).delete()
 
         refusal, records = self._check(self._request())
@@ -262,6 +282,7 @@ class TestGateAuditLog(_GateHarness):
         self.assertIn("step-up-enrol-required", actions)
 
     def test_a_request_without_a_grant_records_no_rejection(self):
+        """A request with no grant is challenged but writes no audit record."""
         with self.assertNoLogs("audit_logger", level="DEBUG"):
             refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
 

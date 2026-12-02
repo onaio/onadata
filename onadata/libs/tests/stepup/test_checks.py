@@ -46,6 +46,7 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
 
     @override_settings(STEP_UP={"ACTIONS": ["change-emial"], "MODE": "local"})
     def test_an_error_stops_the_start(self):
+        """A step-up error, here an unknown action, raises ``ImproperlyConfigured``."""
         with self.assertRaisesMessage(ImproperlyConfigured, "stepup.E002"):
             require_valid_step_up_settings()
 
@@ -54,6 +55,7 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
         SILENCED_SYSTEM_CHECKS=["stepup.E002"],
     )
     def test_a_silenced_error_does_not_stop_the_start(self):
+        """An error listed in ``SILENCED_SYSTEM_CHECKS`` does not raise."""
         require_valid_step_up_settings()
 
     @override_settings(
@@ -65,6 +67,7 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
         },
     )
     def test_a_warning_does_not_stop_the_start(self):
+        """A warning such as ``stepup.W001`` is reported but does not raise."""
         ids = {message.id for message in run_checks(tags=[STEP_UP_CHECK_TAG])}
         self.assertIn("stepup.W001", ids)
 
@@ -96,6 +99,7 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
             require_valid_step_up_settings()
 
     def test_every_step_up_check_carries_the_tag(self):
+        """Each step-up check carries the tag, so the start-up check runs it."""
         for check in ALL_CHECKS:
             self.assertIn(STEP_UP_CHECK_TAG, check.tags, check.__name__)
 
@@ -108,6 +112,7 @@ class TestTwoFactorEnabled(SimpleTestCase):
         STEP_UP={"ACTIONS": {"require-auth-toggle"}, "MODE": "local"},
     )
     def test_gating_with_two_factor_off_is_reported(self):
+        """Local gates with ``ENABLE_TWO_FACTOR`` off give ``stepup.W004``."""
         warnings = check_step_up_has_two_factor_enabled()
 
         self.assertEqual(len(warnings), 1)
@@ -118,6 +123,7 @@ class TestTwoFactorEnabled(SimpleTestCase):
         STEP_UP={"ACTIONS": {"require-auth-toggle"}, "MODE": "local"},
     )
     def test_two_factor_on_is_silent(self):
+        """Local gates with two-factor on give no warning."""
         self.assertEqual(check_step_up_has_two_factor_enabled(), [])
 
     @override_settings(
@@ -133,6 +139,7 @@ class TestTwoFactorEnabled(SimpleTestCase):
         STEP_UP={"ACTIONS": set(), "MODE": "local"},
     )
     def test_gating_nothing_is_silent(self):
+        """An empty ``ACTIONS`` gives no warning, even with two-factor off."""
         self.assertEqual(check_step_up_has_two_factor_enabled(), [])
 
 
@@ -141,6 +148,7 @@ class TestModeIsKnown(SimpleTestCase):
 
     @override_settings(STEP_UP={"MODE": "fedarated"})
     def test_an_unknown_mode_is_reported(self):
+        """A misspelt ``MODE`` gives ``stepup.W003``, which names the bad value."""
         warnings = check_step_up_mode_is_known()
 
         self.assertEqual(len(warnings), 1)
@@ -149,10 +157,12 @@ class TestModeIsKnown(SimpleTestCase):
 
     @override_settings(STEP_UP={"MODE": "local"})
     def test_local_is_silent(self):
+        """A ``MODE`` of ``local`` gives no warning."""
         self.assertEqual(check_step_up_mode_is_known(), [])
 
     @override_settings(STEP_UP={"MODE": "federated"})
     def test_federated_is_silent(self):
+        """A ``MODE`` of ``federated`` gives no warning."""
         self.assertEqual(check_step_up_mode_is_known(), [])
 
     @override_settings(STEP_UP={"ACTIONS": set()})
@@ -172,6 +182,8 @@ class TestNotSilentlyBypassable(SimpleTestCase):
         }
     )
     def test_skip_gate_with_actions_is_reported(self):
+        """``skip_gate`` with a gated action gives ``stepup.W001``, which names the
+        action."""
         warnings = check_step_up_not_silently_bypassable()
 
         self.assertEqual(len(warnings), 1)
@@ -185,10 +197,13 @@ class TestNotSilentlyBypassable(SimpleTestCase):
         }
     )
     def test_deny_prompt_enrol_is_silent(self):
+        """``deny_prompt_enrol`` lets no user past a gate, so it gives no warning."""
         self.assertEqual(check_step_up_not_silently_bypassable(), [])
 
     @override_settings(STEP_UP={"ACTIONS": set(), "NO_FACTOR_POLICY": "skip_gate"})
     def test_gating_nothing_is_silent(self):
+        """``skip_gate`` with no gated action bypasses nothing, so it gives no
+        warning."""
         self.assertEqual(check_step_up_not_silently_bypassable(), [])
 
     @override_settings(
@@ -209,6 +224,7 @@ class TestFederatedStepUpGatesEmail(SimpleTestCase):
 
     @override_settings(STEP_UP={"MODE": "federated", "ACTIONS": ["regenerate-api-key"]})
     def test_an_ungated_email_change_is_reported(self):
+        """Federated mode that does not gate ``change-email`` gives ``stepup.W006``."""
         warnings = check_federated_step_up_gates_email()
 
         self.assertEqual([w.id for w in warnings], ["stepup.W006"])
@@ -220,10 +236,12 @@ class TestFederatedStepUpGatesEmail(SimpleTestCase):
         }
     )
     def test_a_gated_email_change_is_silent(self):
+        """Federated mode that gates ``change-email`` gives no warning."""
         self.assertEqual(check_federated_step_up_gates_email(), [])
 
     @override_settings(STEP_UP={"MODE": "local", "ACTIONS": ["regenerate-api-key"]})
     def test_local_mode_is_silent(self):
+        """Local mode does not match a token to the email, so it gives no warning."""
         self.assertEqual(check_federated_step_up_gates_email(), [])
 
     @override_settings(
@@ -244,6 +262,8 @@ class TestFederatedStepUpBindsByEmail(SimpleTestCase):
         OPENID_CONNECT_AUTH_SERVERS=_servers(SUBJECT_FIELD="username"),
     )
     def test_a_username_binding_is_reported(self):
+        """A server that binds by ``username`` gives ``stepup.W007`` when renames are
+        ungated."""
         warnings = check_federated_step_up_binds_by_email()
 
         self.assertEqual([w.id for w in warnings], ["stepup.W007"])
@@ -253,6 +273,7 @@ class TestFederatedStepUpBindsByEmail(SimpleTestCase):
         OPENID_CONNECT_AUTH_SERVERS=_servers(),
     )
     def test_the_default_email_binding_is_silent(self):
+        """A server with the default email binding gives no warning."""
         self.assertEqual(check_federated_step_up_binds_by_email(), [])
 
     @override_settings(
@@ -268,6 +289,7 @@ class TestFederatedStepUpBindsByEmail(SimpleTestCase):
         OPENID_CONNECT_AUTH_SERVERS=_servers(SUBJECT_FIELD="username"),
     )
     def test_local_mode_is_silent(self):
+        """Local mode ignores the server binding, so it gives no warning."""
         self.assertEqual(check_federated_step_up_binds_by_email(), [])
 
 
@@ -277,12 +299,15 @@ class TestRemovedEnrolmentPasswordSetting(SimpleTestCase):
 
     @override_settings(TWO_FACTOR_ENROLMENT_REQUIRES_PASSWORD=False)
     def test_a_leftover_opt_out_is_reported(self):
+        """A leftover ``TWO_FACTOR_ENROLMENT_REQUIRES_PASSWORD`` gives
+        ``stepup.W005``."""
         warnings = check_removed_enrolment_password_setting()
 
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0].id, "stepup.W005")
 
     def test_an_absent_setting_is_silent(self):
+        """When the removed setting is absent, the check gives no warning."""
         self.assertEqual(check_removed_enrolment_password_setting(), [])
 
 
@@ -399,6 +424,7 @@ class TestOAuthApprovalCanStepUp(SimpleTestCase):
 
     @override_settings(STEP_UP={"ACTIONS": ["authorize-oauth-app"], "MODE": "local"})
     def test_gating_oauth_approval_is_reported(self):
+        """A gate on ``authorize-oauth-app`` in local mode gives ``stepup.W009``."""
         warnings = check_oauth_approval_can_step_up()
 
         self.assertEqual([w.id for w in warnings], ["stepup.W009"])
@@ -407,12 +433,15 @@ class TestOAuthApprovalCanStepUp(SimpleTestCase):
         STEP_UP={"ACTIONS": ["authorize-oauth-app"], "MODE": "federated"}
     )
     def test_federated_mode_is_reported_too(self):
+        """A gate on ``authorize-oauth-app`` in federated mode gives ``stepup.W009``
+        too."""
         self.assertEqual(
             [w.id for w in check_oauth_approval_can_step_up()], ["stepup.W009"]
         )
 
     @override_settings(STEP_UP={"ACTIONS": ["change-email"], "MODE": "local"})
     def test_other_gates_are_silent(self):
+        """Gates on other actions give no OAuth warning."""
         self.assertEqual(check_oauth_approval_can_step_up(), [])
 
 

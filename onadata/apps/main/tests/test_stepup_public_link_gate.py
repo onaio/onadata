@@ -57,6 +57,7 @@ class TestPublicLinkGate(TestBase):
         self.assertEqual(self._link_is_on(), value)
 
     def test_turning_the_link_on_without_a_grant_is_refused(self):
+        """Without a grant, ``all`` and ``toggle`` answer 403 and the link stays off."""
         for for_user in ("all", "toggle"):
             with self.subTest(for_user=for_user):
                 self._turn_link(False)
@@ -67,6 +68,7 @@ class TestPublicLinkGate(TestBase):
                 self.assertFalse(self._link_is_on())
 
     def test_a_grant_lets_the_link_on(self):
+        """A grant turns the link on through ``all`` or ``toggle`` and is spent."""
         for for_user in ("all", "toggle"):
             with self.subTest(for_user=for_user):
                 self._turn_link(False)
@@ -79,6 +81,7 @@ class TestPublicLinkGate(TestBase):
                 self.assertFalse(spend_grant(self.user.pk, PUBLISH_DATA, grant))
 
     def test_turning_the_link_off_is_not_challenged(self):
+        """Turning the link off needs no grant, but turning it on does."""
         for for_user in ("none", "toggle"):
             with self.subTest(for_user=for_user):
                 self._turn_link(False)
@@ -91,6 +94,7 @@ class TestPublicLinkGate(TestBase):
                 self.assertFalse(self._link_is_on())
 
     def test_an_already_on_link_is_not_challenged(self):
+        """A request to turn on a link that is already on needs no grant."""
         self._turn_link(True)
 
         response = self._set_link("all")
@@ -180,6 +184,8 @@ class TestLegacyRemoveLinks(TestBase):
                 self.assertFalse(MetaData.public_link(self.xform))
 
     def test_the_media_link_does_not_delete_a_public_link_row(self):
+        """The media delete link refuses a public link row, so no hidden link turns
+        on."""
         response = self.client.get(self._url("download-media-data", self.hiding, "del"))
 
         self.assertEqual(response.status_code, 403)

@@ -58,6 +58,8 @@ class TestChangeUsernameGate(StepUpGateTestCase):
         return self.user.username
 
     def test_changing_the_username_without_a_grant_is_challenged(self):
+        """A PATCH to the username without a grant answers 401 and keeps the old
+        name."""
         response = self._patch({"username": NEW_USERNAME})
 
         self.assertEqual(response.status_code, 401)
@@ -71,6 +73,7 @@ class TestChangeUsernameGate(StepUpGateTestCase):
     def test_a_put_changing_the_username_without_a_grant_is_challenged(
         self, _send_verification
     ):
+        """A full PUT with a new username is gated as a PATCH is, and the name stays."""
         response = self._put({"username": NEW_USERNAME})
 
         self.assertEqual(response.status_code, 401)
@@ -78,6 +81,7 @@ class TestChangeUsernameGate(StepUpGateTestCase):
         self.assertEqual(self._stored_username(), "bob")
 
     def test_a_grant_lets_the_username_change_through(self):
+        """A grant in the header lets the new username be stored."""
         grant = issue_grant(self.user.pk, CHANGE_USERNAME)
 
         response = self._patch(
@@ -104,6 +108,7 @@ class TestChangeUsernameGate(StepUpGateTestCase):
         "send_verification_email.delay"
     )
     def test_a_put_echoing_the_username_is_not_challenged(self, _send_verification):
+        """A full PUT that sends back the stored username needs no grant."""
         response = self._put({"city": "Nairobi"})
 
         self.assertEqual(response.status_code, 200)
@@ -111,6 +116,7 @@ class TestChangeUsernameGate(StepUpGateTestCase):
         self.assertEqual(self.user.profile.city, "Nairobi")
 
     def test_an_unrelated_change_is_not_challenged(self):
+        """A change to another field needs no grant, but a username change does."""
         self.assertEqual(self._patch({"username": NEW_USERNAME}).status_code, 401)
 
         response = self._patch({"city": "Nairobi"})

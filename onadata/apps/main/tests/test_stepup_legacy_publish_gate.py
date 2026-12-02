@@ -56,6 +56,8 @@ class TestLegacyPublishDataGate(TestBase):
         self.assertEqual(self._flag(target), value)
 
     def test_sharing_without_a_grant_is_refused(self):
+        """Without a grant, sharing the form or its data answers 403 and the flag stays
+        off."""
         for target in SHARED_FLAGS:
             with self.subTest(target=target):
                 self._set_flag(target, False)
@@ -66,6 +68,7 @@ class TestLegacyPublishDataGate(TestBase):
                 self.assertFalse(self._flag(target))
 
     def test_a_grant_lets_the_sharing_through(self):
+        """A grant shares the form or its data and is spent."""
         for target in SHARED_FLAGS:
             with self.subTest(target=target):
                 self._set_flag(target, False)
@@ -78,6 +81,7 @@ class TestLegacyPublishDataGate(TestBase):
                 self.assertFalse(spend_grant(self.user.pk, PUBLISH_DATA, grant))
 
     def test_unsharing_is_not_challenged(self):
+        """Turning a shared flag off needs no grant, but turning it on does."""
         for target in SHARED_FLAGS:
             with self.subTest(target=target):
                 self._set_flag(target, False)

@@ -82,6 +82,8 @@ class TestStepUpViewSet(TestAbstractViewSet):
 
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_start_returns_the_authorization_url(self):
+        """For a gated audience, start answers 200 with the provider's authorization
+        URL."""
         # Patched where the viewset looks it up, not where it is defined.
         with patch(
             "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
@@ -117,6 +119,7 @@ class TestStepUpViewSet(TestAbstractViewSet):
 
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_start_refuses_an_html_only_accept_header(self):
+        """An ``Accept`` header that allows only HTML gets a 406 in JSON."""
         self.client.force_login(self.user)
         with patch(
             "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
@@ -216,12 +219,15 @@ class TestStepUpViewSet(TestAbstractViewSet):
 
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_callback_rejects_a_request_with_no_code_or_state(self):
+        """A callback with an empty code and state answers 400 ``invalid_request``."""
         response = self._callback(code="", state="")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["error"], "invalid_request")
 
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_callback_rejects_a_json_body_that_is_not_an_object(self):
+        """A POST callback with a JSON list as its body answers 400
+        ``invalid_request``."""
         view = StepUpViewSet.as_view({"post": "callback"})
         request = self.factory.post(
             "/", ["code", "state"], format="json", **self.extra
@@ -247,6 +253,7 @@ class TestStepUpViewSet(TestAbstractViewSet):
 
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_a_completed_step_up_returns_the_grant(self):
+        """A completed step-up returns the grant with ``Cache-Control: no-store``."""
         with patch(
             "onadata.apps.api.viewsets.stepup_viewset.StepUpViewSet.complete_step_up",
             return_value=("grant-42", None),
@@ -292,12 +299,15 @@ class TestFederatedStepUp(TestCase):
             )
 
     def test_a_satisfying_token_yields_a_grant_for_that_audience(self):
+        """A token with the required ``acr`` gives a grant the user can spend on the
+        audience."""
         grant, reason = self._complete(SATISFYING)
 
         self.assertIsNone(reason)
         self.assertTrue(spend_grant(self.user.pk, "require-auth-toggle", grant))
 
     def test_state_belonging_to_another_user_is_refused(self):
+        """A user who presents the state of another user gets no grant."""
         other = get_user_model().objects.create(username="bo", email="bo@example.org")
 
         grant, reason = self._complete(SATISFYING, user=other)

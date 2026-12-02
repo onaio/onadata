@@ -134,6 +134,8 @@ class TestApprovingAnOAuthApplication(StepUpOAuthTestCase):
     stolen session alone must not be able to."""
 
     def test_approving_without_a_grant_is_refused(self):
+        """The consent form shows, but an approval without a grant answers 403 and
+        issues nothing."""
         application = self._application()
         consent = self.client.get(AUTHORIZE_URL, self._authorization(application))
         self.assertEqual(consent.status_code, 200)
@@ -145,6 +147,7 @@ class TestApprovingAnOAuthApplication(StepUpOAuthTestCase):
         self.assertFalse(AccessToken.objects.filter(application=application).exists())
 
     def test_a_grant_lets_the_approval_through(self):
+        """A grant in the form issues an authorization code and is spent."""
         application = self._application()
         grant = self._grant()
 
@@ -156,6 +159,7 @@ class TestApprovingAnOAuthApplication(StepUpOAuthTestCase):
         self.assertFalse(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
 
     def test_denying_is_not_challenged(self):
+        """A denial needs no grant and redirects with ``access_denied``."""
         application = self._application()
         self.assertEqual(self._approve(application).status_code, 403)
 
@@ -179,6 +183,8 @@ class TestApprovingAnOAuthApplication(StepUpOAuthTestCase):
         self.assertTrue(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
 
     def test_skip_authorization_falls_back_to_the_consent_form(self):
+        """An application with ``skip_authorization`` gets the consent form, not a
+        code."""
         application = self._application(skip_authorization=True)
         self.assertTrue(application.skip_authorization)
 
@@ -199,6 +205,8 @@ class TestApprovingAnOAuthApplication(StepUpOAuthTestCase):
         self.assertFalse(self._codes(application).exists())
 
     def test_a_matching_token_falls_back_to_the_consent_form(self):
+        """An ``approval_prompt=auto`` request with a live token gets the consent
+        form."""
         application = self._application()
         AccessToken.objects.create(
             user=self.user,
@@ -216,6 +224,7 @@ class TestApprovingAnOAuthApplication(StepUpOAuthTestCase):
         self.assertFalse(self._codes(application).exists())
 
     def test_a_header_grant_lets_auto_approval_through(self):
+        """A grant in the header lets a ``skip_authorization`` GET issue a code."""
         application = self._application(skip_authorization=True)
         grant = self._grant()
 
@@ -239,6 +248,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         return get_application_model().objects.filter(user=self.user)
 
     def test_registering_without_a_grant_is_refused(self):
+        """Without a grant, the register page answers 403 and stores no application."""
         self.assertFalse(self._registered().exists())
 
         response = self.client.post(REGISTER_URL, self._registration())
@@ -247,6 +257,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         self.assertFalse(self._registered().exists())
 
     def test_a_grant_lets_the_registration_through(self):
+        """A grant lets the register page store the application and is spent."""
         grant = self._grant()
 
         response = self.client.post(REGISTER_URL, self._registration(grant=grant))
@@ -271,6 +282,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         self.assertTrue(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
 
     def test_changing_redirect_uris_without_a_grant_is_refused(self):
+        """Without a grant, new redirect URIs answer 403 and the old ones stay."""
         application = self._application(user=self.user)
 
         response = self._update(application, redirect_uris=OTHER_REDIRECT_URI)
@@ -280,6 +292,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         self.assertEqual(application.redirect_uris, REDIRECT_URI)
 
     def test_changing_the_client_type_without_a_grant_is_refused(self):
+        """Without a grant, a change from confidential to public answers 403."""
         application_model = get_application_model()
         application = self._application(
             user=self.user, client_type=application_model.CLIENT_CONFIDENTIAL
@@ -294,6 +307,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         self.assertEqual(application.client_type, application_model.CLIENT_CONFIDENTIAL)
 
     def test_a_grant_lets_the_redirect_change_through(self):
+        """A grant lets the update page store new redirect URIs and is spent."""
         application = self._application(user=self.user)
         grant = self._grant()
 
@@ -324,6 +338,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         )
 
     def test_changing_the_allowed_origins_without_a_grant_is_refused(self):
+        """Without a grant, a new allowed origin answers 403 and none is stored."""
         application = self._application(user=self.user)
 
         response = self._update(application, allowed_origins="https://evil.test")
@@ -333,6 +348,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         self.assertEqual(application.allowed_origins, "")
 
     def test_a_new_client_secret_without_a_grant_is_refused(self):
+        """Without a grant, a new client secret answers 403 and the old secret stays."""
         application = self._application(user=self.user)
         secret = application.client_secret
 
@@ -360,6 +376,7 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         )
 
     def test_renaming_is_not_challenged(self):
+        """A new name needs no grant, but a redirect URI change does."""
         application = self._application(user=self.user)
         self.assertEqual(
             self._update(application, redirect_uris=OTHER_REDIRECT_URI).status_code, 403
@@ -400,12 +417,14 @@ class TestConfirmingAnOAuthDevice(StepUpOAuthTestCase):
         return self.device.status
 
     def test_accepting_without_a_grant_is_refused(self):
+        """Without a grant, an accept answers 403 and the device stays pending."""
         response = self._confirm("accept")
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self._status(), self.device.AUTHORIZATION_PENDING)
 
     def test_a_grant_lets_the_device_through(self):
+        """A grant authorizes the device and is spent."""
         grant = self._grant()
 
         response = self._confirm("accept", grant=grant)
@@ -415,6 +434,7 @@ class TestConfirmingAnOAuthDevice(StepUpOAuthTestCase):
         self.assertFalse(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
 
     def test_denying_is_not_challenged(self):
+        """A deny needs no grant and marks the device denied."""
         self.assertEqual(self._confirm("accept").status_code, 403)
 
         response = self._confirm("deny")
@@ -428,6 +448,7 @@ class TestOAuthGateOff(StepUpOAuthTestCase):
     """A deployment that has not opted in needs no grant."""
 
     def test_approving_needs_no_grant(self):
+        """With the gate off, an approval issues a code without a grant."""
         application = self._application()
 
         response = self._approve(application)
@@ -436,6 +457,7 @@ class TestOAuthGateOff(StepUpOAuthTestCase):
         self.assertIn("code", _query(response))
 
     def test_skip_authorization_still_approves_on_get(self):
+        """With the gate off, a ``skip_authorization`` GET still issues a code."""
         application = self._application(skip_authorization=True)
 
         response = self.client.get(AUTHORIZE_URL, self._authorization(application))
@@ -444,6 +466,7 @@ class TestOAuthGateOff(StepUpOAuthTestCase):
         self.assertIn("code", _query(response))
 
     def test_skip_authorization_still_approves_on_head(self):
+        """With the gate off, a ``skip_authorization`` HEAD still issues a code."""
         application = self._application(skip_authorization=True)
 
         response = self.client.head(AUTHORIZE_URL, self._authorization(application))
@@ -452,6 +475,8 @@ class TestOAuthGateOff(StepUpOAuthTestCase):
         self.assertTrue(self._codes(application).exists())
 
     def test_registering_needs_no_grant(self):
+        """With the gate off, the register page stores an application without a
+        grant."""
         response = self.client.post(REGISTER_URL, self._registration())
 
         self.assertEqual(response.status_code, 302)

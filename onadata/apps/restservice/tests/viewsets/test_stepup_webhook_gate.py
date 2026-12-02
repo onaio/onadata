@@ -66,6 +66,7 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         )
 
     def test_creating_a_webhook_without_a_grant_is_challenged(self):
+        """Without a grant, a new webhook answers 401 and no service is stored."""
         self.assertFalse(RestService.objects.exists())
 
         response = self._request("post", self._new_service())
@@ -75,6 +76,7 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertFalse(RestService.objects.exists())
 
     def test_a_grant_lets_the_webhook_be_created(self):
+        """A grant in the header lets the new webhook be stored with its URL."""
         response = self._request("post", self._new_service(), self._grant_header())
 
         self.assertEqual(response.status_code, 201)
@@ -99,6 +101,7 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))
 
     def test_changing_the_url_without_a_grant_is_challenged(self):
+        """Without a grant, a new ``service_url`` answers 401 and the old URL stays."""
         service = self._service()
 
         response = self._request("patch", {"service_url": OTHER_URL}, pk=service.pk)
@@ -109,6 +112,8 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertEqual(service.service_url, SERVICE_URL)
 
     def test_changing_the_service_type_without_a_grant_is_challenged(self):
+        """A change of the service type is gated as a URL change is, and the type
+        stays."""
         service = self._service()
 
         response = self._request("patch", {"name": "generic_xml"}, pk=service.pk)
@@ -119,6 +124,7 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertEqual(service.name, "generic_json")
 
     def test_a_grant_lets_the_url_change_through(self):
+        """A grant in the header lets the service point to the new URL."""
         service = self._service()
 
         response = self._request(
@@ -130,6 +136,8 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertEqual(service.service_url, OTHER_URL)
 
     def test_an_invalid_url_change_keeps_the_grant(self):
+        """A URL change that fails validation answers 400 and does not spend the
+        grant."""
         service = self._service()
         grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
 
@@ -183,6 +191,8 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         return stored.split(settings.METADATA_SEPARATOR)[0]
 
     def test_repointing_textit_credentials_without_a_grant_is_challenged(self):
+        """Without a grant, a new TextIt auth token answers 401 and the old token
+        stays."""
         service = self._textit_service()
 
         response = self._request(
@@ -194,6 +204,7 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertEqual(self._textit_auth_token(), "token-A")
 
     def test_a_grant_lets_textit_credentials_change(self):
+        """A grant in the header lets the TextIt auth token change."""
         service = self._textit_service()
 
         response = self._request(
@@ -283,6 +294,7 @@ class TestAddServicePageGate(StepUpGateTestCase):
         )
 
     def test_adding_a_service_without_a_grant_is_refused(self):
+        """Without a grant, the page answers 403 and no service is stored."""
         self.assertFalse(RestService.objects.exists())
 
         response = self._post()
@@ -291,6 +303,7 @@ class TestAddServicePageGate(StepUpGateTestCase):
         self.assertFalse(RestService.objects.exists())
 
     def test_a_grant_lets_the_service_be_added(self):
+        """A grant sent as a form field lets the page store the new service."""
         grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
 
         response = self._post({"grant": grant})
@@ -316,6 +329,8 @@ class TestAddServicePageGate(StepUpGateTestCase):
         self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))
 
     def test_an_invalid_service_keeps_the_grant(self):
+        """A service URL that fails validation stores nothing and does not spend the
+        grant."""
         grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
 
         response = self._post({"service_url": "not a url", "grant": grant})

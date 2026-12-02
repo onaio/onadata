@@ -34,6 +34,8 @@ FEDERATED_SERVER = {
 class TestChallenge(TestCase):
     @override_settings(STEP_UP=GATED)
     def test_local_mode_asks_for_a_code(self):
+        """In local mode, the challenge names the ``local-totp`` dialect and the
+        audience."""
         body = build_challenge("require-auth-toggle")
 
         self.assertEqual(body["error"], "step_up_required")
@@ -45,6 +47,7 @@ class TestChallenge(TestCase):
 
 class TestChallengeHeader(TestCase):
     def test_values_are_quoted_strings(self):
+        """Each value is a quoted string, with its quotes and backslashes escaped."""
         header = challenge_header(
             {"error": "step_up_required", "audience": 'a"b\\c', "dialect": "oidc"}
         )
@@ -56,6 +59,7 @@ class TestChallengeHeader(TestCase):
         )
 
     def test_the_authorization_url_stays_out_of_the_header(self):
+        """The header leaves out the ``authorizationUrl`` value of the body."""
         header = challenge_header(
             {
                 "error": "step_up_required",
@@ -80,16 +84,22 @@ class TestFederatedChallengeCannotBeBuilt(TestCase):
         self.user = get_user_model().objects.create(username="ana")
 
     def test_no_user_to_bind_the_state_to(self):
+        """With no user to bind the state to, the body reports
+        ``step_up_unavailable``."""
         body = build_challenge("require-auth-toggle", None)
 
         self.assertEqual(body["error"], "step_up_unavailable")
 
     def test_an_anonymous_user_to_bind_the_state_to(self):
+        """An anonymous user cannot hold the state, so the body reports
+        ``step_up_unavailable``."""
         body = build_challenge("require-auth-toggle", AnonymousUser())
 
         self.assertEqual(body["error"], "step_up_unavailable")
 
     def test_a_server_with_a_malformed_config(self):
+        """A malformed server config gives ``step_up_unavailable`` and does not
+        raise."""
         for error in (ImproperlyConfigured("no CLIENT_ID"), TypeError("bad")):
             with self.subTest(error=type(error).__name__), patch(
                 "onadata.libs.stepup.challenge.start_step_up", side_effect=error
@@ -110,6 +120,7 @@ class TestFederatedChallengeCannotBeBuilt(TestCase):
         self.assertNotIn("authorizationUrl", body)
 
     def test_a_server_missing_its_endpoints(self):
+        """A server with no authorization endpoint gives ``step_up_unavailable``."""
         with patch(
             "onadata.libs.stepup.challenge.start_step_up",
             side_effect=ValueError("no AUTHORIZATION_ENDPOINT"),

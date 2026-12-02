@@ -902,6 +902,7 @@ class TestUserProfileViewSet(TestAbstractViewSet):
         EU_CONSENT_METADATA_PATH=("outer", "eu_citizen_consent"),
     )
     def test_a_grant_lets_an_overwrite_merge_change_consent(self):
+        """With a grant, a merge that changes the nested consent value goes through."""
         TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
         profile = UserProfile.objects.get(user=self.user)
         profile.metadata = {"outer": {"eu_citizen_consent": "yes"}}

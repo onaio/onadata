@@ -78,18 +78,23 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         return view(request, pk=self.project.pk)
 
     def test_sharing_as_owner_is_challenged(self):
+        """Without a grant, an owner share answers 401 and the user gets no owner
+        role."""
         response = self._share("alice", OwnerRole.name)
 
         self.assert_challenged(response)
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.project))
 
     def test_sharing_as_manager_is_challenged(self):
+        """Without a grant, a manager share answers 401 and the user gets no manager
+        role."""
         response = self._share("alice", ManagerRole.name)
 
         self.assert_challenged(response)
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
 
     def test_a_grant_lets_the_share_through(self):
+        """A grant makes the user a manager of the project and is spent."""
         grant = self._grant()
 
         response = self._share("alice", ManagerRole.name, self._with_grant(grant))
@@ -99,6 +104,8 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         self.assert_spent(grant)
 
     def test_one_new_admin_among_several_users_is_challenged(self):
+        """A share is gated when one of its users is a new owner, even if another is
+        not."""
         ShareProject(self.project, "alice", OwnerRole.name).save()
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.project))
 
@@ -108,6 +115,7 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         self.assertFalse(OwnerRole.user_has_role(self.tom, self.project))
 
     def test_a_non_admin_role_is_not_challenged(self):
+        """An editor share needs no grant, but a manager share does."""
         self.assert_challenged(self._share("tom", ManagerRole.name))
 
         response = self._share("alice", EditorRole.name)
@@ -116,6 +124,7 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         self.assertTrue(EditorRole.user_has_role(self.alice, self.project))
 
     def test_a_role_every_target_already_holds_is_not_challenged(self):
+        """A manager share to a user who is already a manager needs no grant."""
         ShareProject(self.project, "alice", ManagerRole.name).save()
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.project))
         self.assert_challenged(self._share("tom", ManagerRole.name))
@@ -197,6 +206,7 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 204)
 
     def test_removing_an_admin_is_not_challenged(self):
+        """Removing an owner needs no grant, but adding one does."""
         ShareProject(self.project, "alice", OwnerRole.name).save()
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.project))
         self.assert_challenged(self._share("tom", OwnerRole.name))
@@ -217,6 +227,8 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         self.assertTrue(spend_grant(self.user.pk, self.audience, grant))
 
     def test_the_admin_check_runs_only_where_gated(self):
+        """The admin role check runs only when the deployment gates project admin
+        shares."""
         with patch(
             f"{PROJECT_VIEWSET}.admin_roles_granted", wraps=admin_roles_granted
         ) as check:
@@ -242,6 +254,8 @@ class TestFederatedChallengeHeader(StepUpGateTestCase):
     audience = GATE_SHARE_PROJECT_ADMIN
 
     def test_a_gated_request_gets_the_oidc_challenge_header(self):
+        """A gated share answers 401 with an ``oidc`` challenge header and the URL in
+        the body."""
         self._project_create()
         alice = self._user("alice")
         view = ProjectViewSet.as_view({"put": "share"})
@@ -308,12 +322,14 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         return self._invite("put", payload, headers)
 
     def test_inviting_a_manager_is_challenged(self, _send):
+        """Without a grant, a manager invitation answers 401 and none is stored."""
         response = self._create(ManagerRole.name)
 
         self.assert_challenged(response)
         self.assertFalse(self.project.invitations.exists())
 
     def test_a_grant_lets_the_invitation_through(self, _send):
+        """A grant stores the owner invitation and is spent."""
         grant = self._grant()
 
         response = self._create(OwnerRole.name, self._with_grant(grant))
@@ -323,6 +339,7 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assert_spent(grant)
 
     def test_inviting_a_non_admin_is_not_challenged(self, _send):
+        """An editor invitation needs no grant, but an owner invitation does."""
         self.assert_challenged(self._create(OwnerRole.name))
 
         response = self._create(EditorRole.name)
@@ -331,6 +348,8 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(self.project.invitations.get().role, EditorRole.name)
 
     def test_raising_an_invitation_to_owner_is_challenged(self, _send):
+        """Without a grant, raising an editor invitation to owner answers 401 and the
+        role stays."""
         invitation = self._pending(EditorRole.name)
 
         response = self._update(invitation, OwnerRole.name)
@@ -340,6 +359,8 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(invitation.role, EditorRole.name)
 
     def test_redirecting_an_admin_invitation_is_challenged(self, _send):
+        """Without a grant, a new email on a manager invitation answers 401 and the
+        email stays."""
         invitation = self._pending(ManagerRole.name)
 
         response = self._update(
@@ -351,6 +372,8 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(invitation.email, "jane@example.com")
 
     def test_keeping_an_invitations_admin_role_is_not_challenged(self, _send):
+        """An update that keeps the manager role and email of an invitation needs no
+        grant."""
         invitation = self._pending(ManagerRole.name)
         self.assert_challenged(self._update(invitation, OwnerRole.name))
 
@@ -361,6 +384,7 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(invitation.role, ManagerRole.name)
 
     def test_lowering_an_invitation_is_not_challenged(self, _send):
+        """Lowering an owner invitation to editor needs no grant."""
         invitation = self._pending(OwnerRole.name)
         self.assert_challenged(self._create(OwnerRole.name, email="kim@example.com"))
 
@@ -398,6 +422,8 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assertTrue(spend_grant(self.user.pk, self.audience, grant))
 
     def test_a_duplicate_invitation_keeps_the_grant(self, send):
+        """A second invitation to the same email answers 400 and does not spend the
+        grant."""
         invitation = self._pending(EditorRole.name)
         self.assert_challenged(self._create(OwnerRole.name, email="kim@example.com"))
 
@@ -412,6 +438,8 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         send.assert_not_called()
 
     def test_inviting_an_existing_user_keeps_the_grant(self, send):
+        """An invitation to the email of a user answers 400 and does not spend the
+        grant."""
         alice = self._user("alice")
         self.assert_challenged(self._create(OwnerRole.name))
 
@@ -424,6 +452,7 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         send.assert_not_called()
 
     def test_redirecting_to_an_existing_user_keeps_the_grant(self, send):
+        """An update to the email of a user answers 400 and does not spend the grant."""
         alice = self._user("alice")
         invitation = self._pending(ManagerRole.name)
         self.assert_challenged(
@@ -442,6 +471,8 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         send.assert_not_called()
 
     def test_updating_an_accepted_invitation_keeps_the_grant(self, send):
+        """An update to an accepted invitation answers 400 and does not spend the
+        grant."""
         invitation = self.project.invitations.create(
             email="jane@example.com",
             role=EditorRole.name,
@@ -459,6 +490,8 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         send.assert_not_called()
 
     def test_the_admin_check_runs_only_where_gated(self, _send):
+        """The admin role check runs only when the deployment gates admin
+        invitations."""
         with patch(
             f"{PROJECT_VIEWSET}.grants_admin_role", wraps=grants_admin_role
         ) as check:
@@ -496,18 +529,23 @@ class TestShareFormAdminGate(StepUpGateTestCase):
         return view(request, pk=self.xform.pk)
 
     def test_sharing_as_owner_is_challenged(self):
+        """Without a grant, an owner share answers 401 and the user gets no owner
+        role."""
         response = self._share("alice", OwnerRole.name)
 
         self.assert_challenged(response)
         self.assertFalse(OwnerRole.user_has_role(self.alice, self.xform))
 
     def test_sharing_as_manager_is_challenged(self):
+        """Without a grant, a manager share answers 401 and the user gets no manager
+        role."""
         response = self._share("alice", ManagerRole.name)
 
         self.assert_challenged(response)
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
 
     def test_a_grant_lets_the_share_through(self):
+        """A grant makes the user an owner of the form and is spent."""
         grant = self._grant()
 
         response = self._share("alice", OwnerRole.name, self._with_grant(grant))
@@ -517,6 +555,8 @@ class TestShareFormAdminGate(StepUpGateTestCase):
         self.assert_spent(grant)
 
     def test_one_new_admin_among_several_users_is_challenged(self):
+        """A share is gated when one of its users is a new manager, even if another is
+        not."""
         ShareXForm(self.xform, "alice", ManagerRole.name).save()
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
 
@@ -526,6 +566,7 @@ class TestShareFormAdminGate(StepUpGateTestCase):
         self.assertFalse(ManagerRole.user_has_role(self.tom, self.xform))
 
     def test_a_non_admin_role_is_not_challenged(self):
+        """An editor share needs no grant, but an owner share does."""
         self.assert_challenged(self._share("tom", OwnerRole.name))
 
         response = self._share("alice", EditorRole.name)
@@ -534,6 +575,7 @@ class TestShareFormAdminGate(StepUpGateTestCase):
         self.assertTrue(EditorRole.user_has_role(self.alice, self.xform))
 
     def test_a_role_every_target_already_holds_is_not_challenged(self):
+        """An owner share to a user who is already an owner needs no grant."""
         ShareXForm(self.xform, "alice", OwnerRole.name).save()
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.xform))
         self.assert_challenged(self._share("tom", OwnerRole.name))
@@ -554,6 +596,8 @@ class TestShareFormAdminGate(StepUpGateTestCase):
         self.assertTrue(spend_grant(self.user.pk, self.audience, grant))
 
     def test_the_admin_check_runs_only_where_gated(self):
+        """The admin role check runs only when the deployment gates form admin
+        shares."""
         with patch(
             f"{XFORM_VIEWSET}.admin_roles_granted", wraps=admin_roles_granted
         ) as check:
@@ -597,6 +641,8 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self.xform.refresh_from_db()
 
     def test_making_a_project_public_is_challenged(self):
+        """Without a grant, making the project public answers 401 and its form stays
+        private."""
         response = self._patch({"public": True})
 
         self.assert_challenged(response)
@@ -605,6 +651,7 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self.assertFalse(self.xform.shared_data)
 
     def test_a_full_update_making_a_project_public_is_challenged(self):
+        """A full PUT that makes the project public is gated as a PATCH is."""
         view = ProjectViewSet.as_view({"put": "update"})
         data = {
             "name": "demo",
@@ -620,6 +667,7 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self.assertFalse(self.project.shared)
 
     def test_a_grant_lets_the_project_go_public(self):
+        """A grant makes the project and the data of its form public, and is spent."""
         grant = self._grant()
 
         response = self._patch({"public": True}, self._with_grant(grant))
@@ -642,6 +690,7 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self.assertFalse(self.xform.shared_data)
 
     def test_editing_a_public_project_with_public_forms_is_not_challenged(self):
+        """An edit of a public project needs no grant once all its forms are public."""
         Project.objects.filter(pk=self.project.pk).update(shared=True)
         self.assert_challenged(self._patch({"name": "renamed"}))
         XForm.objects.filter(pk=self.xform.pk).update(shared=True, shared_data=True)
@@ -653,6 +702,8 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self.assertEqual(self.project.name, "renamed")
 
     def test_making_a_project_private_is_not_challenged(self):
+        """Making a public project private needs no grant and makes its form private
+        too."""
         self.assert_challenged(self._patch({"public": True}))
         self._make_public()
 
@@ -751,6 +802,7 @@ class TestPublishFormDataGate(StepUpGateTestCase):
         publishes.assert_not_called()
 
     def test_making_form_data_public_is_challenged(self):
+        """Without a grant, ``public_data`` answers 401 and the data stays private."""
         response = self._patch({"public_data": True})
 
         self.assert_challenged(response)
@@ -758,6 +810,7 @@ class TestPublishFormDataGate(StepUpGateTestCase):
         self.assertFalse(self.xform.shared_data)
 
     def test_making_a_form_public_is_challenged(self):
+        """Without a grant, ``public`` answers 401 and the form stays private."""
         response = self._patch({"public": True})
 
         self.assert_challenged(response)
@@ -765,6 +818,7 @@ class TestPublishFormDataGate(StepUpGateTestCase):
         self.assertFalse(self.xform.shared)
 
     def test_a_grant_lets_the_form_data_go_public(self):
+        """A grant makes the data of the form public and is spent."""
         grant = self._grant()
 
         response = self._patch({"public_data": True}, self._with_grant(grant))
@@ -775,6 +829,7 @@ class TestPublishFormDataGate(StepUpGateTestCase):
         self.assert_spent(grant)
 
     def test_making_form_data_private_is_not_challenged(self):
+        """Making a public form and its data private needs no grant."""
         self.assert_challenged(self._patch({"public_data": True}))
         XForm.objects.filter(pk=self.xform.pk).update(shared=True, shared_data=True)
 

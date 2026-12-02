@@ -73,6 +73,7 @@ class TestPrivacyConsentGate(StepUpGateTestCase):
         }
 
     def test_changing_consent_without_a_grant_is_challenged(self):
+        """A PATCH that sets the consent record without a grant answers 401."""
         response = self._patch({"metadata": self._consent(True)})
 
         self.assertEqual(response.status_code, 401)
@@ -115,6 +116,7 @@ class TestPrivacyConsentGate(StepUpGateTestCase):
         self.assertEqual(profile.metadata, self._consent(True))
 
     def test_a_grant_lets_the_consent_record_be_removed(self):
+        """A grant lets a PATCH clear the stored consent record."""
         profile = UserProfile.objects.get(user=self.user)
         profile.metadata = self._consent(True)
         profile.save()
@@ -245,6 +247,7 @@ class TestEmailAndPasswordGates(StepUpGateTestCase):
         "send_verification_email.delay"
     )
     def test_a_grant_lets_the_email_change_through(self, _send_verification):
+        """A grant and the current password let the new email be stored."""
         grant = issue_grant(self.user.pk, "change-email")
 
         response = self._patch_email(
@@ -276,6 +279,8 @@ class TestEmailAndPasswordGates(StepUpGateTestCase):
         self.assertTrue(spend_grant(self.user.pk, "change-email", grant))
 
     def test_an_email_change_with_a_wrong_password_keeps_the_grant(self):
+        """A wrong password answers 400, keeps the old email and does not spend the
+        grant."""
         # The wrong password is counted in the cache, which the test database
         # rollback does not undo.
         self.addCleanup(cache.clear)
@@ -374,6 +379,7 @@ class TestEmailAndPasswordGates(StepUpGateTestCase):
         self.assertTrue(self.user.check_password(new_password))
 
     def test_a_grant_lets_the_password_change_through(self):
+        """A grant and the current password let the new password be set."""
         new_password = "Tr0ub4dor-and-3-horses"
         grant = issue_grant(self.user.pk, "change-password")
         view = UserProfileViewSet.as_view({"post": "change_password"})
