@@ -74,7 +74,7 @@ class TestMergedDatasetSourceOwners(OrgWiringTestCase):
 
     def _share_data(self):
         view = XFormViewSet.as_view({"patch": "partial_update"})
-        request = self.factory.patch("/", data={"shared_data": True}, **self.extra)
+        request = self.factory.patch("/", data={"public_data": True}, **self.extra)
         return view(request, pk=self.merged.pk)
 
     def _data_is_shared(self):
