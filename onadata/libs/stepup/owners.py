@@ -5,6 +5,8 @@ Each helper is a generator, so the related rows it reads are fetched only
 when a gate needs the owners.
 """
 
+from django.db import DEFAULT_DB_ALIAS
+
 from onadata.apps.logger.models import DataView, Instance, Project, XForm
 from onadata.libs.stepup.sharing import holds_roles, team_admin_objects
 
@@ -30,9 +32,13 @@ def private_dataview_owners(project):
     in ``project`` reads and whose data is not public.
 
     Anyone can read a dataview in a public project, so making ``project``
-    public publishes the rows of each such form."""
+    public publishes the rows of each such form.
+
+    Reads the primary, as the requirement lookup does. A lagging replica can
+    miss a dataview that already exists."""
     for user_id, organization_id in (
-        DataView.objects.filter(
+        DataView.objects.using(DEFAULT_DB_ALIAS)
+        .filter(
             project=project,
             deleted_at__isnull=True,
             xform__deleted_at__isnull=True,
