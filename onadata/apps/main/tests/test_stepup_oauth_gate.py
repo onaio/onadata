@@ -291,6 +291,24 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         application.refresh_from_db()
         self.assertEqual(application.redirect_uris, REDIRECT_URI)
 
+    def test_renaming_is_not_challenged_for_reformatted_uris(self):
+        """A browser posts a stored list of redirect URIs with CRLF line
+        breaks and without its surrounding spaces. That is no change."""
+        stored = f" {REDIRECT_URI}\n{OTHER_REDIRECT_URI} "
+        posted = f"{REDIRECT_URI}\r\n{OTHER_REDIRECT_URI}"
+        application = self._application(user=self.user, redirect_uris=stored)
+        self.assertEqual(
+            self._update(application, redirect_uris=REDIRECT_URI).status_code, 403
+        )
+
+        response = self._update(
+            application, name="Renamed application", redirect_uris=posted
+        )
+
+        self.assertEqual(response.status_code, 302)
+        application.refresh_from_db()
+        self.assertEqual(application.name, "Renamed application")
+
     def test_changing_the_client_type_without_a_grant_is_refused(self):
         """Without a grant, a change from confidential to public answers 403."""
         application_model = get_application_model()

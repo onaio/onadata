@@ -2004,6 +2004,22 @@ class StepUpApplicationRegistration(ApplicationRegistration):
 #: field decides who receives its codes or tokens, or how it proves itself.
 _UNGATED_APPLICATION_FIELDS = frozenset({"name", "grant"})
 
+#: The application fields that hold a list separated by whitespace. A browser
+#: posts the line breaks of a text area as CRLF and a stored list can have
+#: surrounding spaces, so these compare by their items.
+_APPLICATION_LIST_FIELDS = frozenset(
+    {"redirect_uris", "post_logout_redirect_uris", "allowed_origins"}
+)
+
+
+def _application_field_changed(form, field):
+    """Whether ``field``, one of ``form.changed_data``, holds a new value."""
+    if field not in _APPLICATION_LIST_FIELDS:
+        return True
+    return (form.initial.get(field) or "").split() != (
+        form.cleaned_data.get(field) or ""
+    ).split()
+
 
 class StepUpApplicationUpdate(ApplicationUpdate):
     """Changes an OAuth application only with a grant, unless the change is
@@ -2027,7 +2043,10 @@ class StepUpApplicationUpdate(ApplicationUpdate):
             return super().post(request, *args, **kwargs)
 
     def form_valid(self, form):
-        if set(form.changed_data) - _UNGATED_APPLICATION_FIELDS:
+        if any(
+            _application_field_changed(form, field)
+            for field in set(form.changed_data) - _UNGATED_APPLICATION_FIELDS
+        ):
             refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
             if refusal is not None:
                 return refusal
