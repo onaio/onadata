@@ -433,6 +433,34 @@ class TestConfirmingAnOAuthDevice(StepUpOAuthTestCase):
         self.assertEqual(self._status(), self.device.AUTHORIZED)
         self.assertFalse(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
 
+    def test_a_used_device_keeps_the_grant(self):
+        """An accept of a device that is no longer pending answers 404 and
+        does not spend the grant."""
+        self.assertEqual(self._confirm("deny").status_code, 302)
+        self.assertEqual(self._status(), self.device.DENIED)
+        grant = self._grant()
+
+        response = self._confirm("accept", grant=grant)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self._status(), self.device.DENIED)
+        self.assertTrue(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
+
+    def test_an_expired_device_keeps_the_grant(self):
+        """An accept of an expired device answers 404, does not authorize it,
+        and does not spend the grant."""
+        type(self.device).objects.filter(pk=self.device.pk).update(
+            expires=timezone.now() - timedelta(seconds=1)
+        )
+        self.assertEqual(self._status(), self.device.AUTHORIZATION_PENDING)
+        grant = self._grant()
+
+        response = self._confirm("accept", grant=grant)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self._status(), self.device.EXPIRED)
+        self.assertTrue(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
+
     def test_denying_is_not_challenged(self):
         """A deny needs no grant and marks the device denied."""
         self.assertEqual(self._confirm("accept").status_code, 403)

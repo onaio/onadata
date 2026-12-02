@@ -20,6 +20,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage, storages
 from django.db import IntegrityError, connections, transaction
 from django.http import (
+    Http404,
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseForbidden,
@@ -2041,6 +2042,10 @@ class StepUpDeviceConfirm(DeviceConfirmView):
 
     def form_valid(self, form):
         if form.cleaned_data.get("action") == "accept":
+            # An accept that cannot succeed answers before the gate and keeps
+            # its grant. get_object() is 404 for a missing or used device.
+            if self.get_object().is_expired():
+                raise Http404
             refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
             if refusal is not None:
                 return refusal
