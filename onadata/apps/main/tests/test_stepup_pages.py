@@ -97,6 +97,24 @@ class TestProfileSettingsPageGate(TestBase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(UserProfile.objects.get(user=self.user).city, "Bobville")
 
+    def test_the_gate_reads_the_locked_row_not_the_loaded_copy(self):
+        """A change can commit after the page loads the profile. The gate
+        and the save use the row as it is once locked."""
+        stale = UserProfile.objects.get(user=self.user)
+        UserProfile.objects.filter(pk=stale.pk).update(
+            require_auth=not stale.require_auth
+        )
+
+        with patch.object(
+            UserProfile.objects, "get_or_create", return_value=(stale, False)
+        ):
+            response = self._post({"require_auth": stale.require_auth})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            UserProfile.objects.get(pk=stale.pk).require_auth, not stale.require_auth
+        )
+
     def test_a_grant_in_the_form_lets_the_email_change_through(self):
         grant = issue_grant(self.user.pk, "change-email")
 

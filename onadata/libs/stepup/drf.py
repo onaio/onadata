@@ -36,6 +36,12 @@ def locked(instance):
     return instance
 
 
+def locked_for_gates(instance):
+    """``instance``, locked and read again where the deployment gates any
+    action, or unchanged where it gates nothing. Call it in a transaction."""
+    return locked(instance) if gated_actions() else instance
+
+
 def lock_row(model, pk):
     """Lock the row of ``model`` with primary key ``pk`` until the transaction
     ends. Read no columns of it."""
@@ -122,9 +128,7 @@ class RequiresStepUp:
         # pylint: disable=no-member
         gating = bool(gated_actions())
         with transaction.atomic() if gating else nullcontext():
-            instance = self.get_object()
-            if gating:
-                instance = locked(instance)
+            instance = locked_for_gates(self.get_object())
             serializer = self.get_serializer(
                 instance, data=request.data, partial=partial
             )

@@ -18,7 +18,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage, storages
-from django.db import IntegrityError, connections
+from django.db import IntegrityError, connections, transaction
 from django.http import (
     HttpResponse,
     HttpResponseBadRequest,
@@ -93,6 +93,7 @@ from onadata.libs.authentication import (
 )
 from onadata.libs.exceptions import EnketoError
 from onadata.libs.permissions import CAN_VIEW_PROJECT
+from onadata.libs.stepup.drf import locked_for_gates
 from onadata.libs.stepup.gate import refusal_reason
 from onadata.libs.stepup.pages import (
     gated_profile_values,
@@ -391,49 +392,58 @@ def profile_settings(request, username):
 
     user_profile, _created = UserProfile.objects.get_or_create(user=content_user)
     if request.method == "POST":
-        # Taken before validation, which writes the posted values onto
-        # user_profile.
-        gated_before = gated_profile_values(
-            user_profile.require_auth, content_user.email, user_profile.metadata
-        )
-        form = UserProfileForm(request.POST, instance=user_profile)
-        if form.is_valid():
-            refusal = refuse_gated_changes(
-                request,
-                gated_before,
-                gated_profile_values(
-                    form.cleaned_data["require_auth"],
-                    form.cleaned_data["email"],
-                    form.cleaned_data["metadata"],
-                ),
-            )
-            if refusal is not None:
-                return refusal
-            # get user
-            # user.email = cleaned_email
-            form.instance.user.email = form.cleaned_data["email"]
-            form.instance.user.save()
-            form.save()
-            # todo: add string rep. of settings to see what changed
-            audit = {}
-            audit_log(
-                Actions.PROFILE_SETTINGS_UPDATED,
-                request.user,
-                content_user,
-                _("Profile settings updated."),
-                audit,
-                request,
-            )
-            return HttpResponseRedirect(
-                reverse(public_profile, kwargs={"username": request.user.username})
-            )
-    else:
-        form = UserProfileForm(
-            instance=user_profile, initial={"email": content_user.email}
-        )
-
+        return _post_profile_settings(request, content_user, user_profile)
+    form = UserProfileForm(instance=user_profile, initial={"email": content_user.email})
     return render(
         request, "settings.html", {"content_user": content_user, "form": form}
+    )
+
+
+@transaction.atomic
+def _post_profile_settings(request, content_user, user_profile):
+    """Save the settings form, unless it changes a gated value without a
+    grant.
+
+    The gate compares against the profile and user rows as they are once
+    locked, and the locks hold through both saves. A concurrent change cannot
+    come between them and be overwritten."""
+    user_profile = locked_for_gates(user_profile)
+    user_profile.user = locked_for_gates(user_profile.user)
+    # Taken before validation, which writes the posted values onto
+    # user_profile.
+    gated_before = gated_profile_values(
+        user_profile.require_auth, user_profile.user.email, user_profile.metadata
+    )
+    form = UserProfileForm(request.POST, instance=user_profile)
+    if not form.is_valid():
+        return render(
+            request, "settings.html", {"content_user": content_user, "form": form}
+        )
+    refusal = refuse_gated_changes(
+        request,
+        gated_before,
+        gated_profile_values(
+            form.cleaned_data["require_auth"],
+            form.cleaned_data["email"],
+            form.cleaned_data["metadata"],
+        ),
+    )
+    if refusal is not None:
+        return refusal
+    form.instance.user.email = form.cleaned_data["email"]
+    form.instance.user.save()
+    form.save()
+    # todo: add string rep. of settings to see what changed
+    audit_log(
+        Actions.PROFILE_SETTINGS_UPDATED,
+        request.user,
+        content_user,
+        _("Profile settings updated."),
+        {},
+        request,
+    )
+    return HttpResponseRedirect(
+        reverse(public_profile, kwargs={"username": request.user.username})
     )
 
 
