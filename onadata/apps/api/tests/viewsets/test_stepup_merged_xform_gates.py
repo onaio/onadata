@@ -9,10 +9,10 @@ from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
 )
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import gating
 from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
 from onadata.apps.logger.models import MergedXForm, Project
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, GATE_TRANSFER_PROJECT
+from onadata.libs.test_utils.stepup import gating
 from onadata.libs.utils.user_auth import get_user_default_project
 
 

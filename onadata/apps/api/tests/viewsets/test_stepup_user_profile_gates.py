@@ -16,13 +16,13 @@ from django.test.utils import CaptureQueriesContext
 from oidc.stepup_grants import issue_grant, spend_grant
 from registration.models import RegistrationProfile
 
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    StepUpGateTestCase,
-    gating,
-)
 from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
 from onadata.apps.main.models import UserProfile
 from onadata.libs.stepup.policy import eu_consent_record
+from onadata.libs.test_utils.stepup import (
+    StepUpGateTestCase,
+    gating,
+)
 from onadata.libs.utils.cache_tools import (
     CHANGE_PASSWORD_ATTEMPTS,
     LOCKOUT_CHANGE_PASSWORD_USER,

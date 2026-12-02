@@ -14,12 +14,6 @@ from onadata.apps.api.models.organization_profile import create_organization_tea
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
 )
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    EDITOR_BECOMES_MANAGER,
-    EDITOR_BECOMES_OWNER,
-    EDITOR_STAYS_BELOW_ADMIN,
-    gating,
-)
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.metadata_viewset import MetaDataViewSet
 from onadata.apps.logger.models import XForm
@@ -37,6 +31,12 @@ from onadata.libs.stepup.policy import (
     GATE_CHANGE_WEBHOOK,
     GATE_PUBLISH_DATA,
     GATE_SHARE_FORM_ADMIN,
+)
+from onadata.libs.test_utils.stepup import (
+    EDITOR_BECOMES_MANAGER,
+    EDITOR_BECOMES_OWNER,
+    EDITOR_STAYS_BELOW_ADMIN,
+    gating,
 )
 from onadata.libs.utils.common_tags import TEXTIT, XFORM_META_PERMS
 

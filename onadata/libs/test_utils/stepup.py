@@ -1,0 +1,69 @@
+# -*- coding: utf-8 -*-
+"""
+Helpers for tests of the step-up gates.
+"""
+
+from django.test.utils import override_settings
+
+from django_otp.plugins.otp_totp.models import TOTPDevice
+from oidc.stepup_grants import issue_grant, spend_grant
+
+from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
+from onadata.apps.main.models import MetaData
+
+#: ``xform_meta_perms`` values. The first slot replaces an editor's role.
+EDITOR_BECOMES_OWNER = "owner|dataentry-only|readonly"
+EDITOR_BECOMES_MANAGER = "manager|dataentry-only|readonly"
+EDITOR_STAYS_BELOW_ADMIN = "editor-minor|dataentry-only|readonly"
+
+
+def gating(*audiences, **settings):
+    """Gate exactly ``audiences``, for a user with a confirmed factor."""
+    return override_settings(
+        STEP_UP={
+            "MODE": "local",
+            "ACTIONS": list(audiences),
+            "NO_FACTOR_POLICY": "skip_gate",
+        },
+        **settings,
+    )
+
+
+class StepUpGateTestCase(TestAbstractViewSet):
+    """Gives ``self.user`` a second factor. Without one, ``skip_gate`` lets
+    every request through ungated."""
+
+    audience = None
+
+    def setUp(self):
+        super().setUp()
+        TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
+
+    def _grant(self):
+        return issue_grant(self.user.pk, self.audience)
+
+    def _with_grant(self, grant):
+        return {"HTTP_X_STEP_UP_GRANT": grant}
+
+    def assert_challenged(self, response):
+        """Refused with a challenge naming this test case's audience."""
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(response.data["audience"], self.audience)
+        self.assertEqual(
+            response["WWW-Authenticate"],
+            f'StepUp error="step_up_required", audience="{self.audience}", '
+            'dialect="local-totp"',
+        )
+
+    def assert_spent(self, grant):
+        """The gate consumed ``grant``, so the request went through it."""
+        self.assertFalse(spend_grant(self.user.pk, self.audience, grant))
+
+    def _user(self, username):
+        return self._create_user_profile(
+            {"username": username, "email": f"{username}@localhost.com"}
+        ).user
+
+    def _set_meta_perms(self, value):
+        MetaData.xform_meta_permission(self.xform, data_value=value)
+        self.assertEqual(MetaData.xform_meta_permission(self.xform).data_value, value)

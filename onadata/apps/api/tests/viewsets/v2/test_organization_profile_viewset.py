@@ -12,7 +12,6 @@ from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from onadata.apps.api.models.organization_profile import OrganizationProfile
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import gating
 from onadata.apps.api.viewsets.organization_profile_viewset import (
     OrganizationProfileViewSet as OrganizationProfileViewSetV1,
 )
@@ -20,6 +19,7 @@ from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
     OrganizationProfileViewSet,
 )
 from onadata.apps.main.models import UserProfile
+from onadata.libs.test_utils.stepup import gating
 from onadata.libs.utils.cache_tools import ORG_PROFILE_V2_CACHE
 
 

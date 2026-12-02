@@ -12,14 +12,14 @@ from rest_framework.authtoken.models import Token
 from rest_framework.test import force_authenticate
 
 from onadata.apps.api.models.odk_token import ODKToken
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    StepUpGateTestCase,
-    gating,
-)
 from onadata.apps.api.tests.viewsets.test_stepup_user_profile_gates import (
     ACCOUNT_ACTIONS,
 )
 from onadata.apps.api.viewsets.connect_viewset import ConnectViewSet
+from onadata.libs.test_utils.stepup import (
+    StepUpGateTestCase,
+    gating,
+)
 
 
 @gating(*ACCOUNT_ACTIONS)

@@ -9,10 +9,6 @@ from guardian.shortcuts import get_perms
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.models.organization_profile import create_organization_team
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    StepUpGateTestCase,
-    gating,
-)
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.libs.models.share_team_project import ShareTeamProject
@@ -22,6 +18,10 @@ from onadata.libs.permissions import (
     ManagerRole,
     OwnerRole,
     ReadOnlyRole,
+)
+from onadata.libs.test_utils.stepup import (
+    StepUpGateTestCase,
+    gating,
 )
 
 

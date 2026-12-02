@@ -15,11 +15,6 @@ from onadata.apps.api.models.organization_profile import (
     OrganizationProfile,
     get_organization_members_team,
 )
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    EDITOR_BECOMES_OWNER,
-    StepUpGateTestCase,
-    gating,
-)
 from onadata.apps.api.tools import get_organization_members
 from onadata.apps.api.viewsets.organization_profile_viewset import (
     OrganizationProfileViewSet,
@@ -34,6 +29,11 @@ from onadata.libs.permissions import (
     ManagerRole,
     OwnerRole,
     get_team_project_default_permissions,
+)
+from onadata.libs.test_utils.stepup import (
+    EDITOR_BECOMES_OWNER,
+    StepUpGateTestCase,
+    gating,
 )
 
 ORG_VIEWSET = "onadata.apps.api.viewsets.organization_profile_viewset"

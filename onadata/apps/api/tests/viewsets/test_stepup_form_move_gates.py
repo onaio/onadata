@@ -9,13 +9,13 @@ from oidc.stepup_grants import issue_grant, spend_grant
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
 )
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    EDITOR_BECOMES_OWNER,
-    gating,
-)
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import GATE_SHARE_FORM_ADMIN, GATE_TRANSFER_PROJECT
+from onadata.libs.test_utils.stepup import (
+    EDITOR_BECOMES_OWNER,
+    gating,
+)
 
 
 @gating(GATE_SHARE_FORM_ADMIN)

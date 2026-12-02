@@ -8,11 +8,11 @@ from unittest.mock import patch
 from oidc.stepup_grants import issue_grant
 from registration.models import RegistrationProfile
 
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
+from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
+from onadata.libs.test_utils.stepup import (
     StepUpGateTestCase,
     gating,
 )
-from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
 
 CHANGE_USERNAME = "change-username"
 NEW_USERNAME = "robert"

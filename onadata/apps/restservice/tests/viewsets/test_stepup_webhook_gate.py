@@ -9,16 +9,16 @@ from django.urls import reverse
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    StepUpGateTestCase,
-    gating,
-)
 from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
 from onadata.apps.logger.models import XForm
 from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.restservice.models import RestService
 from onadata.apps.restservice.views import add_service
 from onadata.apps.restservice.viewsets.restservices_viewset import RestServicesViewSet
+from onadata.libs.test_utils.stepup import (
+    StepUpGateTestCase,
+    gating,
+)
 from onadata.libs.utils.user_auth import get_user_default_project
 
 CHANGE_WEBHOOK = "change-webhook"

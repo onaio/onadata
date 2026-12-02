@@ -11,11 +11,11 @@ from django.conf import settings
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
 )
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import gating
 from onadata.apps.api.viewsets.dataview_viewset import DataViewViewSet
 from onadata.apps.logger.models import DataView, Project, XForm
 from onadata.libs.permissions import ManagerRole
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA
+from onadata.libs.test_utils.stepup import gating
 
 COLUMNS = '["name", "age"]'
 

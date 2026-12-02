@@ -15,10 +15,6 @@ from django.test.utils import CaptureQueriesContext
 
 from oidc.stepup_grants import spend_grant
 
-from onadata.apps.api.tests.viewsets.test_stepup_sharing_gates import (
-    StepUpGateTestCase,
-    gating,
-)
 from onadata.apps.api.tools import add_user_to_organization
 from onadata.apps.api.viewsets.open_data_viewset import OpenDataViewSet
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
@@ -33,6 +29,10 @@ from onadata.libs.stepup.policy import (
     GATE_PUBLISH_DATA,
     GATE_SHARE_FORM_ADMIN,
     GATE_TRANSFER_PROJECT,
+)
+from onadata.libs.test_utils.stepup import (
+    StepUpGateTestCase,
+    gating,
 )
 
 ONE_GATED_CHANGE = "one_gated_change_per_request"
