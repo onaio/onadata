@@ -30,21 +30,21 @@ from onadata.libs.test_utils.stepup import gating
 @gating(GATE_PUBLISH_DATA, GATE_GRANT_ORG_ADMIN, GATE_SHARE_PROJECT_ADMIN)
 class TestAppointingAnAdmin(OrgWiringTestCase):
     """``denoinc`` requires only ``publish-data``. ``self.user`` owns it and
-    has no factor. ``bob`` is not a member."""
+    has no factor. ``alice`` is not a member."""
 
     def setUp(self):
         super().setUp()
         self.assertFalse(TOTPDevice.objects.filter(user=self.user).exists())
-        self.bob = self._create_user("bob", "bob", create_profile=True)
-        self.assertFalse(self.organization.is_organization_owner(self.bob))
-        self.assertFalse(OwnerRole.user_has_role(self.bob, self.org_project))
+        self.alice = self._create_user("alice", "alice", create_profile=True)
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
+        self.assertFalse(OwnerRole.user_has_role(self.alice, self.org_project))
         self._require([GATE_PUBLISH_DATA])
 
     def _add_owner(self):
         view = OrganizationProfileViewSet.as_view({"post": "members"})
         request = self.factory.post(
             "/",
-            data={"username": "bob", "role": OwnerRole.name},
+            data={"username": "alice", "role": OwnerRole.name},
             format="json",
             **self.extra,
         )
@@ -53,14 +53,14 @@ class TestAppointingAnAdmin(OrgWiringTestCase):
     def _share_project_as_owner(self):
         view = ProjectViewSet.as_view({"put": "share"})
         request = self.factory.put(
-            "/", data={"username": "bob", "role": OwnerRole.name}, **self.extra
+            "/", data={"username": "alice", "role": OwnerRole.name}, **self.extra
         )
         return view(request, pk=self.org_project.pk)
 
     def test_adding_an_owner_is_refused_when_the_org_requires_anything(self):
-        """``bob`` does not become an owner of ``denoinc``."""
+        """``alice`` does not become an owner of ``denoinc``."""
         self.assert_enrol_required(self._add_owner())
-        self.assertFalse(self.organization.is_organization_owner(self.bob))
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
 
     def test_adding_an_owner_goes_through_when_not_required(self):
         """The same appointment, once the organisation requires nothing."""
@@ -69,14 +69,14 @@ class TestAppointingAnAdmin(OrgWiringTestCase):
         response = self._add_owner()
 
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertTrue(self.organization.is_organization_owner(self.bob))
+        self.assertTrue(self.organization.is_organization_owner(self.alice))
 
     def test_sharing_a_project_as_owner_is_refused_when_the_org_requires_anything(
         self,
     ):
-        """``bob`` gets no role on the organisation's project."""
+        """``alice`` gets no role on the organisation's project."""
         self.assert_enrol_required(self._share_project_as_owner())
-        self.assertFalse(OwnerRole.user_has_role(self.bob, self.org_project))
+        self.assertFalse(OwnerRole.user_has_role(self.alice, self.org_project))
 
     def test_sharing_a_project_as_owner_goes_through_when_not_required(self):
         """The same share, once the organisation requires nothing."""
@@ -85,4 +85,4 @@ class TestAppointingAnAdmin(OrgWiringTestCase):
         response = self._share_project_as_owner()
 
         self.assertEqual(response.status_code, 204, response.data)
-        self.assertTrue(OwnerRole.user_has_role(self.bob, self.org_project))
+        self.assertTrue(OwnerRole.user_has_role(self.alice, self.org_project))
