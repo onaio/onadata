@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 
 from onadata.apps.api.permissions import XFormPermissions
-from onadata.apps.logger.models import Instance, MergedXForm, XForm
+from onadata.apps.logger.models import Instance, MergedXForm, Project, XForm
 from onadata.libs import filters
 from onadata.libs.pagination import StandardPageNumberPagination
 from onadata.libs.permissions import require_xform_data_access
@@ -39,8 +39,15 @@ from onadata.libs.utils.cache_tools import (
 
 def _transfers_data(project, xforms):
     """A merged dataset belongs to its project's account, as a form moved
-    there does."""
-    return any(xform.user != project.organization for xform in xforms)
+    there does. Its admins read the data of every source form through it, so
+    a source form owned by another account, or kept in a project of another
+    account, is handed over."""
+    account = project.organization_id
+    return any(xform.user_id != account for xform in xforms) or (
+        Project.objects.filter(pk__in={xform.project_id for xform in xforms})
+        .exclude(organization_id=account)
+        .exists()
+    )
 
 
 def _publishes_data(project, xforms):
@@ -88,8 +95,8 @@ class MergedXFormViewSet(
         return self.gated_change_refusal(
             request,
             (
-                (GATE_TRANSFER_PROJECT, _transfers_data(project, xforms)),
-                (GATE_PUBLISH_DATA, _publishes_data(project, xforms)),
+                (GATE_TRANSFER_PROJECT, lambda: _transfers_data(project, xforms)),
+                (GATE_PUBLISH_DATA, lambda: _publishes_data(project, xforms)),
             ),
         )
 
