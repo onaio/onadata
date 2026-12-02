@@ -88,6 +88,8 @@ class ShareProject:
     def save(self, **kwargs):
         """Assigns role permissions to a project for the user."""
         # pylint: disable=too-many-nested-blocks
+        # Taken even where nothing is gated: a repeat share queued while a gate
+        # was on must still be ordered with a later downgrade.
         lock_project_shares(self.project.pk)
         clear_project_owner_cache(self.project.pk)
         safe_cache_delete(f"{PROJ_PERM_CACHE}{self.project.pk}")

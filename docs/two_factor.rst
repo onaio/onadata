@@ -465,6 +465,13 @@ does not load if a step-up check, or the ona-oidc check of the ``STEP_UP``
 block of the provider (``oidc.E003``), reports an error. ``manage.py check``
 shows all results.
 
+Step-up always uses the authorization code flow. Thus, ``oidc.E003``
+reports a provider that has a ``STEP_UP`` block but no ``TOKEN_ENDPOINT``,
+also where login uses the implicit flow. Set ``TOKEN_ENDPOINT`` on that
+provider before you upgrade, or the application does not start. A
+``STEP_UP_POPUP_ORIGIN`` that is set but is not an http or https origin is
+also ``oidc.E003``.
+
 -  ``stepup.E001`` (error). ``STEP_UP`` is not a dict, or its ``ACTIONS`` is
    not a list of action names. Step-up then gates nothing.
 -  ``stepup.E002`` (error). ``STEP_UP["ACTIONS"]`` names an action that no
