@@ -28,7 +28,7 @@ from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.libs.permissions import ManagerRole
 from onadata.libs.stepup.capabilities import account_capabilities
-from onadata.libs.stepup.policy import GATE_ORG_TWO_FACTOR_POLICY
+from onadata.libs.stepup.policy import GATE_ORG_TWO_FACTOR_POLICY, ORG_SCOPED_ACTIONS
 from onadata.libs.test_utils.stepup import (
     StepUpGateTestCase,
     gating,
@@ -123,6 +123,26 @@ class TestTwoFactorRequiredActionsField(OrgTwoFactorTestCase):
 
             self.assertEqual(response.status_code, 400, actions)
             self.assertIn("two_factor_required_actions", response.data)
+        self.assertEqual(self._required(), [])
+
+    def test_a_list_longer_than_every_action_is_rejected_unechoed(self):
+        """The length is checked before the entries, so no entry is echoed
+        back."""
+        self.assertEqual(
+            self._patch_org(
+                {"two_factor_required_actions": sorted(ORG_SCOPED_ACTIONS)}
+            ).status_code,
+            200,
+        )
+        self._require([])
+        actions = [f"unknown-{index}" for index in range(len(ORG_SCOPED_ACTIONS) + 2)]
+
+        response = self._patch_org({"two_factor_required_actions": actions})
+
+        self.assertEqual(response.status_code, 400)
+        errors = [str(error) for error in response.data["two_factor_required_actions"]]
+        self.assertTrue(any("no more than" in error for error in errors), errors)
+        self.assertNotIn("unknown-0", " ".join(errors))
         self.assertEqual(self._required(), [])
 
     def test_all_mixed_with_other_actions_is_rejected(self):

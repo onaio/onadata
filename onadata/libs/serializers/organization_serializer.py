@@ -100,8 +100,12 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
     metadata = JsonField(required=False)
     name = serializers.CharField(max_length=30)
     encryption_keys = serializers.SerializerMethodField()
+    # Every action, plus "all", so a long list is refused before each entry
+    # is checked and echoed back.
     two_factor_required_actions = serializers.ListField(
-        child=serializers.CharField(), required=False
+        child=serializers.CharField(),
+        required=False,
+        max_length=len(ORG_SCOPED_ACTIONS) + 1,
     )
     two_factor_action_choices = serializers.SerializerMethodField()
 
