@@ -43,6 +43,7 @@ from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.owners import team_owners
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
+    GATE_REMOVE_ORG_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
     is_gated,
 )
@@ -86,6 +87,16 @@ def _share_owners(team, project, role_name, grants_new_admin):
     for xform in xforms:
         if reapplying_appoints_admins((xform,)):
             yield xform.user_id
+
+
+def _renames_or_moves(team, validated_data) -> bool:
+    """Whether the update changes the stored name of ``team``. The model
+    prefixes a name with its organisation's username, as ``Team.save`` does."""
+    organization = validated_data.get("organization") or team.organization
+    name = validated_data.get("team_name") or team.name
+    if not name.startswith(organization.username):
+        name = f"{organization.username}#{name}"
+    return name != team.name
 
 
 # pylint: disable=too-many-ancestors
@@ -150,6 +161,17 @@ class TeamViewSet(
             covers=((action, True) for action in gated[1:]),
         )
 
+    def _owner_removal_refusal(self, request, team, user=None):
+        """Leaving or deleting the Owners team removes organisation owners.
+        ``user`` is the member who leaves, or None when the team is
+        deleted."""
+        leaves = user is None or team.user_set.filter(pk=user.pk).exists()
+        if not (leaves and is_organization_owners_team(team)):
+            return None
+        return self.check_step_up(
+            request, GATE_REMOVE_ORG_ADMIN, owners=(team.organization_id,)
+        )
+
     def _share_admin_refusal(self, request, validated_data):
         """Refuse giving a team an owner or manager role without a grant.
 
@@ -188,16 +210,33 @@ class TeamViewSet(
             owners=chain((organization,), team_owners(team)),
         )
 
+    def _update_refusal(self, request, team, validated_data):
+        """A renamed or moved Owners team no longer makes its members owners
+        of the organisation."""
+        if is_organization_owners_team(team) and _renames_or_moves(
+            team, validated_data
+        ):
+            refusal = self.check_step_up(
+                request, GATE_REMOVE_ORG_ADMIN, owners=(team.organization_id,)
+            )
+            if refusal is not None:
+                return refusal
+        return self._move_refusal(request, team, validated_data)
+
     def update(self, request, *args, **kwargs):
         return self.gated_update(
             request,
-            lambda team, data: self._move_refusal(request, team, data),
+            lambda team, data: self._update_refusal(request, team, data),
             partial=kwargs.pop("partial", False),
         )
 
     def destroy(self, request, *args, **kwargs):
         """Deletes a team."""
-        self._check_organization_admin(request, self.get_object())
+        team = self.get_object()
+        self._check_organization_admin(request, team)
+        refusal = self._owner_removal_refusal(request, team)
+        if refusal is not None:
+            return refusal
 
         return super().destroy(request, *args, **kwargs)
 
@@ -227,7 +266,10 @@ class TeamViewSet(
                     status_code = status.HTTP_400_BAD_REQUEST
                     data["username"] = [_(f"User `{username}` does not exist.")]
                 else:
-                    refusal = self._join_refusal(request, team, user)
+                    if request.method == "DELETE":
+                        refusal = self._owner_removal_refusal(request, team, user)
+                    else:
+                        refusal = self._join_refusal(request, team, user)
                     if refusal is not None:
                         return refusal
                     if request.method == "POST":

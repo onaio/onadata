@@ -16,6 +16,7 @@ from onadata.libs.stepup.gate import (
 from onadata.libs.stepup.organizations import requiring_organization
 from onadata.libs.stepup.policy import (
     GATE_ORG_TWO_FACTOR_POLICY,
+    GATE_REMOVE_ORG_ADMIN,
     KNOWN_ACTIONS,
     ORG_SCOPED_ACTIONS,
     requires_two_factor,
@@ -61,12 +62,11 @@ class TestRequiresTwoFactor(TestCase):
         for action in ACCOUNT_ONLY_ACTIONS:
             self.assertFalse(requires_two_factor(["all"], action), action)
 
-    def test_any_requirement_covers_changing_itself(self):
-        self.assertFalse(requires_two_factor([], GATE_ORG_TWO_FACTOR_POLICY))
-
-        self.assertTrue(
-            requires_two_factor(["publish-data"], GATE_ORG_TWO_FACTOR_POLICY)
-        )
+    def test_any_requirement_covers_changing_itself_and_removing_owners(self):
+        for action in (GATE_ORG_TWO_FACTOR_POLICY, GATE_REMOVE_ORG_ADMIN):
+            with self.subTest(action=action):
+                self.assertFalse(requires_two_factor([], action))
+                self.assertTrue(requires_two_factor(["publish-data"], action))
 
     def test_a_malformed_value_covers_nothing(self):
         """The field is validated on write, but a value set elsewhere must

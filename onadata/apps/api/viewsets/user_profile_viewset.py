@@ -30,6 +30,7 @@ from reversion.views import RevisionMixin
 from six.moves.urllib.parse import urlencode
 
 from onadata.apps.api.constants import USERNAME_LOOKUP_REGEX
+from onadata.apps.api.models.organization_profile import OrganizationProfile
 from onadata.apps.api.permissions import UserProfilePermissions
 from onadata.apps.api.tasks import send_verification_email
 from onadata.apps.api.tools import get_baseviewset_class
@@ -51,6 +52,7 @@ from onadata.libs.stepup.policy import (
     GATE_CHANGE_PASSWORD,
     GATE_CHANGE_USERNAME,
     GATE_PRIVACY_CONSENT,
+    GATE_REMOVE_ORG_ADMIN,
     GATE_REQUIRE_AUTH,
     eu_consent_record,
 )
@@ -310,6 +312,17 @@ class UserProfileViewSet(
             lambda profile, data: self._step_up_refusal(request, profile, data),
             partial=kwargs.get("partial", False),
         )
+
+    def destroy(self, request, *args, **kwargs):
+        """Deleting an organisation's profile deletes the organisation."""
+        profile = self.get_object()
+        if OrganizationProfile.objects.filter(pk=profile.pk).exists():
+            refusal = self.check_step_up(
+                request, GATE_REMOVE_ORG_ADMIN, owners=(profile.user_id,)
+            )
+            if refusal is not None:
+                return refusal
+        return super().destroy(request, *args, **kwargs)
 
     def retrieve(self, request, *args, **kwargs):
         """Get user profile from cache or db"""

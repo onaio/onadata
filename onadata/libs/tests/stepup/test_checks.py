@@ -574,7 +574,7 @@ class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
 
     @override_settings(
         STEP_UP={
-            "ACTIONS": ["publish-data", "org-two-factor-policy"],
+            "ACTIONS": ["publish-data", "org-two-factor-policy", "remove-org-admin"],
             "MODE": "local",
         }
     )
@@ -596,14 +596,30 @@ class TestOrgTwoFactorPolicyIsGated(SimpleTestCase):
         self.assertEqual(check_org_two_factor_policy_is_gated(), [])
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
-    def test_the_error_names_the_missing_action(self):
+    def test_the_error_names_the_missing_actions(self):
         (error,) = check_org_two_factor_policy_is_gated()
 
         self.assertIn("org-two-factor-policy", error.hint)
+        self.assertIn("remove-org-admin", error.hint)
 
     @override_settings(
         STEP_UP={
             "ACTIONS": ["publish-data", "org-two-factor-policy"],
+            "MODE": "local",
+        }
+    )
+    def test_gating_the_policy_without_owner_removal_is_an_error(self):
+        """An owner with no factor could otherwise remove every owner who
+        has one."""
+        (error,) = check_org_two_factor_policy_is_gated()
+
+        self.assertEqual(error.id, "stepup.E003")
+        self.assertIn("remove-org-admin", error.hint)
+        self.assertNotIn("org-two-factor-policy", error.hint)
+
+    @override_settings(
+        STEP_UP={
+            "ACTIONS": ["publish-data", "org-two-factor-policy", "remove-org-admin"],
             "MODE": "local",
         }
     )

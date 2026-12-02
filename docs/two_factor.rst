@@ -386,6 +386,12 @@ Audience                       Action
                                form that has no public key gets **400**.
 ``org-two-factor-policy``      a change to ``two_factor_required_actions`` on
                                ``/api/v1/orgs/{org}`` or ``/api/v2/orgs/{org}``
+``remove-org-admin``           the removal of an organisation owner or manager, or
+                               a move to a lower role, on ``/api/v1/orgs/{org}/members``
+                               or ``/api/v2/orgs/{org}/members``; the removal of a
+                               member from the Owners team on
+                               ``/api/v1/teams/{pk}/members``; the deletion of the
+                               Owners team or of the organisation
 =============================  ====================================================
 
 The meta permissions of a form can turn an editor, data-entry or read-only
@@ -505,8 +511,9 @@ who joins the Owners team becomes an owner of its organisation, and a manager
 of each project that the team manages. Only the organisation of the team
 counts for ``grant-org-admin``. The organisation of the team and the owners
 of those projects count for ``share-team-admin``. Each requirement that is
-not empty also covers ``org-two-factor-policy``. Thus, the members that a
-requirement binds cannot remove it without a factor. The requirement applies
+not empty also covers ``org-two-factor-policy`` and ``remove-org-admin``.
+Thus, the members that a requirement binds cannot remove it, or remove the
+owners who have a factor, without a factor. The requirement applies
 only to actions that the deployment gates. A user with a factor gets the usual
 challenge. Federated mode does not change.
 
@@ -561,9 +568,9 @@ also ``oidc.E003``.
    gate checks, in either mode. A misspelt action leaves the intended action
    ungated.
 -  ``stepup.E003`` (error). In local mode with ``skip_gate``, organisation
-   actions are gated, but ``org-two-factor-policy`` is not. Thus, a user can
-   clear the two-factor requirement of an organisation without a second
-   factor.
+   actions are gated, but ``org-two-factor-policy`` or ``remove-org-admin``
+   is not. Thus, a user without a second factor can clear the two-factor
+   requirement of an organisation, or remove its owners.
 -  ``stepup.E004`` (error). Federated actions are gated, but no server in
    ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block. Each gated action
    then answers **503**.
