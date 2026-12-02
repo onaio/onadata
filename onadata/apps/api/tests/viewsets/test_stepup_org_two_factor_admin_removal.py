@@ -9,6 +9,8 @@ the only reason for it. Each refusal has a matching test in which the same
 request goes through because the organisation requires nothing.
 """
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
@@ -33,6 +35,7 @@ from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import (
     GATE_CHANGE_USERNAME,
+    GATE_GRANT_ORG_ADMIN,
     GATE_PUBLISH_DATA,
     GATE_REMOVE_ORG_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
@@ -131,10 +134,11 @@ class TestOrgMemberRemoval(AdminRemovalTestCase):
         self.assert_enrol_required(response)
         self.assertTrue(OwnerRole.user_has_role(self.user, self.organization))
 
-    @gating()
+    @gating(GATE_GRANT_ORG_ADMIN)
     def test_an_ungated_removal_looks_up_nobody(self):
         """The member is read only when ``remove-org-admin`` is gated, so an
-        unknown name raises nothing here."""
+        unknown name raises nothing here. Another member gate is on, so the
+        removal is checked."""
         self.assertFalse(User.objects.filter(username="ghost").exists())
 
         refusal = OrganizationProfileViewSet().member_role_refusal(
@@ -181,6 +185,23 @@ class TestOrgMemberDemotion(AdminRemovalTestCase):
 
         self.assert_enrol_required(self._members("put", role=EditorRole.name))
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.organization))
+
+    @gating(GATE_GRANT_ORG_ADMIN, GATE_REMOVE_ORG_ADMIN)
+    def test_adding_a_member_with_no_role_looks_up_nobody(self):
+        """No gate needs the member or the members team, so an unknown name
+        raises nothing and no team is created."""
+        self.assertFalse(User.objects.filter(username="ghost").exists())
+
+        with patch(
+            "onadata.apps.api.viewsets.organization_profile_viewset"
+            ".get_organization_members_team"
+        ) as members_team:
+            refusal = OrganizationProfileViewSet().member_role_refusal(
+                None, self.organization, {"username": "ghost"}
+            )
+
+        self.assertIsNone(refusal)
+        members_team.assert_not_called()
 
     def test_promoting_a_manager_is_not_a_removal(self):
         """``grant-org-admin`` gates a promotion. It is not gated here."""

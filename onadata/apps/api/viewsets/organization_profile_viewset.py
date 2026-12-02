@@ -98,27 +98,28 @@ def _org_admin_rank(user, organization) -> int:
     return 0
 
 
-def _removes_org_admin(organization, user, validated_data) -> bool:
-    """Whether the member change removes ``user`` from an owner or manager
-    role, or moves them to a lower one. Adding a member with no role leaves
-    their organisation role as it is."""
-    current = _org_admin_rank(user, organization)
+def _removes_org_admin(organization, member, validated_data) -> bool:
+    """Whether the member change removes the member that ``member()`` returns
+    from an owner or manager role, or moves them to a lower one. Adding a
+    member with no role leaves their organisation role as it is, so the
+    member is not read."""
+    removes = bool(validated_data.get("remove"))
+    role_name = validated_data.get("role")
+    if not removes and role_name is None:
+        return False
+    current = _org_admin_rank(member(), organization)
     if not current:
         return False
-    if validated_data.get("remove"):
-        return True
-    role_name = validated_data.get("role")
-    return role_name is not None and _ORG_ADMIN_RANKS.get(role_name, 0) < current
+    return removes or _ORG_ADMIN_RANKS.get(role_name, 0) < current
 
 
-def _removal_change(organization, username, validated_data):
-    """The ``(action, changed)`` pair for removing an owner or manager. The
-    member is looked up only when the action is gated."""
+def _removal_change(organization, member, validated_data):
+    """The ``(action, changed)`` pair for removing an owner or manager.
+    ``member`` returns the member, and is called only when the action is
+    gated."""
     return (
         GATE_REMOVE_ORG_ADMIN,
-        lambda: _removes_org_admin(
-            organization, User.objects.get(username=username), validated_data
-        ),
+        lambda: _removes_org_admin(organization, member, validated_data),
     )
 
 
@@ -261,40 +262,52 @@ class OrganizationProfileViewSet(
             )
         ):
             return None
+
+        # stepup.E003 gates remove-org-admin wherever another organisation
+        # action is gated, so read the member only for a gate that needs it.
+        @cache
+        def member():
+            return User.objects.get(username=username)
+
         if validated_data.get("remove"):
             return self.gated_change_refusal(
                 request,
-                (_removal_change(organization, username, validated_data),),
+                (_removal_change(organization, member, validated_data),),
                 owners=(organization.user_id,),
             )
-        user = User.objects.get(username=username)
         role_name = validated_data.get("role")
         role = admin_role(role_name)
-        members_team = get_organization_members_team(organization)
+
+        @cache
+        def members_team():
+            return get_organization_members_team(organization)
 
         @cache
         def teams_joined():
-            return _teams_joined(organization, members_team, user, role_name)
+            return _teams_joined(organization, members_team(), member(), role_name)
 
         @cache
         def project_roles():
             return member_admin_roles(
-                organization.user.project_org.all(), members_team, user, role_name
+                organization.user.project_org.all(),
+                members_team(),
+                member(),
+                role_name,
             )
 
         def appoints_org_admin():
-            return role is not None and not role.user_has_role(user, organization)
+            return role is not None and not role.user_has_role(member(), organization)
 
         def appoints_project_or_form_admin():
             return any(
                 team_reaches_admin_role(team) for team in teams_joined()
-            ) or not holds_roles(user, project_roles())
+            ) or not holds_roles(member(), project_roles())
 
         gated = changed_gated_actions(
             (
                 (GATE_GRANT_ORG_ADMIN, appoints_org_admin),
                 (GATE_SHARE_TEAM_ADMIN, appoints_project_or_form_admin),
-                _removal_change(organization, username, validated_data),
+                _removal_change(organization, member, validated_data),
             )
         )
         if not gated:
@@ -304,7 +317,7 @@ class OrganizationProfileViewSet(
             yield organization.user_id
             if teams_joined():
                 yield from team_holding_owners(teams_joined())
-            yield from new_role_owners(project_roles(), (user,))
+            yield from new_role_owners(project_roles(), (member(),))
 
         return self.check_step_up(
             request,
@@ -354,9 +367,7 @@ class OrganizationProfileViewSet(
         # the query string because clients cannot reliably send a DELETE body.
         # The body takes precedence so the username the permission check
         # authorized is the one acted on.
-        query_params = (
-            request.query_params.dict() if request.method == "DELETE" else {}
-        )
+        query_params = request.query_params.dict() if request.method == "DELETE" else {}
         data = merge_dicts(
             query_params, request.data, {"organization": organization.pk}
         )
