@@ -39,7 +39,7 @@ from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixi
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
 from onadata.libs.mixins.object_lookup_mixin import ObjectLookupMixin
-from onadata.libs.permissions import ROLES, ManagerRole, OwnerRole
+from onadata.libs.permissions import ManagerRole, OwnerRole
 from onadata.libs.serializers.organization_member_serializer import (
     OrganizationMemberListSerializer,
     OrganizationMemberSerializer,
@@ -87,20 +87,22 @@ _ORG_ADMIN_RANKS = {OwnerRole.name: 2, ManagerRole.name: 1}
 
 
 def _org_admin_rank(user, organization) -> int:
-    """How much control ``user`` holds over ``organization``, 0 for none."""
-    return max(
-        (
-            rank
-            for name, rank in _ORG_ADMIN_RANKS.items()
-            if ROLES[name].user_has_role(user, organization)
-        ),
-        default=0,
-    )
+    """How much control ``user`` holds over ``organization``, 0 for none.
+
+    Joining the Owners team makes an owner with no direct role."""
+    if organization.is_organization_owner(user) or OwnerRole.user_has_role(
+        user, organization
+    ):
+        return _ORG_ADMIN_RANKS[OwnerRole.name]
+    if ManagerRole.user_has_role(user, organization):
+        return _ORG_ADMIN_RANKS[ManagerRole.name]
+    return 0
 
 
 def _removes_org_admin(organization, user, validated_data) -> bool:
     """Whether the member change removes ``user`` from an owner or manager
-    role, or moves them to a lower one. A role of None leaves it as it is."""
+    role, or moves them to a lower one. Adding a member with no role leaves
+    their organisation role as it is."""
     current = _org_admin_rank(user, organization)
     if not current:
         return False

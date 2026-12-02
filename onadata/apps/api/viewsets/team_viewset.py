@@ -85,6 +85,16 @@ def _share_owners(team, project, role_name, grants_new_admin):
             yield xform.user_id
 
 
+def _renames_or_moves(team, validated_data) -> bool:
+    """Whether the update changes the stored name of ``team``. The model
+    prefixes a name with its organisation's username, as ``Team.save`` does."""
+    organization = validated_data.get("organization") or team.organization
+    name = validated_data.get("team_name") or team.name
+    if not name.startswith(organization.username):
+        name = f"{organization.username}#{name}"
+    return name != team.name
+
+
 # pylint: disable=too-many-ancestors
 class TeamViewSet(
     AuthenticateHeaderMixin,
@@ -193,10 +203,23 @@ class TeamViewSet(
             owners=chain((organization,), team_owners(team)),
         )
 
+    def _update_refusal(self, request, team, validated_data):
+        """A renamed or moved Owners team no longer makes its members owners
+        of the organisation."""
+        if is_organization_owners_team(team) and _renames_or_moves(
+            team, validated_data
+        ):
+            refusal = self.check_step_up(
+                request, GATE_REMOVE_ORG_ADMIN, owners=(team.organization_id,)
+            )
+            if refusal is not None:
+                return refusal
+        return self._move_refusal(request, team, validated_data)
+
     def update(self, request, *args, **kwargs):
         return self.gated_update(
             request,
-            lambda team, data: self._move_refusal(request, team, data),
+            lambda team, data: self._update_refusal(request, team, data),
             partial=kwargs.pop("partial", False),
         )
 
