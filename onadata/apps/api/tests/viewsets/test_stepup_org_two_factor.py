@@ -631,6 +631,85 @@ class TestOrgTwoFactorEnforcement(OrgTwoFactorTestCase):
         response = self._patch_project(self.project, {"owner": user_url})
         self.assertEqual(response.status_code, 200, response.data)
 
+    def _org_requiring_nothing(self):
+        """A second organisation that ``self.user`` owns. ``self.organization``
+        stays ``denoinc``."""
+        home = self.organization
+        self._org_create({"org": "otherinc"})
+        other, self.organization = self.organization, home
+        self.assertEqual(other.two_factor_required_actions, [])
+        return other
+
+    def test_a_transfer_out_of_an_org_requiring_anything_is_refused(self):
+        """Once the project left ``denoinc``, only the account it moved to
+        would decide whether it can be published."""
+        other = self._org_requiring_nothing()
+        other_url = f"http://testserver/api/v1/users/{other.user.username}"
+        self._require(["publish-data"])
+
+        response = self._patch_project(self.project, {"owner": other_url})
+
+        self.assert_enrol_required(response)
+        self.assert_enrol_required(self._patch_project(self.project, {"public": True}))
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.organization, self.organization.user)
+        self.assertFalse(self.project.shared)
+        self._require([])
+        response = self._patch_project(self.project, {"owner": other_url})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.organization, other.user)
+
+    def test_a_transfer_out_is_challenged_for_a_user_with_a_factor(self):
+        """A user with a factor needs a grant, whatever the org requires."""
+        TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
+        other = self._org_requiring_nothing()
+        other_url = f"http://testserver/api/v1/users/{other.user.username}"
+        self._require(["publish-data"])
+
+        response = self._patch_project(self.project, {"owner": other_url})
+
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(response.data["audience"], "transfer-project")
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.organization, self.organization.user)
+
+    def test_moving_a_form_out_of_an_org_requiring_anything_is_refused(self):
+        """A form moved to another organisation's project leaves the
+        requirement too."""
+        self._publish_xls_form_to_project()
+        org_project = self.project
+        self.assertEqual(self.xform.user, self.organization.user)
+        other = self._org_requiring_nothing()
+        self._project_create(
+            {
+                "name": "other project",
+                "owner": f"http://testserver/api/v1/users/{other.user.username}",
+            }
+        )
+        other_project = self.project
+        self.assertEqual(other_project.organization, other.user)
+        self._require(["publish-data"])
+        view = XFormViewSet.as_view({"patch": "partial_update"})
+
+        def move():
+            request = self.factory.patch(
+                "/",
+                data={
+                    "project": f"http://testserver/api/v1/projects/{other_project.pk}"
+                },
+                **self.extra,
+            )
+            return view(request, pk=self.xform.pk)
+
+        self.assert_enrol_required(move())
+        self.xform.refresh_from_db()
+        self.assertEqual(self.xform.project, org_project)
+        self._require([])
+        self.assertEqual(move().status_code, 200)
+        self.xform.refresh_from_db()
+        self.assertEqual(self.xform.project, other_project)
+
     def test_publishing_an_org_form_is_refused(self):
         """Publishing an org form is refused."""
         self._publish_xls_form_to_project()

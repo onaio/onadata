@@ -517,9 +517,11 @@ who joins the Owners team becomes an owner of its organisation, and a manager
 of each project that the team manages. Only the organisation of the team
 counts for ``grant-org-admin``. The organisation of the team and the owners
 of those projects count for ``share-team-admin``. Each requirement that is
-not empty also covers ``org-two-factor-policy`` and ``remove-org-admin``.
-Thus, the members that a requirement binds cannot remove it, or remove the
-owners who have a factor, without a factor. The requirement applies
+not empty also covers ``org-two-factor-policy``, ``remove-org-admin`` and
+``transfer-project``. Thus, without a factor, the members that a requirement
+binds cannot remove it or remove the owners who have a factor. They also
+cannot move a project or form to an account that requires nothing, where
+they could then publish it. The requirement applies
 only to actions that the deployment gates. A user with a factor gets the usual
 challenge. Federated mode does not change.
 
@@ -575,9 +577,10 @@ also ``oidc.E003``.
    ungated.
 -  ``stepup.E003`` (error). In local mode with ``ENABLE_TWO_FACTOR`` on and
    ``skip_gate``, organisation actions are gated, but
-   ``org-two-factor-policy`` or ``remove-org-admin`` is not. Thus, a user
-   without a second factor can clear the two-factor requirement of an
-   organisation, or remove its owners.
+   ``org-two-factor-policy``, ``remove-org-admin`` or ``transfer-project`` is
+   not. Thus, a user without a second factor can clear the two-factor
+   requirement of an organisation, remove its owners, or move its projects
+   and forms to an account that requires nothing.
 -  ``stepup.E004`` (error). Federated actions are gated, but no server in
    ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block. Each gated action
    then answers **503**.

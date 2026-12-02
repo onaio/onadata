@@ -556,12 +556,21 @@ class TestFederatedStepUpHasAPopupOrigin(SimpleTestCase):
         self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])
 
 
+#: An organisation action and every action that any requirement covers.
+GUARDED = [
+    "publish-data",
+    "org-two-factor-policy",
+    "remove-org-admin",
+    "transfer-project",
+]
+
+
 @override_settings(ENABLE_TWO_FACTOR=True)
 class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
     """An organisation's two-factor requirement guards itself only when
-    changing it, and removing the owners it protects, are gated. A
-    configuration without both gates is an error where OnaData manages the
-    second factor."""
+    changing it, removing the owners it protects, and transferring its
+    projects are gated. A configuration without all three gates is an error
+    where OnaData manages the second factor."""
 
     @override_settings(STEP_UP={"ACTIONS": ["publish-data"], "MODE": "local"})
     def test_gating_org_actions_without_the_policy_is_an_error(self):
@@ -577,12 +586,7 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
         with self.assertRaisesMessage(ImproperlyConfigured, "stepup.E003"):
             require_valid_step_up_settings()
 
-    @override_settings(
-        STEP_UP={
-            "ACTIONS": ["publish-data", "org-two-factor-policy", "remove-org-admin"],
-            "MODE": "local",
-        }
-    )
+    @override_settings(STEP_UP={"ACTIONS": GUARDED, "MODE": "local"})
     def test_gating_the_policy_too_lets_the_server_start(self):
         """Gating the policy too lets the server start."""
         require_valid_step_up_settings()
@@ -610,10 +614,11 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
 
         self.assertIn("org-two-factor-policy", error.hint)
         self.assertIn("remove-org-admin", error.hint)
+        self.assertIn("transfer-project", error.hint)
 
     @override_settings(
         STEP_UP={
-            "ACTIONS": ["publish-data", "org-two-factor-policy"],
+            "ACTIONS": ["publish-data", "org-two-factor-policy", "transfer-project"],
             "MODE": "local",
         }
     )
@@ -625,6 +630,7 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
         self.assertEqual(error.id, "stepup.E003")
         self.assertIn("remove-org-admin", error.hint)
         self.assertNotIn("org-two-factor-policy", error.hint)
+        self.assertNotIn("transfer-project", error.hint)
 
     @override_settings(
         STEP_UP={
@@ -632,6 +638,17 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
             "MODE": "local",
         }
     )
+    def test_gating_the_policy_without_transfers_is_an_error(self):
+        """An owner with no factor could otherwise move a project to an
+        organisation that requires nothing, and publish it there."""
+        (error,) = check_org_two_factor_requirement_is_guarded()
+
+        self.assertEqual(error.id, "stepup.E003")
+        self.assertIn("transfer-project", error.hint)
+        self.assertNotIn("org-two-factor-policy", error.hint)
+        self.assertNotIn("remove-org-admin", error.hint)
+
+    @override_settings(STEP_UP={"ACTIONS": GUARDED, "MODE": "local"})
     def test_gating_the_policy_too_is_silent(self):
         """Gating the policy too is silent."""
         self.assertEqual(check_org_two_factor_requirement_is_guarded(), [])
@@ -649,6 +666,7 @@ class TestOrgTwoFactorRequirementIsGuarded(SimpleTestCase):
 
         self.assertEqual(error.id, "stepup.E003")
         self.assertIn("org-two-factor-policy", error.hint)
+        self.assertIn("transfer-project", error.hint)
         self.assertNotIn("remove-org-admin", error.hint)
 
     @override_settings(

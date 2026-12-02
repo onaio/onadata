@@ -356,9 +356,10 @@ def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
 def check_org_two_factor_requirement_is_guarded(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
     """An organisation's two-factor requirement is unprotected unless
-    changing it, and removing the owners it protects, are gated. An owner
-    with no factor could otherwise clear it, or remove every owner who has
-    one.
+    changing it, removing the owners it protects, and moving its projects and
+    forms away are gated. An owner with no factor could otherwise clear it,
+    remove every owner who has one, or move a project to an account that
+    requires nothing.
 
     Organisation requirements only apply under ``skip_gate`` where OnaData
     manages the second factor."""
@@ -374,8 +375,9 @@ def check_org_two_factor_requirement_is_guarded(app_configs=None, **kwargs):
     return [
         CheckError(
             "Organisation actions are gated, but changing an organisation's "
-            "two-factor requirement or removing its owners is not, so a member "
-            "it binds can clear it or remove the owners it protects without a "
+            "two-factor requirement, removing its owners or transferring its "
+            "projects is not, so a member it binds can clear it, remove the "
+            "owners it protects or move what it protects away without a "
             "second factor.",
             hint=f"Add {', '.join(map(repr, missing))} to STEP_UP['ACTIONS'].",
             id="stepup.E003",

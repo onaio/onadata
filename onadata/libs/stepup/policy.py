@@ -123,9 +123,10 @@ ORG_SCOPED_ACTIONS = frozenset(
 )
 
 #: The actions that any requirement covers, so the members it binds cannot
-#: lift it, or remove the owners it protects, without a factor.
+#: lift it, remove the owners it protects, or move what it protects to an
+#: account that requires nothing, without a factor.
 ALWAYS_REQUIRED_ORG_ACTIONS = frozenset(
-    {GATE_ORG_TWO_FACTOR_POLICY, GATE_REMOVE_ORG_ADMIN}
+    {GATE_ORG_TWO_FACTOR_POLICY, GATE_REMOVE_ORG_ADMIN, GATE_TRANSFER_PROJECT}
 )
 
 #: An organisation's ``two_factor_required_actions`` holding only this

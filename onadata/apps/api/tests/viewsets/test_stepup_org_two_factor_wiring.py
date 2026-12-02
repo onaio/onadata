@@ -399,7 +399,7 @@ class TestXFormUpdateOwners(OrgWiringTestCase):
 
     def test_moving_into_an_org_project_goes_through_when_not_required(self):
         """Moving into an org project goes through when not required."""
-        self._require([GATE_PUBLISH_DATA])
+        self._require([])
 
         response = self._move(self.org_project)
 
