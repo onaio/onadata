@@ -377,9 +377,12 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         }
         for field, value in changes.items():
             with self.subTest(field=field):
-                # HS256 is valid only for a confidential client.
+                # HS256 is valid only for a confidential client whose secret is
+                # not hashed, or the form refuses it before the gate.
                 application = self._application(
-                    user=self.user, client_type=application_model.CLIENT_CONFIDENTIAL
+                    user=self.user,
+                    client_type=application_model.CLIENT_CONFIDENTIAL,
+                    hash_client_secret=field != "algorithm",
                 )
                 stored = application_model.objects.values().get(pk=application.pk)
                 self.assertNotEqual(stored[field], value)

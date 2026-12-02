@@ -340,10 +340,13 @@ class TestFederatedStepUp(TestCase):
         force_authenticate(request, user=self.user)
         view = _FailingHookViewSet.as_view({"get": "callback"})
 
-        with self.assertRaises(RuntimeError) as caught:
+        # Not assertRaises: it drops the traceback, and the report needs it.
+        try:
             view(request)
-
-        error = caught.exception
+        except RuntimeError as raised:
+            error = raised
+        else:
+            self.fail("the context hook should raise")
         report = get_exception_reporter_class(request)(
             request, type(error), error, error.__traceback__
         ).get_traceback_html()
