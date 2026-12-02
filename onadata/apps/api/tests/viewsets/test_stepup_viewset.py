@@ -187,6 +187,17 @@ class TestStepUpViewSet(TestAbstractViewSet):
         self.assertIn("postMessage", body)
         self.assertIn('"error": "provider_error"', body)
 
+    @override_settings(
+        STEP_UP=STEP_UP_FEDERATED, STEP_UP_POPUP_ORIGIN="https://app.test"
+    )
+    def test_a_wildcard_html_accept_header_gets_the_popup_page(self):
+        """The page follows DRF's content negotiation, not a substring of
+        ``Accept``."""
+        response = self._callback(accept="text/*", error="access_denied", state="s")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("postMessage", response.content.decode())
+
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_the_callback_accepts_the_django_session(self):
         """The popup returning from the provider carries cookies, not a

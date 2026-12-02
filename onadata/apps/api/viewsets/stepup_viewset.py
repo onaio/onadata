@@ -99,7 +99,7 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         auth_server = str(params.get("auth_server", "")).strip() or None
         # A browser here is the popup returning from the provider. It needs a
         # page that hands the result to its opener, not JSON.
-        popup = "text/html" in request.headers.get("Accept", "")
+        popup = isinstance(request.accepted_renderer, StaticHTMLRenderer)
 
         if not code or not state:
             # A provider reports a cancelled or failed prompt as ``error``.
