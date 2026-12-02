@@ -52,7 +52,7 @@ class TestChangeRefusal(TestCase):
         """Each gate alone lets the user through, so both together do too."""
         self.assertFalse(TOTPDevice.objects.filter(user=self.user).exists())
 
-        reason, _audiences = change_refusal(self.request, BOTH_CHANGED)
+        reason = change_refusal(self.request, BOTH_CHANGED)[0]
 
         self.assertIsNone(reason)
 
@@ -61,7 +61,7 @@ class TestChangeRefusal(TestCase):
         """The user is told to enrol, which no single change would avoid."""
         self.assertFalse(TOTPDevice.objects.filter(user=self.user).exists())
 
-        reason, _audiences = change_refusal(self.request, BOTH_CHANGED)
+        reason = change_refusal(self.request, BOTH_CHANGED)[0]
 
         self.assertEqual(reason, ENROL_REQUIRED)
 

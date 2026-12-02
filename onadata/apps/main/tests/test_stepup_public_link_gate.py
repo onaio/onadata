@@ -105,9 +105,9 @@ class TestPublicLinkGate(TestBase):
     def test_a_view_permission_for_the_anonymous_user_is_refused(self):
         """Signed-out requests act as that user, so the form's data would be
         readable without signing in."""
-        anonymous, _created = User.objects.get_or_create(
+        anonymous = User.objects.get_or_create(
             username=settings.ANONYMOUS_DEFAULT_USERNAME
-        )
+        )[0]
         alice = User.objects.create(username="alice")
 
         for user in (alice, anonymous):

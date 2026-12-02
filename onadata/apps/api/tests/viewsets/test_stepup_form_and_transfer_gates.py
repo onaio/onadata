@@ -706,7 +706,7 @@ class TestOpenDataLinkGate(GateTestCase):
         )
 
     def _link(self, active=True):
-        open_data, _created = get_or_create_opendata(self.xform)
+        open_data = get_or_create_opendata(self.xform)[0]
         OpenData.objects.filter(pk=open_data.pk).update(active=active)
         open_data.refresh_from_db()
         self.assertEqual(open_data.active, active)

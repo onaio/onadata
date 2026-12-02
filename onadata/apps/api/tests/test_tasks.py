@@ -164,7 +164,7 @@ class ShareProjectAsyncTestCase(TestBase):
             )
 
         self.assertEqual(
-            [name for name, _args, _kwargs in calls.mock_calls],
+            [mock_call[0] for mock_call in calls.mock_calls],
             ["lock_project_shares", "holds_roles"],
         )
         calls.lock_project_shares.assert_called_once_with(self.project.id)
