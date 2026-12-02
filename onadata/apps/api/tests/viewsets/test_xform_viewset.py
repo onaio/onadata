@@ -6464,7 +6464,9 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                 "/",
                 data={
                     "xml_file": SimpleUploadedFile(
-                        "transportation.xml", keyed_xml.encode()
+                        "transportation.xml",
+                        keyed_xml.encode(),
+                        content_type="text/xml",
                     )
                 },
                 **self.extra,
