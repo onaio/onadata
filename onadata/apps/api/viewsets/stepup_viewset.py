@@ -4,6 +4,8 @@
 import logging
 from collections.abc import Mapping
 
+from django.views.decorators.debug import sensitive_variables
+
 from oidc.stepup_grants import issue_grant
 from oidc.stepup_viewsets import StepUpCallbackMixin
 from rest_framework import status
@@ -87,6 +89,7 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         return Response({"authorizationUrl": url})
 
     @action(detail=False, methods=["get", "post"], url_path="callback")
+    @sensitive_variables("code", "state")
     def callback(self, request):
         """Verify the provider's answer, and mint a grant only if it
         satisfies the step-up."""

@@ -12,13 +12,18 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.test.utils import override_settings
 from django.urls import reverse
+from django.views.debug import get_exception_reporter_class
 
 from oidc.stepup_grants import spend_grant
 from oidc.utils import CacheWriteFailed
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.api.viewsets.stepup_viewset import StepUpViewSet
 from onadata.libs.stepup.federated import start_step_up
+
+# Away from any frame the error report quotes source lines from.
+CALLBACK_CODE = "authz-code-5f2c"
 
 STEP_UP_FEDERATED = {
     "MODE": "federated",
@@ -49,6 +54,13 @@ SERVERS = {
 }
 
 SATISFYING = {"acr": "gold", "email": "ana@example.org", "email_verified": True}
+
+
+class _FailingHookViewSet(StepUpViewSet):
+    """A callback whose context hook fails, as a host bug would."""
+
+    def verify_step_up_context(self, request, context):
+        raise RuntimeError("context hook failed")
 
 
 class TestStepUpViewSet(TestAbstractViewSet):
@@ -314,3 +326,29 @@ class TestFederatedStepUp(TestCase):
 
         self.assertIsNone(grant)
         self.assertEqual(reason, "state_user_mismatch")
+
+    @override_settings(DEBUG=False)
+    def test_an_error_report_hides_the_callback_code_and_state(self):
+        """An error in the callback is reported without its code and state.
+
+        This needs the reporter settings and ``sensitive_variables`` on the
+        callback. The filter does nothing while DEBUG is on.
+        """
+        request = APIRequestFactory().get(
+            "/api/v1/stepup/callback", {"code": CALLBACK_CODE, "state": self.state}
+        )
+        force_authenticate(request, user=self.user)
+        view = _FailingHookViewSet.as_view({"get": "callback"})
+
+        with self.assertRaises(RuntimeError) as caught:
+            view(request)
+
+        error = caught.exception
+        report = get_exception_reporter_class(request)(
+            request, type(error), error, error.__traceback__
+        ).get_traceback_html()
+        self.assertIn("context hook failed", report)
+        self.assertIn("verify_step_up_context", report)
+        self.assertIn("********************", report)
+        self.assertNotIn(CALLBACK_CODE, report)
+        self.assertNotIn(self.state, report)

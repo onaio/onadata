@@ -166,6 +166,12 @@ STEP_UP = {
     "NO_FACTOR_POLICY": "skip_gate",
 }
 
+# Hide the code and state the step-up callback receives from error reports.
+DEFAULT_EXCEPTION_REPORTER = "oidc.error_reports.CallbackExceptionReporter"
+DEFAULT_EXCEPTION_REPORTER_FILTER = (
+    "onadata.libs.stepup.error_reports.StepUpExceptionReporterFilter"
+)
+
 # Symmetric keys the authenticator seed and recovery codes are encrypted under
 # at rest (Fernet, url-safe base64). Ordered: the first key encrypts, every key
 # is tried for decryption, so a new key is rolled in at the front and the stored
