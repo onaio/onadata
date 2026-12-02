@@ -228,6 +228,44 @@ def reapplying_appoints_admins(xforms):
     )
 
 
+def _team_xform_codenames(team, xforms) -> dict:
+    """The codenames ``team`` holds on each of ``xforms``, keyed by form pk,
+    read in one query."""
+    held = {}
+    for xform_pk, codename in XFormGroupObjectPermission.objects.filter(
+        group=team, content_object_id__in=[xform.pk for xform in xforms]
+    ).values_list("content_object_id", "permission__codename"):
+        held.setdefault(xform_pk, set()).add(codename)
+    return held
+
+
+def team_share_admin_forms(team, xforms, role_name, grants_new_admin) -> list:
+    """The forms among ``xforms`` of which sharing their project with ``team``
+    as ``role_name`` makes someone an owner or manager.
+
+    That is a form on which the share grants the team an admin role it does
+    not hold yet, counted only when ``grants_new_admin``, or a form whose
+    stored meta permissions, applied again, promote one of its users. The
+    stored meta permissions and the team's grants are read in one query
+    each."""
+    xforms = list(xforms)
+    stored = _stored_meta_perms(xforms)
+    granted = set()
+    if grants_new_admin:
+        held = _team_xform_codenames(team, xforms)
+        granted = {
+            xform.pk
+            for xform, role in admin_roles_granted(xforms, role_name, stored=stored)
+            if not role.has_role(held.get(xform.pk, ()), xform)
+        }
+    return [
+        xform
+        for xform in xforms
+        if xform.pk in granted
+        or any(appoints_admins(xform, value) for value in stored.get(xform.pk, ()))
+    ]
+
+
 def _admin_object_pks(permission_model, model, teams):
     """A query of the pks of the ``model`` objects, not deleted, that one of
     ``teams`` owns or manages outright.

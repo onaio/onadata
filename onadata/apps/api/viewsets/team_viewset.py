@@ -7,7 +7,6 @@ from itertools import chain
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext as _
 
-from guardian.shortcuts import get_perms
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -48,11 +47,11 @@ from onadata.libs.stepup.policy import (
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
-    admin_roles_granted,
     grants_admin_role,
     holds_roles,
     reapplying_appoints_admins,
     team_reaches_admin_role,
+    team_share_admin_forms,
 )
 from onadata.libs.utils.common_tools import merge_dicts
 
@@ -79,14 +78,10 @@ def _share_owners(team, project, role_name, grants_new_admin):
     form's meta permissions, applied again, promote one of its users."""
     yield team.organization_id
     yield project.organization_id
-    xforms = project.xform_set.all()
-    if grants_new_admin:
-        for xform, role in admin_roles_granted(xforms, role_name):
-            if not role.has_role(get_perms(team, xform), xform):
-                yield xform.user_id
-    for xform in xforms:
-        if reapplying_appoints_admins((xform,)):
-            yield xform.user_id
+    for xform in team_share_admin_forms(
+        team, project.xform_set.all(), role_name, grants_new_admin
+    ):
+        yield xform.user_id
 
 
 def _renames_or_moves(team, validated_data) -> bool:
