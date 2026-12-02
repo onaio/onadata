@@ -9,6 +9,8 @@ the only reason for it. Each refusal has a matching test in which the same
 request goes through because the organisation requires nothing.
 """
 
+from django.contrib.auth import get_user_model
+
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from onadata.apps.api.models.organization_profile import (
@@ -33,6 +35,8 @@ from onadata.libs.stepup.policy import (
     GATE_SHARE_TEAM_ADMIN,
 )
 from onadata.libs.test_utils.stepup import StepUpGateTestCase, gating
+
+User = get_user_model()
 
 #: An action unrelated to removing an owner. Requiring it is enough.
 UNRELATED = [GATE_PUBLISH_DATA]
@@ -108,6 +112,18 @@ class TestOrgMemberRemoval(AdminRemovalTestCase):
         self._require(UNRELATED)
 
         self.assertEqual(self._remove_alice().status_code, 200)
+
+    @gating()
+    def test_an_ungated_removal_looks_up_nobody(self):
+        """The member is read only when ``remove-org-admin`` is gated, so an
+        unknown name raises nothing here."""
+        self.assertFalse(User.objects.filter(username="ghost").exists())
+
+        refusal = OrganizationProfileViewSet().member_role_refusal(
+            None, self.organization, {"username": "ghost", "remove": True}
+        )
+
+        self.assertIsNone(refusal)
 
 
 @gating(GATE_REMOVE_ORG_ADMIN)
