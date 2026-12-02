@@ -19,6 +19,8 @@ class LibsConfig(AppConfig):
             STEP_UP_CHECK_TAG,
             check_federated_step_up_binds_by_email,
             check_federated_step_up_gates_email,
+            check_federated_step_up_has_a_popup_origin,
+            check_federated_step_up_has_a_server,
             check_oauth_approval_can_step_up,
             check_removed_enrolment_password_setting,
             check_step_up_actions_are_known,
@@ -39,6 +41,8 @@ class LibsConfig(AppConfig):
             check_removed_enrolment_password_setting,
             check_federated_step_up_gates_email,
             check_federated_step_up_binds_by_email,
+            check_federated_step_up_has_a_server,
+            check_federated_step_up_has_a_popup_origin,
             check_oauth_approval_can_step_up,
         ):
             register(check, STEP_UP_CHECK_TAG)

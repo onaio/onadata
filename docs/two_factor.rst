@@ -452,14 +452,18 @@ then hide the controls that do not apply::
 
 The startup checks report a step-up configuration that will not work as
 intended. A WSGI server does not run the checks. Thus, the WSGI application
-does not load if a step-up check reports an error. ``manage.py check`` shows
-all results.
+does not load if a step-up check, or the ona-oidc check of the ``STEP_UP``
+block of the provider (``oidc.E003``), reports an error. ``manage.py check``
+shows all results.
 
 -  ``stepup.E001`` (error). ``STEP_UP`` is not a dict, or its ``ACTIONS`` is
    not a list of action names. Step-up then gates nothing.
 -  ``stepup.E002`` (error). ``STEP_UP["ACTIONS"]`` names an action that no
    gate checks, in either mode. A misspelt action leaves the intended action
    ungated.
+-  ``stepup.E004`` (error). Federated actions are gated, but no server in
+   ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block. Each gated action
+   then answers **503**.
 -  ``stepup.W001``. Actions are gated, but ``skip_gate`` lets users with no
    factor through.
 -  ``stepup.W003``. ``STEP_UP["MODE"]`` is not ``local`` or ``federated``.
@@ -473,13 +477,16 @@ all results.
    Step-up identifies the user by email, so an ungated email change can
    defeat each gate.
 -  ``stepup.W007``. Federated step-up identifies the user by a field other
-   than email, such as the username. A user can change that field without
-   step-up.
+   than email. A user can change that field without step-up. A username
+   binding does not cause the warning if ``change-username`` is gated.
 -  ``stepup.W008``. ``STEP_UP["NO_FACTOR_POLICY"]`` is not ``skip_gate`` or
    ``deny_prompt_enrol``. Step-up then refuses users with no factor.
 -  ``stepup.W009``. ``authorize-oauth-app`` is gated, but the OAuth pages
    cannot run a challenge. Thus, they refuse each approval that the gate
    challenges.
+-  ``stepup.W010``. Federated actions are gated, but
+   ``STEP_UP_POPUP_ORIGIN`` is not set. The callback page then cannot give a
+   grant to a browser.
 
 Sign in
 -------

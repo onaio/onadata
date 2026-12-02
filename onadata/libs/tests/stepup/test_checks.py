@@ -8,6 +8,8 @@ from onadata.libs.stepup.checks import (
     STEP_UP_CHECK_TAG,
     check_federated_step_up_binds_by_email,
     check_federated_step_up_gates_email,
+    check_federated_step_up_has_a_popup_origin,
+    check_federated_step_up_has_a_server,
     check_oauth_approval_can_step_up,
     check_removed_enrolment_password_setting,
     check_step_up_actions_are_known,
@@ -22,6 +24,8 @@ from onadata.libs.stepup.checks import (
 ALL_CHECKS = (
     check_federated_step_up_binds_by_email,
     check_federated_step_up_gates_email,
+    check_federated_step_up_has_a_popup_origin,
+    check_federated_step_up_has_a_server,
     check_oauth_approval_can_step_up,
     check_removed_enrolment_password_setting,
     check_step_up_actions_are_known,
@@ -31,6 +35,10 @@ ALL_CHECKS = (
     check_step_up_no_factor_policy_is_known,
     check_step_up_not_silently_bypassable,
 )
+
+
+def _servers(**step_up):
+    return {"idp": {"STEP_UP": {"REDIRECT_URI": "https://app.test/cb", **step_up}}}
 
 
 class TestRequireValidStepUpSettings(SimpleTestCase):
@@ -61,6 +69,31 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
         self.assertIn("stepup.W001", ids)
 
         require_valid_step_up_settings()
+
+    @override_settings(
+        STEP_UP={"ACTIONS": ["change-email"], "MODE": "federated"},
+        OPENID_CONNECT_AUTH_SERVERS={
+            "idp": {"STEP_UP": {"REDIRECT_URI": "https://app.test/cb"}}
+        },
+        STEP_UP_POPUP_ORIGIN="https://app.test",
+    )
+    def test_an_error_in_the_providers_step_up_block_stops_the_start(self):
+        """ona-oidc tags ``oidc.E003`` as a security check, not a step-up
+        one."""
+        step_up_ids = {m.id for m in run_checks(tags=[STEP_UP_CHECK_TAG])}
+        self.assertNotIn("oidc.E003", step_up_ids)
+
+        with self.assertRaisesMessage(ImproperlyConfigured, "oidc.E003"):
+            require_valid_step_up_settings()
+
+    @override_settings(
+        STEP_UP={"ACTIONS": ["change-email"], "MODE": "federated"},
+        OPENID_CONNECT_AUTH_SERVERS={},
+    )
+    def test_federated_step_up_with_no_server_stops_the_start(self):
+        """Every gated action would answer 503."""
+        with self.assertRaisesMessage(ImproperlyConfigured, "stepup.E004"):
+            require_valid_step_up_settings()
 
     def test_every_step_up_check_carries_the_tag(self):
         for check in ALL_CHECKS:
@@ -193,9 +226,13 @@ class TestFederatedStepUpGatesEmail(SimpleTestCase):
     def test_local_mode_is_silent(self):
         self.assertEqual(check_federated_step_up_gates_email(), [])
 
-
-def _servers(**step_up):
-    return {"idp": {"STEP_UP": {"REDIRECT_URI": "https://app.test/cb", **step_up}}}
+    @override_settings(
+        STEP_UP={"MODE": "federated", "ACTIONS": ["regenerate-api-key"]},
+        OPENID_CONNECT_AUTH_SERVERS=_servers(SUBJECT_FIELD="username"),
+    )
+    def test_a_binding_to_another_field_is_silent(self):
+        """``stepup.W007`` reports that binding instead."""
+        self.assertEqual(check_federated_step_up_gates_email(), [])
 
 
 class TestFederatedStepUpBindsByEmail(SimpleTestCase):
@@ -216,6 +253,14 @@ class TestFederatedStepUpBindsByEmail(SimpleTestCase):
         OPENID_CONNECT_AUTH_SERVERS=_servers(),
     )
     def test_the_default_email_binding_is_silent(self):
+        self.assertEqual(check_federated_step_up_binds_by_email(), [])
+
+    @override_settings(
+        STEP_UP={"MODE": "federated", "ACTIONS": ["change-username"]},
+        OPENID_CONNECT_AUTH_SERVERS=_servers(SUBJECT_FIELD="username"),
+    )
+    def test_a_username_binding_with_a_gated_rename_is_silent(self):
+        """A rename needs a grant, so the binding cannot be repointed."""
         self.assertEqual(check_federated_step_up_binds_by_email(), [])
 
     @override_settings(
@@ -369,3 +414,71 @@ class TestOAuthApprovalCanStepUp(SimpleTestCase):
     @override_settings(STEP_UP={"ACTIONS": ["change-email"], "MODE": "local"})
     def test_other_gates_are_silent(self):
         self.assertEqual(check_oauth_approval_can_step_up(), [])
+
+
+class TestFederatedStepUpHasAServer(SimpleTestCase):
+    """Federated step-up needs a server with a ``STEP_UP`` block."""
+
+    @override_settings(
+        STEP_UP={"MODE": "federated", "ACTIONS": ["change-email"]},
+        OPENID_CONNECT_AUTH_SERVERS={"idp": {"CLIENT_ID": "app"}},
+    )
+    def test_no_server_with_a_step_up_block_is_reported(self):
+        """A server without the block does not count."""
+        errors = check_federated_step_up_has_a_server()
+
+        self.assertEqual([e.id for e in errors], ["stepup.E004"])
+
+    @override_settings(
+        STEP_UP={"MODE": "federated", "ACTIONS": ["change-email"]},
+        OPENID_CONNECT_AUTH_SERVERS=_servers(),
+    )
+    def test_a_server_with_a_step_up_block_is_silent(self):
+        """The gates can send the user to that server."""
+        self.assertEqual(check_federated_step_up_has_a_server(), [])
+
+    @override_settings(
+        STEP_UP={"MODE": "local", "ACTIONS": ["change-email"]},
+        OPENID_CONNECT_AUTH_SERVERS={},
+    )
+    def test_local_mode_is_silent(self):
+        """Local mode needs no provider."""
+        self.assertEqual(check_federated_step_up_has_a_server(), [])
+
+    @override_settings(
+        STEP_UP={"MODE": "federated", "ACTIONS": []},
+        OPENID_CONNECT_AUTH_SERVERS={},
+    )
+    def test_gating_nothing_is_silent(self):
+        """No gate sends anyone anywhere."""
+        self.assertEqual(check_federated_step_up_has_a_server(), [])
+
+
+class TestFederatedStepUpHasAPopupOrigin(SimpleTestCase):
+    """The callback page hands the grant only to ``STEP_UP_POPUP_ORIGIN``."""
+
+    @override_settings(
+        STEP_UP={"MODE": "federated", "ACTIONS": ["change-email"]},
+        STEP_UP_POPUP_ORIGIN="",
+    )
+    def test_a_missing_origin_is_reported(self):
+        """A browser would get an error page and no grant."""
+        warnings = check_federated_step_up_has_a_popup_origin()
+
+        self.assertEqual([w.id for w in warnings], ["stepup.W010"])
+
+    @override_settings(
+        STEP_UP={"MODE": "federated", "ACTIONS": ["change-email"]},
+        STEP_UP_POPUP_ORIGIN="https://app.test",
+    )
+    def test_a_set_origin_is_silent(self):
+        """The page can post the grant to the opener."""
+        self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])
+
+    @override_settings(
+        STEP_UP={"MODE": "local", "ACTIONS": ["change-email"]},
+        STEP_UP_POPUP_ORIGIN="",
+    )
+    def test_local_mode_is_silent(self):
+        """Local mode opens no popup."""
+        self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])

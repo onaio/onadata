@@ -9,6 +9,7 @@ from django.core.checks import Warning as CheckWarning
 from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
 
+from oidc.checks import check_step_up_configuration
 from oidc.stepup import (
     binds_to_email_field,
     find_step_up_auth_server,
@@ -19,6 +20,7 @@ from oidc.stepup import (
 from onadata.libs.stepup.policy import (
     GATE_AUTHORIZE_OAUTH_APP,
     GATE_CHANGE_EMAIL,
+    GATE_CHANGE_USERNAME,
     KNOWN_ACTIONS,
     KNOWN_MODES,
     KNOWN_NO_FACTOR_POLICIES,
@@ -40,11 +42,16 @@ def require_valid_step_up_settings():
 
     A WSGI server loads Django but does not run the system checks. Call this
     after the WSGI application loads, so that a server whose ``STEP_UP``
-    leaves an action ungated does not start.
+    leaves an action ungated does not start. ona-oidc's check of the
+    provider's ``STEP_UP`` block (``oidc.E003``) counts too.
     """
+    messages = [
+        *run_checks(tags=[STEP_UP_CHECK_TAG]),
+        *check_step_up_configuration(),
+    ]
     errors = [
         message
-        for message in run_checks(tags=[STEP_UP_CHECK_TAG])
+        for message in messages
         if message.is_serious() and not message.is_silenced()
     ]
     if errors:
@@ -193,15 +200,72 @@ def check_step_up_mode_is_known(app_configs=None, **kwargs):
     ]
 
 
+def _binding_config():
+    """The ``STEP_UP`` block of the federated step-up server, or None."""
+    server = find_step_up_auth_server()
+    return None if server is None else step_up_config(server)
+
+
+def check_federated_step_up_has_a_server(app_configs=None, **kwargs):
+    # pylint: disable=unused-argument
+    """Federated step-up sends the user to the server whose entry in
+    ``OPENID_CONNECT_AUTH_SERVERS`` carries a ``STEP_UP`` block.
+
+    Without one, every gated action answers 503.
+    """
+    if not gated_actions() or is_local_mode() or find_step_up_auth_server():
+        return []
+    return [
+        CheckError(
+            "Federated step-up gates actions, but no server in "
+            "OPENID_CONNECT_AUTH_SERVERS has a STEP_UP block: every gated "
+            "action answers 503.",
+            hint="Add a STEP_UP block to the provider's entry in "
+            "OPENID_CONNECT_AUTH_SERVERS, or empty STEP_UP['ACTIONS'].",
+            id="stepup.E004",
+        )
+    ]
+
+
+def check_federated_step_up_has_a_popup_origin(app_configs=None, **kwargs):
+    # pylint: disable=unused-argument
+    """The callback page posts the grant only to ``STEP_UP_POPUP_ORIGIN``.
+
+    Without it, a browser that steps up in a popup gets an error page and no
+    grant.
+    """
+    if (
+        not gated_actions()
+        or is_local_mode()
+        or getattr(settings, "STEP_UP_POPUP_ORIGIN", "")
+    ):
+        return []
+    return [
+        CheckWarning(
+            "Federated step-up gates actions, but STEP_UP_POPUP_ORIGIN is not "
+            "set: the callback page cannot hand a grant to a browser.",
+            hint="Set STEP_UP_POPUP_ORIGIN to the origin of the client that "
+            "opens the step-up popup.",
+            id="stepup.W010",
+        )
+    ]
+
+
 def check_federated_step_up_gates_email(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
-    """Federated step-up matches the provider's token to the account email.
+    """Federated step-up bound to the email matches the provider's token to
+    the account email.
 
     If changing the email is not gated, a stolen session can point it at the
     attacker's provider account and pass every gate.
     """
     actions = gated_actions()
-    if not actions or is_local_mode() or GATE_CHANGE_EMAIL in actions:
+    if (
+        not actions
+        or is_local_mode()
+        or GATE_CHANGE_EMAIL in actions
+        or not binds_to_email_field(_binding_config())
+    ):
         return []
     return [
         CheckWarning(
@@ -236,25 +300,27 @@ def check_removed_enrolment_password_setting(app_configs=None, **kwargs):
 
 def check_federated_step_up_binds_by_email(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
-    """Step-up can identify the user by another field, but only the email
-    is gated against change.
+    """Step-up can identify the user by another field. Only the email, and
+    the username where ``change-username`` is gated, need a grant to change.
 
     A stolen session can rename the account to match the attacker's own
     provider account, then pass every gate with the attacker's own factor.
     """
-    server = find_step_up_auth_server()
-    if not gated_actions() or is_local_mode() or server is None:
+    config = _binding_config()
+    if not gated_actions() or is_local_mode() or config is None:
         return []
-    config = step_up_config(server)
     if binds_to_email_field(config):
         return []
     _claim, field = subject_binding(config)
+    if field == "username" and GATE_CHANGE_USERNAME in gated_actions():
+        return []
     return [
         CheckWarning(
             f"Federated step-up identifies the user by {field!r}, which a "
             "user can change without step-up.",
             hint="Remove SUBJECT_CLAIM and SUBJECT_FIELD from the STEP_UP "
-            "block so step-up identifies the user by email.",
+            "block so step-up identifies the user by email, or bind to the "
+            f"username and gate {GATE_CHANGE_USERNAME!r}.",
             id="stepup.W007",
         )
     ]
