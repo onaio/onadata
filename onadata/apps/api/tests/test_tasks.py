@@ -8,6 +8,9 @@ from django.core.cache import cache
 from django.db import DatabaseError, OperationalError
 from django.utils import timezone
 
+from guardian.shortcuts import get_user_perms
+from multidb.pinning import use_master
+
 from onadata.apps.api.tasks import (
     ShareProject,
     delete_xform_submissions_async,
@@ -17,7 +20,7 @@ from onadata.apps.api.tasks import (
 )
 from onadata.apps.logger.models import Instance, ProjectInvitation, XForm
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.permissions import ManagerRole
+from onadata.libs.permissions import ManagerRole, ReadOnlyRole
 from onadata.libs.serializers.organization_serializer import OrganizationSerializer
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.cache_tools import ORG_PROFILE_CACHE
@@ -168,6 +171,26 @@ class ShareProjectAsyncTestCase(TestBase):
             ["lock_project_shares", "holds_roles"],
         )
         calls.lock_project_shares.assert_called_once_with(self.project.id)
+
+    def test_a_repeat_reads_the_role_from_the_primary(self):
+        """A downgrade that a lagging replica has not replayed still stops a
+        repeat share of the old role."""
+        ShareProject(self.project, "alice", ManagerRole.name).save()
+
+        with lagging_replica():
+            with use_master:
+                ShareProject(self.project, "alice", ReadOnlyRole.name).save()
+            self.assertTrue(
+                ManagerRole.has_role(
+                    get_user_perms(self.alice, self.project), self.project
+                )
+            )
+            share_project_async.delay(
+                self.project.id, "alice", ManagerRole.name, repeat_only=True
+            )
+
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.project))
 
     @patch("onadata.apps.api.tasks.logger.exception")
     def test_invalid_project_id(self, mock_log):

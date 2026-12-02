@@ -238,6 +238,9 @@ def share_project_async(project_id, username, role, remove=False, repeat_only=Fa
             share.save()
 
 
+# A replica can lag behind a role change that the lock has already ordered
+# before this check, so the check reads the primary.
+@use_master
 @transaction.atomic
 def _repeat_project_share(project, username, role):
     lock_project_shares(project.pk)
