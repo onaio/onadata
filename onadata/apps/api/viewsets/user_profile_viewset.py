@@ -47,6 +47,7 @@ from onadata.libs.serializers.monthly_submissions_serializer import (
 from onadata.libs.serializers.user_profile_serializer import UserProfileSerializer
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.drf import locked
+from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_CHANGE_EMAIL,
     GATE_CHANGE_PASSWORD,
@@ -208,6 +209,21 @@ def _is_organization(profile) -> bool:
         OrganizationProfile.objects.using(DEFAULT_DB_ALIAS)
         .filter(pk=profile.pk)
         .exists()
+    )
+
+
+def _rename_audiences(validated_data, profile) -> list:
+    """The gated audiences renaming ``profile``'s account needs, the one its
+    grant is for first. Empty when the username stays.
+
+    An organisation's Owners team keeps the old name, so it no longer makes
+    its members owners. Renaming an organisation removes them."""
+    renames = _changes_username(validated_data, profile)
+    return changed_gated_actions(
+        (
+            (GATE_CHANGE_USERNAME, renames),
+            (GATE_REMOVE_ORG_ADMIN, lambda: renames and _is_organization(profile)),
+        )
     )
 
 
@@ -420,15 +436,17 @@ class UserProfileViewSet(
         only on an actual change, because a full-profile write echoes
         unchanged values back.
         """
+        renames = _rename_audiences(validated_data, profile)
         return self.gated_change_refusal(
             request,
             (
                 (GATE_REQUIRE_AUTH, _changes_require_auth(validated_data, profile)),
                 (GATE_CHANGE_EMAIL, _changes_email(validated_data, profile)),
                 (GATE_PRIVACY_CONSENT, _changes_consent(validated_data, profile)),
-                (GATE_CHANGE_USERNAME, _changes_username(validated_data, profile)),
+                *((action, True) for action in renames[:1]),
             ),
             owners=(profile.user_id,),
+            covers=((action, True) for action in renames[1:]),
         )
 
     def _merge_metadata(self, request, username):

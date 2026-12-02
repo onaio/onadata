@@ -9,6 +9,8 @@ the only reason for it. Each refusal has a matching test in which the same
 request goes through because the organisation requires nothing.
 """
 
+from django_otp.plugins.otp_totp.models import TOTPDevice
+
 from onadata.apps.api.models.organization_profile import (
     OrganizationProfile,
     get_or_create_organization_owners_team,
@@ -25,6 +27,7 @@ from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import (
+    GATE_CHANGE_USERNAME,
     GATE_PUBLISH_DATA,
     GATE_REMOVE_ORG_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
@@ -369,3 +372,124 @@ class TestOwnersTeamMoveWithAFactor(StepUpGateTestCase, OwnersTeamMoveTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assert_org_owns(self._team_org(), self.other)
         self.assert_spent(grant)
+
+
+class OrgRenameTestCase(AdminRemovalTestCase):
+    """Renaming ``denoinc`` leaves its Owners team on the old name, so the
+    team no longer makes its members owners. ``carol`` is an owner only
+    through that team."""
+
+    def setUp(self):
+        super().setUp()
+        self.carol = self._create_user("carol", "carol", create_profile=True)
+        add_user_to_team(
+            get_or_create_organization_owners_team(self.organization), self.carol
+        )
+        self.assertTrue(self.organization.is_organization_owner(self.carol))
+
+    def _rename(self, headers=None):
+        view = UserProfileViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch(
+            "/",
+            data={"username": "renamedinc"},
+            format="json",
+            **{**self.extra, **(headers or {})},
+        )
+        return view(request, user=self.organization.user.username)
+
+    def _org_username(self):
+        self.organization.user.refresh_from_db()
+        return self.organization.user.username
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestOrgRename(OrgRenameTestCase):
+    def test_renaming_the_org_is_refused_when_it_requires_anything(self):
+        """``carol`` stays an owner."""
+        self._require(UNRELATED)
+
+        self.assert_enrol_required(self._rename())
+        self.assertEqual(self._org_username(), "denoinc")
+        self.assertTrue(self.organization.is_organization_owner(self.carol))
+
+    def test_renaming_the_org_goes_through_when_not_required(self):
+        """The same rename, once the organisation requires nothing."""
+        self._require([])
+
+        response = self._rename()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._org_username(), "renamedinc")
+
+    def test_renaming_a_personal_account_is_not_an_owner_removal(self):
+        """``remove-org-admin`` does not gate it, even for a user with a
+        factor."""
+        TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
+        self._require(UNRELATED)
+        view = UserProfileViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch(
+            "/", data={"username": "robert"}, format="json", **self.extra
+        )
+
+        response = view(request, user=self.user.username)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "robert")
+
+
+@gating(GATE_CHANGE_USERNAME, GATE_REMOVE_ORG_ADMIN)
+class TestOrgRenameWithBothGated(OrgRenameTestCase):
+    def test_renaming_the_org_is_refused_when_it_requires_anything(self):
+        """``change-username`` is an account action no organisation can
+        require, so the rename counts as removing owners too."""
+        self._require(UNRELATED)
+
+        self.assert_enrol_required(self._rename())
+        self.assertEqual(self._org_username(), "denoinc")
+
+
+@gating(GATE_CHANGE_USERNAME, GATE_REMOVE_ORG_ADMIN)
+class TestOrgRenameWithAFactor(StepUpGateTestCase, OrgRenameTestCase):
+    """``self.user`` has a factor. A request carries one grant."""
+
+    audience = GATE_CHANGE_USERNAME
+
+    def test_renaming_the_org_is_challenged(self):
+        """Without a grant, the name stays."""
+        self.assert_challenged(self._rename())
+        self.assertEqual(self._org_username(), "denoinc")
+
+    def test_one_grant_renames_the_org(self):
+        """The grant for ``change-username`` covers the owner removal."""
+        grant = self._grant()
+
+        response = self._rename(self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._org_username(), "renamedinc")
+        self.assert_spent(grant)
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestProfileDeletionWithAFactor(StepUpGateTestCase, AdminRemovalTestCase):
+    """``self.user`` has a factor, so a gated deletion is challenged."""
+
+    audience = GATE_REMOVE_ORG_ADMIN
+
+    def _delete_profile(self, username):
+        view = UserProfileViewSet.as_view({"delete": "destroy"})
+        return view(self.factory.delete("/", **self.extra), user=username)
+
+    def test_deleting_the_org_profile_is_challenged(self):
+        """Deleting it deletes the organisation."""
+        self.assert_challenged(self._delete_profile(self.organization.user.username))
+        self.assertTrue(
+            OrganizationProfile.objects.filter(pk=self.organization.pk).exists()
+        )
+
+    def test_deleting_a_personal_profile_is_not_gated(self):
+        """A personal profile is not an organisation."""
+        response = self._delete_profile(self.user.username)
+
+        self.assertEqual(response.status_code, 204)

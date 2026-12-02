@@ -87,10 +87,14 @@ class RequiresStepUp:
             request, refusal_reason(request, action, owners, covers), (action,)
         )
 
-    def gated_change_refusal(self, request, changes, owners=()):
+    def gated_change_refusal(self, request, changes, owners=(), covers=()):
         """Refuse the gated change among ``changes``, ``(action, changed)``
-        pairs, to what ``owners`` own, or None to proceed."""
-        return self.step_up_refusal(request, *change_refusal(request, changes, owners))
+        pairs, to what ``owners`` own, or None to proceed.
+
+        ``covers`` are as for ``refusal_reason``."""
+        return self.step_up_refusal(
+            request, *change_refusal(request, changes, owners, covers)
+        )
 
     def step_up_refusal(self, request, reason, audiences):
         """The Response refusing ``audiences`` for ``reason``, or None when
