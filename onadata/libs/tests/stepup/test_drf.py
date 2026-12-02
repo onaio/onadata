@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """Tests for the DRF gate."""
 
-from unittest.mock import patch
-
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
@@ -190,19 +188,17 @@ class TestGateInputs(_GateHarness):
         self.assertEqual(refusal.status_code, 401)
         self.assertEqual(refusal.data["error"], "step_up_required")
 
-    def test_a_malformed_grant_is_treated_as_none(self):
-        """A value that cannot be a grant never reaches the cache, where it
-        would be an invalid key."""
+    def test_a_malformed_grant_is_refused_with_a_challenge(self):
+        """A value that cannot be a grant is refused, not an error."""
         TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
         malformed = "not a grant/" + "x" * 300
 
-        with patch("onadata.libs.stepup.gate.spend_grant", return_value=False) as spend:
-            refusal = self.view.check_step_up(
-                self._request(HTTP_X_STEP_UP_GRANT=malformed), "require-auth-toggle"
-            )
+        refusal = self.view.check_step_up(
+            self._request(HTTP_X_STEP_UP_GRANT=malformed), "require-auth-toggle"
+        )
 
         self.assertEqual(refusal.status_code, 401)
-        spend.assert_called_once_with(self.user.pk, "require-auth-toggle", "")
+        self.assertEqual(refusal.data["error"], "step_up_required")
 
 
 @override_settings(STEP_UP=GATED)

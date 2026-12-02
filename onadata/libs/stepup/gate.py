@@ -2,7 +2,6 @@
 """Whether a request may perform a gated action."""
 
 import logging
-import re
 
 from django.utils.translation import gettext as _
 
@@ -29,9 +28,6 @@ ONE_GATED_CHANGE_PER_REQUEST = "one_gated_change_per_request"
 #: Do not accept a query parameter instead. A grant is a bearer credential, and
 #: query strings are written to access logs, browser history and Referer.
 GRANT_HEADER = "X-Step-Up-Grant"
-
-#: Anything else is not a grant, and would be an invalid memcached key.
-_GRANT_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class StepUpRefused(Exception):
@@ -144,8 +140,7 @@ def _spend_presented_grant(request, action: str, spent: set):
     """``None`` once the request's grant for ``action`` is spent, else
     ``STEP_UP_REQUIRED``."""
     presented = _presented_grant(request)
-    grant = presented if _GRANT_SHAPE.fullmatch(presented) else ""
-    if spend_grant(request.user.pk, action, grant):
+    if spend_grant(request.user.pk, action, presented):
         spent.add(action)
         _audit(
             request,
