@@ -1038,9 +1038,9 @@ class TestShareWithTheAnonymousUser(StepUpGateTestCase):
     def setUp(self):
         super().setUp()
         self._publish_xls_form_to_project()
-        self.anonymous, _created = get_user_model().objects.get_or_create(
+        self.anonymous = get_user_model().objects.get_or_create(
             username=settings.ANONYMOUS_DEFAULT_USERNAME
-        )
+        )[0]
         self.alice = self._user("alice")
 
     def _share_form(self, username):

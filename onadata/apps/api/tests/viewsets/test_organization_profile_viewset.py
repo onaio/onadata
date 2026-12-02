@@ -796,9 +796,9 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         """Members get roles on the organization's projects, which would then
         reach every signed-out request."""
         self._org_create()
-        anonymous, _created = User.objects.get_or_create(
+        anonymous = User.objects.get_or_create(
             username=settings.ANONYMOUS_DEFAULT_USERNAME
-        )
+        )[0]
         self._create_user_profile(extra_post_data={"username": "aboy"})
         self.assertEqual(self._org_members("post", "aboy").status_code, 201)
 
@@ -816,9 +816,9 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         """The anonymous user can still be removed from an organization it is
         in."""
         self._org_create()
-        anonymous, _created = User.objects.get_or_create(
+        anonymous = User.objects.get_or_create(
             username=settings.ANONYMOUS_DEFAULT_USERNAME
-        )
+        )[0]
         self._add_user_to_organization(self.organization, anonymous)
         members_team = Team.objects.get(name="denoinc#members")
         self.assertTrue(members_team.user_set.filter(pk=anonymous.pk).exists())

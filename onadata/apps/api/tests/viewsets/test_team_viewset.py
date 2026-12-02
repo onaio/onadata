@@ -174,9 +174,9 @@ class TestTeamViewSet(TestAbstractViewSet, TestBase):
         self.assertNotIn(self.team.group_ptr, self.user.groups.all())
 
     def _anonymous_user(self):
-        anonymous, _created = get_user_model().objects.get_or_create(
+        anonymous = get_user_model().objects.get_or_create(
             username=settings.ANONYMOUS_DEFAULT_USERNAME
-        )
+        )[0]
         return anonymous
 
     def _team_members(self, method, username):
