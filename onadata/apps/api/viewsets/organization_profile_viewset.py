@@ -243,15 +243,13 @@ class OrganizationProfileViewSet(
         if not username:
             return None
         user = User.objects.get(username=username)
-
-        def removes_org_admin():
-            return _removes_org_admin(organization, user, validated_data)
-
+        removal = (
+            GATE_REMOVE_ORG_ADMIN,
+            lambda: _removes_org_admin(organization, user, validated_data),
+        )
         if validated_data.get("remove"):
             return self.gated_change_refusal(
-                request,
-                ((GATE_REMOVE_ORG_ADMIN, removes_org_admin),),
-                owners=(organization.user_id,),
+                request, (removal,), owners=(organization.user_id,)
             )
         role_name = validated_data.get("role")
         role = admin_role(role_name)
@@ -279,7 +277,7 @@ class OrganizationProfileViewSet(
             (
                 (GATE_GRANT_ORG_ADMIN, appoints_org_admin),
                 (GATE_SHARE_TEAM_ADMIN, appoints_project_or_form_admin),
-                (GATE_REMOVE_ORG_ADMIN, removes_org_admin),
+                removal,
             )
         )
         if not gated:
