@@ -112,6 +112,14 @@ def _removes_org_admin(organization, user, validated_data) -> bool:
     return role_name is not None and _ORG_ADMIN_RANKS.get(role_name, 0) < current
 
 
+def _removal_change(organization, user, validated_data):
+    """The ``(action, changed)`` pair for removing an owner or manager."""
+    return (
+        GATE_REMOVE_ORG_ADMIN,
+        lambda: _removes_org_admin(organization, user, validated_data),
+    )
+
+
 def _teams_joined(organization, members_team, user, role_name):
     """The teams that adding ``user`` as ``role_name`` puts them in and that
     they are not in yet."""
@@ -243,13 +251,11 @@ class OrganizationProfileViewSet(
         if not username:
             return None
         user = User.objects.get(username=username)
-        removal = (
-            GATE_REMOVE_ORG_ADMIN,
-            lambda: _removes_org_admin(organization, user, validated_data),
-        )
         if validated_data.get("remove"):
             return self.gated_change_refusal(
-                request, (removal,), owners=(organization.user_id,)
+                request,
+                (_removal_change(organization, user, validated_data),),
+                owners=(organization.user_id,),
             )
         role_name = validated_data.get("role")
         role = admin_role(role_name)
@@ -277,7 +283,7 @@ class OrganizationProfileViewSet(
             (
                 (GATE_GRANT_ORG_ADMIN, appoints_org_admin),
                 (GATE_SHARE_TEAM_ADMIN, appoints_project_or_form_admin),
-                removal,
+                _removal_change(organization, user, validated_data),
             )
         )
         if not gated:
