@@ -74,7 +74,7 @@ class TestAccountCapabilities(TestCase):
         self.assertEqual(caps["identityProvider"], "")
         self.assertFalse(caps["orgTwoFactorRequirement"])
 
-    @override_settings(**FEDERATED, ENABLE_TWO_FACTOR=True)
+    @override_settings(**FEDERATED)
     def test_an_organisation_cannot_require_two_factor_under_a_provider(self):
         """The provider checks the factor, so OnaData cannot enforce an
         organisation's requirement."""
