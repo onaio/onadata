@@ -31,7 +31,7 @@ class OrgHarness(_GateHarness):
         )
 
 
-class TestRequiringOrganization(OrgHarness):
+class TestOrganizationRequirement(OrgHarness):
     def test_returns_the_organisation_that_requires_the_action(self):
         """Returns the organisation that requires the action."""
         self.assertIsNone(organization_requirement((self.org_user,), "publish-data"))
@@ -134,7 +134,7 @@ class TestRequirementWhereOnaDataDoesNotManageTheFactor(OrgHarness):
         self.assertIsNone(found)
 
 
-class TestRequiringOrganizationPerAction(OrgHarness):
+class TestOrganizationRequirementPerAction(OrgHarness):
     """Owners given per action count only for that action."""
 
     def setUp(self):
