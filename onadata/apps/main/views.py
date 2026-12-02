@@ -1568,7 +1568,10 @@ def set_perm(request, username, id_string):  # noqa C901
             if refusal is not None:
                 return refusal
         if for_user == "all":
-            MetaData.public_link(xform, True)
+            # An on link is left alone. Writing it again could undo a
+            # concurrent disable without the grant.
+            if not current:
+                MetaData.public_link(xform, True)
         elif for_user == "none":
             MetaData.public_link(xform, False)
         elif for_user == "toggle":

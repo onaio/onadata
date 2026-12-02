@@ -4,6 +4,8 @@ Tests for the step-up gate on turning on a form's public link from the
 legacy form permissions page.
 """
 
+from unittest.mock import patch
+
 from django.test.utils import override_settings
 from django.urls import reverse
 
@@ -92,6 +94,20 @@ class TestPublicLinkGate(TestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(self._link_is_on())
+
+    def test_turning_an_on_link_on_writes_nothing(self):
+        """The request is waved through because the link is on. A write
+        would turn it back on after a concurrent disable."""
+        self._turn_link(True)
+
+        with patch(
+            "onadata.apps.main.views.MetaData.public_link",
+            wraps=MetaData.public_link,
+        ) as public_link:
+            response = self._set_link("all")
+
+        self.assertEqual(response.status_code, 200)
+        public_link.assert_called_once_with(self.xform)
 
 
 @override_settings(
