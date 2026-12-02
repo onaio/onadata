@@ -548,6 +548,15 @@ account could use its own factor to pass each gate. The requirement applies
 only to actions that the deployment gates. A user with a factor gets the usual
 challenge. Federated mode does not change.
 
+The requirement does not cover the deletion of projects, forms or data. It
+also does not cover the removal of a role from one project or one form.
+
+The requirement stops a person who has only a token or a session of a member.
+It does not stop a person who has the password of a member. The first
+enrolment of a factor needs only the password. Thus, that person can enrol a
+factor and then pass each gate. A requirement does not protect against a
+stolen password.
+
 The requirement applies only if OnaData manages the second factor. That is
 local mode with ``ENABLE_TWO_FACTOR`` on. Then ``GET /api/v1/user/capabilities``
 reports ``"orgTwoFactorRequirement": true``. If it reports ``false``, the
