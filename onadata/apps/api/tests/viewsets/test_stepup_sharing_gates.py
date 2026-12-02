@@ -24,6 +24,7 @@ from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.apps.logger.models import EntityList, Project, ProjectInvitation, XForm
+from onadata.apps.logger.models.project import ProjectUserObjectPermission
 from onadata.libs.models.share_project import ShareProject
 from onadata.libs.models.share_xform import ShareXForm
 from onadata.libs.permissions import (
@@ -153,7 +154,14 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
     def test_a_repeat_share_after_a_revocation_writes_nothing(self):
         """A removal that commits before the queued share runs stands."""
         ShareProject(self.project, "tom", ManagerRole.name).save()
+        tom_perms = ProjectUserObjectPermission.objects.filter(
+            user=self.tom, content_object=self.project
+        )
+        old_rows = set(tom_perms.values_list("pk", flat=True))
+        self.assertTrue(old_rows)
         share_project_async(self.project.pk, "tom", ManagerRole.name, repeat_only=True)
+        # A repeat that still holds the role writes its rows again.
+        self.assertFalse(old_rows & set(tom_perms.values_list("pk", flat=True)))
         self.assertTrue(ManagerRole.user_has_role(self.tom, self.project))
         ShareProject(self.project, "alice", ManagerRole.name).save()
         ShareProject(self.project, "alice", ManagerRole.name, remove=True).save()
@@ -188,9 +196,7 @@ class TestShareProjectAdminGate(StepUpGateTestCase):
         ShareProject(self.project, "alice", ManagerRole.name).save()
         entity_list = EntityList.objects.create(name="trees", project=self.project)
         for obj in (self.project, self.xform):
-            self.assertTrue(
-                ManagerRole.has_role(get_user_perms(self.alice, obj), obj)
-            )
+            self.assertTrue(ManagerRole.has_role(get_user_perms(self.alice, obj), obj))
         self.assertFalse(
             ManagerRole.has_role(get_user_perms(self.alice, entity_list), entity_list)
         )
