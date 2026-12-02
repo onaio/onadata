@@ -525,12 +525,15 @@ who joins the Owners team becomes an owner of its organisation, and a manager
 of each project that the team manages. Only the organisation of the team
 counts for ``grant-org-admin``. The organisation of the team and the owners
 of those projects count for ``share-team-admin``. Each requirement that is
-not empty also covers ``org-two-factor-policy``, ``remove-org-admin`` and
-``transfer-project``. The stored ``two_factor_required_actions`` does not
-show these three audiences. Thus, without a factor, the members that a
-requirement binds cannot remove it or remove the owners who have a factor.
-They also cannot move a project or form into or out of the organisation, or
-merge forms into a dataset in one of its projects. The requirement applies
+not empty also covers ``org-two-factor-policy``, ``remove-org-admin``,
+``transfer-project``, ``grant-org-admin``, ``share-project-admin``,
+``share-form-admin``, ``share-team-admin`` and ``invite-project-admin``. The
+stored ``two_factor_required_actions`` does not show these audiences. Thus,
+without a factor, the members that a requirement binds cannot remove it or
+remove the owners who have a factor. They also cannot move a project or form
+into or out of the organisation, or merge forms into a dataset in one of its
+projects. They also cannot make another account an owner or manager. That
+account could use its own factor to pass each gate. The requirement applies
 only to actions that the deployment gates. A user with a factor gets the usual
 challenge. Federated mode does not change.
 
@@ -585,11 +588,15 @@ also ``oidc.E003``.
    gate checks, in either mode. A misspelt action leaves the intended action
    ungated.
 -  ``stepup.E003`` (error). In local mode with ``ENABLE_TWO_FACTOR`` on and
-   ``skip_gate``, organisation actions are gated, but
-   ``org-two-factor-policy``, ``remove-org-admin`` or ``transfer-project`` is
-   not. Thus, a user without a second factor can clear the two-factor
-   requirement of an organisation, remove its owners, or move its projects
-   and forms to an account that requires nothing.
+   ``skip_gate``, organisation actions are gated, but an audience that each
+   requirement covers is not. These audiences are ``org-two-factor-policy``,
+   ``remove-org-admin``, ``transfer-project``, ``grant-org-admin``,
+   ``share-project-admin``, ``share-form-admin``, ``share-team-admin`` and
+   ``invite-project-admin``. Thus, a user without a second factor can clear
+   the two-factor requirement of an organisation, remove its owners, or move
+   its projects and forms to an account that requires nothing. The user can
+   also make another account an owner or manager, and that account can pass
+   each gate with its own factor.
 -  ``stepup.E004`` (error). Federated actions are gated, but no server in
    ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block. Each gated action
    then answers **503**.

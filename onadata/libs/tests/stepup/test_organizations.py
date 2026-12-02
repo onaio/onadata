@@ -43,14 +43,14 @@ class TestOrganizationRequirement(OrgHarness):
 
     def test_any_of_several_actions_counts(self):
         """Any of several actions counts."""
-        self._require(["share-team-admin"])
-        self.assertIsNone(organization_requirement((self.org_user,), "grant-org-admin"))
+        self._require(["rotate-org-key"])
+        self.assertIsNone(organization_requirement((self.org_user,), "publish-data"))
 
         self.assertEqual(
             organization_requirement(
-                (self.org_user,), ("grant-org-admin", "share-team-admin")
+                (self.org_user,), ("publish-data", "rotate-org-key")
             ),
-            ("denoinc", "share-team-admin"),
+            ("denoinc", "rotate-org-key"),
         )
 
     def test_accepts_primary_keys(self):
@@ -144,40 +144,44 @@ class TestOrganizationRequirementPerAction(OrgHarness):
             user=self.other_user,
             name="Other",
             creator=self.user,
-            two_factor_required_actions=["grant-org-admin"],
+            two_factor_required_actions=["rotate-org-key"],
         )
 
     def _owners(self):
         return {
-            "grant-org-admin": (self.org_user,),
-            "share-team-admin": (self.org_user, self.other_user),
+            "rotate-org-key": (self.org_user,),
+            "publish-data": (self.org_user, self.other_user),
         }
 
     def test_an_org_counts_only_for_the_actions_that_touch_it(self):
         """An org counts only for the actions that touch it."""
-        actions = ("grant-org-admin", "share-team-admin")
+        actions = ("rotate-org-key", "publish-data")
         self.assertEqual(
             organization_requirement((self.org_user, self.other_user), actions),
-            ("otherinc", "grant-org-admin"),
+            ("otherinc", "rotate-org-key"),
         )
 
         self.assertIsNone(organization_requirement(self._owners(), actions))
 
     def test_an_org_refuses_an_action_that_touches_it(self):
         """An org refuses an action that touches it."""
-        self._require(["grant-org-admin"])
+        self._require(["rotate-org-key"])
 
         found = organization_requirement(
-            self._owners(), ("grant-org-admin", "share-team-admin")
+            self._owners(), ("rotate-org-key", "publish-data")
         )
 
-        self.assertEqual(found, ("denoinc", "grant-org-admin"))
+        self.assertEqual(found, ("denoinc", "rotate-org-key"))
 
     def test_an_action_missing_from_the_mapping_has_no_owners(self):
         """An action missing from the mapping has no owners."""
-        self._require(["publish-data"])
+        self._require(["change-webhook"])
+        self.assertEqual(
+            organization_requirement((self.org_user,), "change-webhook"),
+            ("denoinc", "change-webhook"),
+        )
 
-        self.assertIsNone(organization_requirement(self._owners(), "publish-data"))
+        self.assertIsNone(organization_requirement(self._owners(), "change-webhook"))
 
     def test_only_the_owners_of_the_actions_asked_for_are_read(self):
         """Only the owners of the actions asked for are read."""

@@ -13,8 +13,13 @@ from onadata.libs.stepup.gate import (
 )
 from onadata.libs.stepup.organizations import organization_requirement
 from onadata.libs.stepup.policy import (
+    GATE_GRANT_ORG_ADMIN,
+    GATE_INVITE_PROJECT_ADMIN,
     GATE_ORG_TWO_FACTOR_POLICY,
     GATE_REMOVE_ORG_ADMIN,
+    GATE_SHARE_FORM_ADMIN,
+    GATE_SHARE_PROJECT_ADMIN,
+    GATE_SHARE_TEAM_ADMIN,
     GATE_TRANSFER_PROJECT,
     KNOWN_ACTIONS,
     ORG_SCOPED_ACTIONS,
@@ -51,7 +56,7 @@ class TestRequiresTwoFactor(TestCase):
     def test_a_listed_action_is_covered(self):
         """A listed action is covered."""
         self.assertTrue(requires_two_factor(["publish-data"], "publish-data"))
-        self.assertFalse(requires_two_factor(["publish-data"], "share-project-admin"))
+        self.assertFalse(requires_two_factor(["publish-data"], "rotate-org-key"))
 
     def test_all_covers_every_org_scoped_action(self):
         """``"all"`` covers every org scoped action."""
@@ -67,12 +72,17 @@ class TestRequiresTwoFactor(TestCase):
     def test_any_requirement_covers_changing_itself_removing_owners_and_moving(
         self,
     ):
-        """Any requirement covers changing itself, removing owners and
-        transferring what it protects."""
+        """Any requirement covers changing itself, removing owners,
+        transferring what it protects and appointing owners or managers."""
         for action in (
             GATE_ORG_TWO_FACTOR_POLICY,
             GATE_REMOVE_ORG_ADMIN,
             GATE_TRANSFER_PROJECT,
+            GATE_GRANT_ORG_ADMIN,
+            GATE_SHARE_PROJECT_ADMIN,
+            GATE_SHARE_FORM_ADMIN,
+            GATE_SHARE_TEAM_ADMIN,
+            GATE_INVITE_PROJECT_ADMIN,
         ):
             with self.subTest(action=action):
                 self.assertFalse(requires_two_factor([], action))

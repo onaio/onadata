@@ -627,13 +627,15 @@ class TestOrgTwoFactorEnforcement(OrgTwoFactorTestCase):
 
     def test_an_action_the_org_does_not_list_is_allowed(self):
         """An action the org does not list is allowed."""
-        self._require(["publish-data"])
-        self.assert_enrol_required(self._patch_project(self.project, {"public": True}))
+        self._require(["share-project-admin"])
+        self.assert_enrol_required(self._share())
+        self.assertFalse(self.project.shared)
 
-        response = self._share()
+        response = self._patch_project(self.project, {"public": True})
 
-        self.assertEqual(response.status_code, 204)
-        self.assertTrue(self._alice_manages())
+        self.assertEqual(response.status_code, 200, response.data)
+        self.project.refresh_from_db()
+        self.assertTrue(self.project.shared)
 
     def test_a_transfer_into_a_requiring_org_is_refused(self):
         """A transfer into a requiring org is refused."""

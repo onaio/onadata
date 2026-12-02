@@ -364,7 +364,7 @@ class TestShareFormOwners(OrgWiringTestCase):
     def test_sharing_as_manager_goes_through_when_not_required(self):
         """Sharing as manager goes through when not required."""
         xform = self._org_form()
-        self._require([GATE_PUBLISH_DATA])
+        self._require([])
 
         response = self._share(xform, ManagerRole)
 

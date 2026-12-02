@@ -110,8 +110,10 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
         help_text=(
             "The gated actions for which a member needs a second factor on "
             'what the organisation owns, or ["all"]. A list that is not empty '
-            "also covers org-two-factor-policy, remove-org-admin and "
-            "transfer-project, though the list does not show them."
+            "also covers org-two-factor-policy, remove-org-admin, "
+            "transfer-project, grant-org-admin, share-project-admin, "
+            "share-form-admin, share-team-admin and invite-project-admin, "
+            "though the list does not show them."
         ),
     )
     two_factor_action_choices = serializers.SerializerMethodField()

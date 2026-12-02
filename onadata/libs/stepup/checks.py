@@ -356,10 +356,11 @@ def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
 def check_org_two_factor_requirement_is_guarded(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
     """An organisation's two-factor requirement is unprotected unless
-    changing it, removing the owners it protects, and moving its projects and
-    forms away are gated. An owner with no factor could otherwise clear it,
-    remove every owner who has one, or move a project to an account that
-    requires nothing.
+    changing it, removing the owners it protects, moving its projects and
+    forms away, and appointing owners or managers are gated. An owner with no
+    factor could otherwise clear it, remove every owner who has one, move a
+    project to an account that requires nothing, or appoint an account that
+    then passes every gate with its own factor.
 
     Organisation requirements only apply under ``skip_gate`` where OnaData
     manages the second factor."""
@@ -374,11 +375,13 @@ def check_org_two_factor_requirement_is_guarded(app_configs=None, **kwargs):
         return []
     return [
         CheckError(
-            "Organisation actions are gated, but changing an organisation's "
-            "two-factor requirement, removing its owners or transferring its "
-            "projects is not, so a member it binds can clear it, remove the "
-            "owners it protects or move what it protects away without a "
-            "second factor.",
+            "Organisation actions are gated, but not every action that an "
+            "organisation's two-factor requirement always covers: changing "
+            "it, removing its owners, transferring its projects, and making "
+            "someone an owner or manager. A member it binds can then clear "
+            "it, remove the owners it protects, move what it protects away, "
+            "or appoint an account that passes each gate with its own factor, "
+            "without a second factor.",
             hint=f"Add {', '.join(map(repr, missing))} to STEP_UP['ACTIONS'].",
             id="stepup.E003",
         )

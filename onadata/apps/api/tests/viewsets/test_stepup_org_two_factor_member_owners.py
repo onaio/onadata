@@ -92,9 +92,11 @@ class TestOwnersTeamJoinAlone(MemberOwnersTestCase):
         self.assertTrue(self.organization.is_organization_owner(self.alice))
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.other_project))
 
+    @gating(GATE_GRANT_ORG_ADMIN)
     def test_the_managed_projects_org_does_not_count_for_the_org_role(self):
         """``otherinc`` governs the project role, not the role in
-        ``denoinc``."""
+        ``denoinc``. Only the org role is gated, because any requirement of
+        ``otherinc`` covers ``share-team-admin``."""
         self._require_of(self.other, [GATE_GRANT_ORG_ADMIN])
 
         response = self._add_member(OwnerRole.name)
@@ -127,8 +129,11 @@ class TestJoiningTheOwnersTeam(MemberOwnersTestCase):
         )
         return view(request, pk=self.owners_team.pk)
 
+    @gating(GATE_GRANT_ORG_ADMIN)
     def test_the_managed_projects_org_does_not_count_for_the_org_role(self):
-        """The managed project's org does not count for the org role."""
+        """The managed project's org does not count for the org role. Only
+        the org role is gated, because any requirement of ``otherinc`` covers
+        ``share-team-admin``."""
         self._require_of(self.other, [GATE_GRANT_ORG_ADMIN])
 
         response = self._join()
