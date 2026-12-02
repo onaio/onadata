@@ -5,6 +5,9 @@ Tests for the step-up gates on the team endpoints.
 
 import json
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
 from guardian.shortcuts import get_perms
 from oidc.stepup_grants import issue_grant, spend_grant
 
@@ -200,6 +203,30 @@ class TestTeamShareGate(TeamGateTestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertTrue(spend_grant(self.user.pk, "share-team-admin", grant))
+
+
+class TestJoinCheckCost(TeamGateTestCase):
+    """The join check reads the team only where a deployment gates a join."""
+
+    def _join_check(self):
+        request = self.factory.post("/", **self.extra)
+        with CaptureQueriesContext(connection) as queries:
+            # pylint: disable=protected-access
+            refusal = TeamViewSet()._join_refusal(request, self.team, self.alice)
+        return refusal, len(queries)
+
+    @gating()
+    def test_a_join_runs_no_query_when_nothing_is_gated(self):
+        """With no gated action, the check reads nothing."""
+        self.assertEqual(self._join_check(), (None, 0))
+
+    @gating("share-team-admin")
+    def test_a_join_reads_the_team_when_a_join_is_gated(self):
+        """With a join gated, the check reads the team's members and roles."""
+        refusal, queries = self._join_check()
+
+        self.assertIsNone(refusal)
+        self.assertGreater(queries, 0)
 
 
 @gating("share-team-admin")

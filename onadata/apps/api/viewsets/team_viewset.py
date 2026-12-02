@@ -104,11 +104,14 @@ class TeamViewSet(
 
         The Owners team is both, and one grant covers it, under the first
         audience the deployment gates."""
-        if request.method != "POST" or team.user_set.filter(pk=user.pk).exists():
+        join_audiences = (GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
+        if request.method != "POST" or not any(map(is_gated, join_audiences)):
+            return None
+        if team.user_set.filter(pk=user.pk).exists():
             return None
         gated = changed_gated_actions(
             (
-                (GATE_GRANT_ORG_ADMIN, is_organization_owners_team(team)),
+                (GATE_GRANT_ORG_ADMIN, lambda: is_organization_owners_team(team)),
                 (GATE_SHARE_TEAM_ADMIN, lambda: team_reaches_admin_role(team)),
             )
         )
