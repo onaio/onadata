@@ -5,18 +5,29 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from onadata.apps.api.models import Team
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
-from onadata.apps.logger.models import DataView, Instance, Project, XForm
+from onadata.apps.logger.models import (
+    DataView,
+    Instance,
+    MergedXForm,
+    Project,
+    XForm,
+)
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.permissions import ManagerRole, OwnerRole
+from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
+from onadata.libs.serializers.merged_xform_serializer import MergedXFormSerializer
 from onadata.libs.stepup.owners import (
     content_owners,
     form_user_ids,
     granted_owners,
     new_role_owners,
     private_dataview_owners,
+    private_merged_source_owners,
+    team_owners,
 )
 from onadata.libs.test_utils.lagging_replica import lagging_replica
+from onadata.libs.utils.user_auth import get_user_default_project
 
 
 class TestOwnersReadThePrimary(TestBase):
@@ -171,3 +182,122 @@ class TestPrivateDataviewOwners(TestBase):
                 self.assertEqual(self._owners(), set())
 
                 model.objects.filter(pk=obj.pk).update(deleted_at=None)
+
+
+class TestPrivateMergedSourceOwners(TestBase):
+    """A private merged dataset in ``self.project`` reads two private forms
+    of ``self.user``, one of them in a project that ``denoinc`` owns."""
+
+    def setUp(self):
+        super().setUp()
+        self.org_user = self._create_organization("denoinc", "Dennis", self.user).user
+        org_project = Project.objects.create(
+            name="org project", organization=self.org_user, created_by=self.user
+        )
+        self.project = get_user_default_project(self.user)
+        self.sources = [
+            self._publish_markdown(MD, self.user, project=self.project, id_string=name)
+            for name in "ab"
+        ]
+        XForm.objects.filter(pk=self.sources[1].pk).update(project=org_project)
+        self.merged = self._merge()
+        self.assertFalse(self.merged.shared)
+        for xform in self.sources:
+            xform.refresh_from_db()
+            self.assertFalse(xform.shared_data)
+
+    def _merge(self):
+        request = self.factory.post("/")
+        request.user = self.user
+        data = {
+            "xforms": [
+                f"http://testserver/api/v1/forms/{xform.pk}" for xform in self.sources
+            ],
+            "name": "Merged Dataset",
+            "project": f"http://testserver/api/v1/projects/{self.project.pk}",
+        }
+        serializer = MergedXFormSerializer(data=data, context={"request": request})
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        return MergedXForm.objects.get(pk=serializer.save().pk)
+
+    def _owners(self):
+        return set(private_merged_source_owners(self.project))
+
+    def test_counts_each_source_form_and_project_owner(self):
+        """Both sources' owners and their projects' owners count."""
+        self.assertEqual(
+            self._owners(),
+            {self.user.pk, self.project.organization_id, self.org_user.pk},
+        )
+
+    def test_a_source_whose_data_is_public_counts_nobody(self):
+        """Its submissions are public already."""
+        XForm.objects.filter(pk=self.sources[1].pk).update(shared_data=True)
+
+        self.assertEqual(self._owners(), {self.user.pk})
+
+    def test_a_public_merged_dataset_counts_nobody(self):
+        """Saving the project public changes nothing for it."""
+        MergedXForm.objects.filter(pk=self.merged.pk).update(shared=True)
+
+        self.assertEqual(self._owners(), set())
+
+    def test_a_deleted_merged_dataset_or_source_counts_nobody(self):
+        """Neither serves submissions."""
+        self.assertTrue(self._owners())
+        for model, obj in ((MergedXForm, self.merged), (XForm, self.sources[1])):
+            with self.subTest(model=model.__name__):
+                model.objects.filter(pk=obj.pk).update(deleted_at=timezone.now())
+
+                self.assertNotIn(self.org_user.pk, self._owners())
+
+                model.objects.filter(pk=obj.pk).update(deleted_at=None)
+
+    def test_reads_the_primary(self):
+        """A replica that still sees the merged dataset as public would
+        miss its sources. ``TestBase`` is a TransactionTestCase, as
+        ``lagging_replica`` needs."""
+        MergedXForm.objects.filter(pk=self.merged.pk).update(shared=True)
+
+        with lagging_replica():
+            MergedXForm.objects.filter(pk=self.merged.pk).update(shared=False)
+            self.assertTrue(MergedXForm.objects.get(pk=self.merged.pk).shared)
+
+            owners = self._owners()
+
+        self.assertIn(self.org_user.pk, owners)
+
+
+class TestTeamOwners(TestBase):
+    """``dreamteam`` belongs to ``denoinc``. ``otherinc`` owns
+    ``self.project``, on which the team starts with no role."""
+
+    def setUp(self):
+        super().setUp()
+        organization = self._create_organization("denoinc", "Dennis", self.user)
+        # Creating a team grants its organisation's created_by permissions on it.
+        organization.created_by = self.user
+        organization.save(update_fields=["created_by"])
+        self.org_user = organization.user
+        self.other_user = self._create_organization("otherinc", "Other", self.user).user
+        self.team = Team.objects.create(
+            name="dreamteam", organization=self.org_user, created_by=self.user
+        )
+        self.project = Project.objects.create(
+            name="other project", organization=self.other_user, created_by=self.user
+        )
+
+    def test_counts_the_team_org_and_the_owner_of_what_it_manages(self):
+        """A team that manages a project hands that role on."""
+        self.assertEqual(list(team_owners(self.team)), [self.org_user.pk])
+        ManagerRole.add(self.team, self.project)
+
+        self.assertEqual(
+            list(team_owners(self.team)), [self.org_user.pk, self.other_user.pk]
+        )
+
+    def test_a_lesser_role_counts_only_the_team_org(self):
+        """An editor role hands on nothing the gates protect."""
+        EditorRole.add(self.team, self.project)
+
+        self.assertEqual(list(team_owners(self.team)), [self.org_user.pk])
