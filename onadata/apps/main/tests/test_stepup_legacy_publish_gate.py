@@ -16,6 +16,7 @@ from oidc.stepup_grants import issue_grant, spend_grant
 from onadata.apps.logger.models import XForm
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.apps.main.views import edit
+from onadata.libs.test_utils.stepup import project_and_form_locks
 
 PUBLISH_DATA = "publish-data"
 SHARED_FLAGS = {"data": "shared_data", "form": "shared"}
@@ -134,3 +135,20 @@ class TestLegacyPublishDataGate(TestBase):
         self.assertTrue(locks, "The form row is not locked.")
         self.assertTrue(writes, "The form row is not written.")
         self.assertLess(locks[0], writes[0])
+
+    def test_a_toggle_locks_the_project_before_the_form(self):
+        """The form save writes its project's row, so the toggle takes the
+        project first, as a project update does."""
+        self._set_flag("data", True)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._toggle("data")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [
+                ("logger_project", self.xform.project_id),
+                ("logger_xform", self.xform.pk),
+            ],
+        )

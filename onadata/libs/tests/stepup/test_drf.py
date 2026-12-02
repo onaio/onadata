@@ -4,7 +4,9 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
 from oidc.stepup_grants import issue_grant
@@ -12,7 +14,8 @@ from rest_framework.parsers import JSONParser
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from onadata.libs.stepup.drf import RequiresStepUp
+from onadata.libs.stepup.drf import RequiresStepUp, lock_projects
+from onadata.libs.test_utils.stepup import project_and_form_locks
 from onadata.libs.tests.stepup.test_challenge import (
     FEDERATED,
     FEDERATED_SERVER,
@@ -287,3 +290,17 @@ class TestGateAuditLog(_GateHarness):
             refusal = self.view.check_step_up(self._request(), "require-auth-toggle")
 
         self.assertEqual(refusal.status_code, 401)
+
+
+class TestLockProjects(TestCase):
+    """Tests for ``lock_projects``."""
+
+    def test_locks_each_project_once_in_primary_key_order(self):
+        """None is skipped, and a primary key given twice is locked once."""
+        with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+            lock_projects(5, None, 2, 5)
+
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [("logger_project", 2), ("logger_project", 5)],
+        )

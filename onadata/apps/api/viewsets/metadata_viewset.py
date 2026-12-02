@@ -25,7 +25,7 @@ from onadata.libs.renderers.renderers import (
 from onadata.apps.api.tools import get_baseviewset_class
 from onadata.libs.data import strtobool
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import lock_row, locked
+from onadata.libs.stepup.drf import lock_projects, lock_row, locked
 from onadata.libs.stepup.policy import (
     ADMIN_ROLE_NAMES,
     GATE_CHANGE_WEBHOOK,
@@ -93,6 +93,8 @@ def _lock_parent(content_object, *data_types):
         and FIRST_ROW_TYPES.intersection(data_types)
         and gated_actions()
     ):
+        if isinstance(content_object, XForm):
+            lock_projects(content_object.project_id)
         lock_row(type(content_object), content_object.pk)
 
 

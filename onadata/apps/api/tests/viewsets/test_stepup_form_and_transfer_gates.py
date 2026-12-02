@@ -33,6 +33,7 @@ from onadata.libs.stepup.policy import (
 from onadata.libs.test_utils.stepup import (
     StepUpGateTestCase,
     gating,
+    project_and_form_locks,
 )
 
 ONE_GATED_CHANGE = "one_gated_change_per_request"
@@ -543,6 +544,43 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self._reload()
         self.assertEqual(self.xform.project, closed)
+
+    def test_an_update_locks_the_project_before_the_form(self):
+        """A form save writes its project's row, and a project update writes
+        the rows of its forms. Both lock the project first, so they cannot
+        deadlock."""
+        with CaptureQueriesContext(connection) as queries:
+            response = self._patch_form({"description": "renamed"})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [
+                ("logger_project", self.private_project.pk),
+                ("logger_xform", self.xform.pk),
+            ],
+        )
+
+    def test_a_move_locks_both_projects_in_primary_key_order(self):
+        """Two forms that move past each other between two projects then lock
+        the projects in the same order."""
+        XForm.objects.filter(pk=self.xform.pk).update(project=self.public_project)
+        self.assertLess(self.private_project.pk, self.public_project.pk)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._patch_project(self.private_project)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [
+                ("logger_project", self.private_project.pk),
+                ("logger_project", self.public_project.pk),
+                ("logger_xform", self.xform.pk),
+            ],
+        )
+        self._reload()
+        self.assertEqual(self.xform.project, self.private_project)
 
 
 @gating(GATE_TRANSFER_PROJECT)

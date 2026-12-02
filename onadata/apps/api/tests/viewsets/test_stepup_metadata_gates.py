@@ -37,6 +37,7 @@ from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_OWNER,
     EDITOR_STAYS_BELOW_ADMIN,
     gating,
+    project_and_form_locks,
 )
 from onadata.libs.utils.common_tags import TEXTIT, XFORM_META_PERMS
 
@@ -553,6 +554,21 @@ class TestFirstRowWritesLockTheForm(MetaDataGateTestCase):
 
         self.assertEqual(response.status_code, 201, response.data)
         self.assert_form_locked_before_write(queries, 'INSERT INTO "main_metadata"')
+
+    def test_a_create_locks_the_project_before_the_form(self):
+        """The write saves the form, which writes its project's row, so it
+        takes the project first, as a project update does."""
+        with CaptureQueriesContext(connection) as queries:
+            response = self._create("public_link", "False")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [
+                ("logger_project", self.xform.project_id),
+                ("logger_xform", self.xform.pk),
+            ],
+        )
 
     def test_an_update_locks_the_form(self):
         """An update locks the form row before it writes the metadata row."""

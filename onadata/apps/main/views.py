@@ -95,7 +95,7 @@ from onadata.libs.authentication import (
 )
 from onadata.libs.exceptions import EnketoError
 from onadata.libs.permissions import CAN_VIEW_PROJECT
-from onadata.libs.stepup.drf import locked_for_gates
+from onadata.libs.stepup.drf import locked_for_gates, locked_form_for_gates
 from onadata.libs.stepup.gate import refusal_reason
 from onadata.libs.stepup.pages import (
     gated_profile_values,
@@ -750,7 +750,7 @@ def _toggle_visibility(request, xform, owner, id_string):
 
     The row is locked and read again before the check, and the lock holds
     through the write."""
-    locked_for_gates(xform)
+    locked_form_for_gates(xform)
     refusal = _refuse_making_public(request, xform)
     if refusal is not None:
         return refusal

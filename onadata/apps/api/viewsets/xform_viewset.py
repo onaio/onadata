@@ -79,12 +79,14 @@ from onadata.libs.serializers.xform_serializer import (
     XFormVersionListSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import lock_projects, locked_for_gates
 from onadata.libs.stepup.policy import (
     GATE_DISABLE_FORM_ENCRYPTION,
     GATE_FORM_REQUIRE_AUTH,
     GATE_PUBLISH_DATA,
     GATE_SHARE_FORM_ADMIN,
     GATE_TRANSFER_PROJECT,
+    gated_actions,
     is_gated,
 )
 from onadata.libs.stepup.sharing import admin_roles_granted, holds_roles
@@ -1105,6 +1107,24 @@ class XFormViewSet(
                 ),
             ),
         )
+
+    def _project_named_in(self, request):
+        """The pk of the project that ``request`` moves the form to, or None
+        when it names none or an invalid one, which validation refuses."""
+        data = request.data if isinstance(request.data, dict) else {}
+        if "project" not in data:
+            return None
+        field = self.get_serializer().fields["project"]
+        try:
+            return field.to_internal_value(data["project"]).pk
+        except exceptions.ValidationError:
+            return None
+
+    def locked_for_update(self, request, instance):
+        """The form, locked after its project and the project it moves to."""
+        if gated_actions():
+            lock_projects(instance.project_id, self._project_named_in(request))
+        return locked_for_gates(instance)
 
     def update(self, request, *args, **kwargs):
         """Update a form's properties, the target of PUT and PATCH alike."""

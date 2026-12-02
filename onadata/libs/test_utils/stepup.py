@@ -3,6 +3,8 @@
 Helpers for tests of the step-up gates.
 """
 
+import re
+
 from django.test.utils import override_settings
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
@@ -15,6 +17,24 @@ from onadata.apps.main.models import MetaData
 EDITOR_BECOMES_OWNER = "owner|dataentry-only|readonly"
 EDITOR_BECOMES_MANAGER = "manager|dataentry-only|readonly"
 EDITOR_STAYS_BELOW_ADMIN = "editor-minor|dataentry-only|readonly"
+
+_PROJECT_OR_FORM_LOCK = re.compile(
+    r'FROM "(logger_project|logger_xform)" WHERE "\1"\."id" = (\d+) .*FOR UPDATE',
+    re.S,
+)
+
+
+def project_and_form_locks(queries):
+    """``(table, pk)`` for each project or form row that ``queries``, a
+    ``CaptureQueriesContext``, locked ``FOR UPDATE``, in order."""
+    return [
+        (match[1], int(match[2]))
+        for match in (
+            _PROJECT_OR_FORM_LOCK.search(query["sql"])
+            for query in queries.captured_queries
+        )
+        if match
+    ]
 
 
 def gating(*audiences, **settings):

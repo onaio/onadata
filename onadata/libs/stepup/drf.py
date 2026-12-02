@@ -8,6 +8,7 @@ from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
 
+from onadata.apps.logger.models import Project
 from onadata.libs.stepup.challenge import (
     STEP_UP_UNAVAILABLE,
     build_challenge,
@@ -53,6 +54,25 @@ def lock_row(model, pk):
     )
 
 
+def lock_projects(*project_pks):
+    """Lock the rows of the projects ``project_pks``, in primary key order,
+    until the transaction ends. None is skipped.
+
+    A form save updates its project's row, and a project update writes the
+    rows of its forms. Lock a form's project before the form, so that two such
+    writes cannot deadlock."""
+    for pk in sorted(set(project_pks) - {None}):
+        lock_row(Project, pk)
+
+
+def locked_form_for_gates(xform):
+    """``locked_for_gates`` for a form, with its project locked first, as
+    ``lock_projects`` explains."""
+    if gated_actions():
+        lock_projects(xform.project_id)
+    return locked_for_gates(xform)
+
+
 class RequiresStepUp:
     """Refuse a gated action unless the request carries a single-use grant.
 
@@ -95,6 +115,12 @@ class RequiresStepUp:
             headers={"WWW-Authenticate": challenge_header(challenge)},
         )
 
+    def locked_for_update(self, request, instance):
+        """``instance`` as ``locked_for_gates`` returns it. ``gated_update``
+        calls it in its transaction. An override can first lock other rows
+        that the update writes."""
+        return locked_for_gates(instance)
+
     def gated_create(self, request, refusal_for):
         """DRF's create with a gate between validating and writing.
 
@@ -128,7 +154,7 @@ class RequiresStepUp:
         # pylint: disable=no-member
         gating = bool(gated_actions())
         with transaction.atomic() if gating else nullcontext():
-            instance = locked_for_gates(self.get_object())
+            instance = self.locked_for_update(request, self.get_object())
             serializer = self.get_serializer(
                 instance, data=request.data, partial=partial
             )
