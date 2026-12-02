@@ -400,7 +400,9 @@ Audience                       Action
                                from the Owners team on
                                ``/api/v1/teams/{pk}/members``; a rename, a move to
                                another organisation or the deletion of the Owners
-                               team on ``/api/v1/teams/{pk}``; a change to the
+                               team on ``/api/v1/teams/{pk}``; the removal of the
+                               Owners team from a project through
+                               ``/api/v1/teams/{pk}/share``; a change to the
                                ``username`` of an organisation on
                                ``/api/v1/profiles/{org}``; the deletion of the
                                organisation on ``/api/v1/orgs/{org}``,

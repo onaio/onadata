@@ -14,6 +14,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
+from guardian.shortcuts import get_perms
 
 from onadata.apps.api.models.organization_profile import (
     OrganizationProfile,
@@ -32,6 +33,7 @@ from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
 from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
     OrganizationProfileViewSet as OrganizationProfileViewSetV2,
 )
+from onadata.libs.models.share_team_project import ShareTeamProject
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import (
     GATE_CHANGE_USERNAME,
@@ -373,6 +375,102 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
 
         self.assertEqual(self._delete(self.other_team).status_code, 204)
         self.assertFalse(Team.objects.filter(pk=self.other_team.pk).exists())
+
+
+class OwnersTeamProjectRemovalTestCase(AdminRemovalTestCase):
+    """The Owners team and another team of ``denoinc`` each own
+    ``self.org_project``."""
+
+    def setUp(self):
+        super().setUp()
+        self.owners_team = get_or_create_organization_owners_team(self.organization)
+        self.other_team = Team.objects.create(
+            name=f"{self.organization.user.username}#dreamteam",
+            organization=self.organization.user,
+        )
+        for team in (self.owners_team, self.other_team):
+            ShareTeamProject(team, self.org_project, OwnerRole.name).save()
+            self.assertTrue(self._owns_the_project(team))
+
+    def _remove_from_the_project(self, team, headers=None):
+        view = TeamViewSet.as_view({"post": "share"})
+        request = self.factory.post(
+            "/",
+            data={
+                "project": self.org_project.pk,
+                "role": OwnerRole.name,
+                "remove": True,
+            },
+            format="json",
+            **{**self.extra, **(headers or {})},
+        )
+        return view(request, pk=team.pk)
+
+    def _owns_the_project(self, team):
+        return OwnerRole.has_role(get_perms(team, self.org_project), self.org_project)
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestOwnersTeamProjectRemoval(OwnersTeamProjectRemovalTestCase):
+    def test_removing_the_owners_team_is_refused_when_the_org_requires_anything(
+        self,
+    ):
+        """The owners who have a factor keep the project."""
+        self._require(UNRELATED)
+
+        self.assert_enrol_required(self._remove_from_the_project(self.owners_team))
+        self.assertTrue(self._owns_the_project(self.owners_team))
+
+    def test_removing_the_owners_team_goes_through_when_not_required(self):
+        """The same removal, once the organisation requires nothing."""
+        self._require([])
+
+        response = self._remove_from_the_project(self.owners_team)
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertFalse(self._owns_the_project(self.owners_team))
+
+    def test_removing_another_team_goes_through(self):
+        """Removing another team goes through."""
+        self._require(UNRELATED)
+
+        response = self._remove_from_the_project(self.other_team)
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertFalse(self._owns_the_project(self.other_team))
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestOwnersTeamProjectRemovalWithAFactor(
+    StepUpGateTestCase, OwnersTeamProjectRemovalTestCase
+):
+    """``self.user`` has a factor."""
+
+    audience = GATE_REMOVE_ORG_ADMIN
+
+    def test_removing_the_owners_team_is_challenged(self):
+        """Without a grant, the Owners team keeps the project."""
+        self.assert_challenged(self._remove_from_the_project(self.owners_team))
+        self.assertTrue(self._owns_the_project(self.owners_team))
+
+    def test_a_grant_lets_the_removal_through(self):
+        """A grant lets the removal through."""
+        grant = self._grant()
+
+        response = self._remove_from_the_project(
+            self.owners_team, self._with_grant(grant)
+        )
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertFalse(self._owns_the_project(self.owners_team))
+        self.assert_spent(grant)
+
+    def test_removing_another_team_is_not_challenged(self):
+        """Removing another team is not challenged."""
+        response = self._remove_from_the_project(self.other_team)
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertFalse(self._owns_the_project(self.other_team))
 
 
 class OwnersTeamMoveTestCase(AdminRemovalTestCase):

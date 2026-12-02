@@ -157,9 +157,9 @@ class TeamViewSet(
         )
 
     def _owner_removal_refusal(self, request, team, user=None):
-        """Leaving or deleting the Owners team removes organisation owners.
-        ``user`` is the member who leaves, or None when the team is
-        deleted."""
+        """Leaving or deleting the Owners team, or removing it from a
+        project, removes organisation owners. ``user`` is the member who
+        leaves, or None when the whole team goes."""
         leaves = user is None or team.user_set.filter(pk=user.pk).exists()
         if not (leaves and is_organization_owners_team(team)):
             return None
@@ -311,7 +311,7 @@ class TeamViewSet(
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         refusal = (
-            None
+            self._owner_removal_refusal(request, self.object)
             if remove
             else self._share_admin_refusal(request, serializer.validated_data)
         )
