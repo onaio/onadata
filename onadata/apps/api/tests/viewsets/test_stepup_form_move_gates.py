@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Tests for the step-up gate on moving a form whose meta permissions can make
-the destination project's users its admins.
+Tests for the step-up gates on moving a form whose meta permissions can make
+the destination project's users its admins, and on moving a form out of the
+account whose project holds it.
 """
 
 from oidc.stepup_grants import issue_grant, spend_grant
@@ -10,6 +11,7 @@ from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import 
     GateTestCase,
 )
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
+from onadata.apps.logger.models import XForm
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import GATE_SHARE_FORM_ADMIN, GATE_TRANSFER_PROJECT
 from onadata.libs.test_utils.stepup import (
@@ -142,3 +144,119 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
         self.assertEqual(self._project_of_the_form(), self.second_project)
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.xform))
         self.assertFalse(spend_grant(self.user.pk, GATE_TRANSFER_PROJECT, grant))
+
+
+@gating(GATE_TRANSFER_PROJECT)
+class TestMoveFormOutOfAnAccountGate(GateTestCase):
+    """A form can sit in an organisation's project while a member owns it.
+    A move to the member's own project takes its data out of the
+    organisation, so a stolen session must not be able to do it."""
+
+    audience = GATE_TRANSFER_PROJECT
+
+    def setUp(self):
+        super().setUp()
+        self._publish_xls_form_to_project()
+        self.own_project = self.project
+        self._org_create()
+        self.org_user = self.organization.user
+        self.org_url = f"http://testserver/api/v1/users/{self.org_user.username}"
+        self._project_create({"name": "org project", "owner": self.org_url})
+        self.org_project = self.project
+        # A change to a form's project keeps the form's owner.
+        XForm.objects.filter(pk=self.xform.pk).update(project=self.org_project)
+        self.xform.refresh_from_db()
+        self.assertEqual(self.xform.user, self.user)
+        self.assertEqual(self.xform.project, self.org_project)
+        self.assertEqual(self.org_project.organization, self.org_user)
+
+    def _move(self, project, headers=None):
+        view = ProjectViewSet.as_view({"post": "forms"})
+        request = self.factory.post(
+            "/",
+            data={"formid": self.xform.pk},
+            **{**self.extra, **(headers or {})},
+        )
+        return view(request, pk=project.pk)
+
+    @staticmethod
+    def _project_url(project):
+        return f"http://testserver/api/v1/projects/{project.pk}"
+
+    def _project_of_the_form(self):
+        self.xform.refresh_from_db()
+        return self.xform.project
+
+    def _org_owns_the_form_and_another_project(self):
+        """Make the organisation own the form, and return a second project of
+        the organisation."""
+        XForm.objects.filter(pk=self.xform.pk).update(user=self.org_user)
+        self.xform.refresh_from_db()
+        self.assertEqual(self.xform.user, self.org_user)
+        self._project_create({"name": "org closed", "owner": self.org_url})
+        self.assertEqual(self.project.organization, self.org_user)
+        return self.project
+
+    def test_moving_a_form_out_by_update_is_challenged(self):
+        """The 401 names the audience and the form stays in the
+        organisation."""
+        response = self._patch_form({"project": self._project_url(self.own_project)})
+
+        self.assert_challenged(response)
+        self.assertEqual(self._project_of_the_form(), self.org_project)
+
+    def test_a_grant_lets_the_update_move_the_form_out(self):
+        """With a grant the form moves to its owner's project."""
+        grant = self._grant()
+
+        response = self._patch_form(
+            {"project": self._project_url(self.own_project)},
+            self._with_grant(grant),
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._project_of_the_form(), self.own_project)
+        self.assert_spent(grant)
+
+    def test_moving_a_form_out_through_a_project_is_challenged(self):
+        """A move through ``/projects/<pk>/forms`` is gated the same way."""
+        response = self._move(self.own_project)
+
+        self.assert_challenged(response)
+        self.assertEqual(self._project_of_the_form(), self.org_project)
+
+    def test_a_grant_lets_a_project_take_the_form_out(self):
+        """With a grant the form moves to its owner's project."""
+        grant = self._grant()
+
+        response = self._move(self.own_project, self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self._project_of_the_form(), self.own_project)
+        self.assertEqual(self.xform.user, self.user)
+        self.assert_spent(grant)
+
+    def test_moving_by_update_within_the_organisation_is_not_challenged(self):
+        """The organisation owns the form and both projects."""
+        self.assert_challenged(
+            self._patch_form({"project": self._project_url(self.own_project)})
+        )
+        org_closed = self._org_owns_the_form_and_another_project()
+
+        response = self._patch_form({"project": self._project_url(org_closed)})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._project_of_the_form(), org_closed)
+
+    def test_moving_through_a_project_within_the_organisation_is_not_challenged(
+        self,
+    ):
+        """The organisation owns the form and both projects."""
+        self.assert_challenged(self._move(self.own_project))
+        org_closed = self._org_owns_the_form_and_another_project()
+
+        response = self._move(org_closed)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self._project_of_the_form(), org_closed)
+        self.assertEqual(self.xform.user, self.org_user)

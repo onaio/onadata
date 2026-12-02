@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """Tests for onadata.libs.stepup.sharing."""
 
+from types import SimpleNamespace
+
+from django.test import SimpleTestCase
+
 from onadata.apps.api.models.organization_profile import (
     create_organization_team,
     get_organization_members_team,
@@ -12,6 +16,7 @@ from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.sharing import (
     holds_roles,
     member_admin_roles,
+    moves_form_to_another_account,
     reapplying_appoints_admins,
 )
 
@@ -118,3 +123,37 @@ class TestReapplyingAppointsAdmins(SharingTestCase):
         OwnerRole.add(self.alice, self.xform)
 
         self.assertFalse(reapplying_appoints_admins([self.xform]))
+
+
+class TestMovesFormToAnotherAccount(SimpleTestCase):
+    """``moves_form_to_another_account`` compares the destination's account
+    with the form's owner and with the account of its current project."""
+
+    @staticmethod
+    def _form(owner_id, project_owner_id):
+        return SimpleNamespace(
+            user_id=owner_id,
+            project=SimpleNamespace(organization_id=project_owner_id),
+        )
+
+    @staticmethod
+    def _project(owner_id):
+        return SimpleNamespace(organization_id=owner_id)
+
+    def test_a_move_within_one_account(self):
+        """Owner, current project and destination share one account."""
+        self.assertFalse(
+            moves_form_to_another_account(self._form(1, 1), self._project(1))
+        )
+
+    def test_a_move_out_of_the_account_of_the_current_project(self):
+        """The destination is the owner's, but the current project is not."""
+        self.assertTrue(
+            moves_form_to_another_account(self._form(1, 2), self._project(1))
+        )
+
+    def test_a_move_away_from_the_owner(self):
+        """The destination belongs to neither the owner nor its project."""
+        self.assertTrue(
+            moves_form_to_another_account(self._form(1, 1), self._project(2))
+        )

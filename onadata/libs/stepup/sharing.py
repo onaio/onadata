@@ -224,6 +224,15 @@ def move_appoints_admins(xform, project):
     )
 
 
+def moves_form_to_another_account(xform, project):
+    """Whether moving ``xform`` into ``project`` puts it in an account other
+    than its owner or the owner of its current project.
+
+    A form can sit in a project of an account that does not own it. A move
+    into a project of its owner then takes the data out of the other account."""
+    return {xform.user_id, xform.project.organization_id} != {project.organization_id}
+
+
 def _role_shared_with_member(members_team, project, user, role_name):
     if role_name == OwnerRole.name:
         return role_name

@@ -369,7 +369,11 @@ Audience                       Action
                                ``owner`` or ``project`` on ``/api/v1/forms/{pk}``; a
                                new merged dataset in the project of another account
                                from a form; a new merged dataset from a form that
-                               another account owns, or keeps in its project
+                               another account owns, or keeps in its project. For
+                               a form move, another account is one that does not
+                               own the form or its current project. Thus, a move
+                               out of an organisation project is gated, also if a
+                               member owns the form
 ``authorize-oauth-app``        the approval of an OAuth application at
                                ``/o/authorize/``; the approval of a device at
                                ``/o/device-confirm/``; the registration of an

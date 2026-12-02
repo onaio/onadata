@@ -89,7 +89,11 @@ from onadata.libs.stepup.policy import (
     gated_actions,
     is_gated,
 )
-from onadata.libs.stepup.sharing import admin_roles_granted, holds_roles
+from onadata.libs.stepup.sharing import (
+    admin_roles_granted,
+    holds_roles,
+    moves_form_to_another_account,
+)
 from onadata.libs.utils.api_export_tools import (
     _get_export_type,
     custom_response_handler,
@@ -469,7 +473,7 @@ def _moves_to_another_account(xform, validated_data):
     owner = validated_data.get("user", xform.user)
     project = validated_data.get("project", xform.project)
     return owner != xform.user or (
-        project != xform.project and project.organization != xform.user
+        project != xform.project and moves_form_to_another_account(xform, project)
     )
 
 

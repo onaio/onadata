@@ -69,6 +69,7 @@ from onadata.libs.stepup.sharing import (
     grants_admin_role,
     holds_roles,
     move_appoints_admins,
+    moves_form_to_another_account,
     project_admin_roles_granted,
 )
 from onadata.libs.utils.cache_tools import (
@@ -185,7 +186,7 @@ class ProjectViewSet(
         permissions, re-applied after the move, can make the new project's
         users its owners or managers. Where transfers are gated, the transfer
         grant covers that."""
-        transfers = project.organization != xform.user
+        transfers = moves_form_to_another_account(xform, project)
 
         def appoints_admins_not_covered_by_a_transfer():
             if transfers and is_gated(GATE_TRANSFER_PROJECT):
