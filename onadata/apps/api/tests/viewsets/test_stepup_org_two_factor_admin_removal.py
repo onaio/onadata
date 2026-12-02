@@ -27,6 +27,9 @@ from onadata.apps.api.viewsets.organization_profile_viewset import (
 )
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
+from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
+    OrganizationProfileViewSet as OrganizationProfileViewSetV2,
+)
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import (
     GATE_CHANGE_USERNAME,
@@ -112,6 +115,18 @@ class TestOrgMemberRemoval(AdminRemovalTestCase):
         self._require(UNRELATED)
 
         self.assertEqual(self._remove_alice().status_code, 200)
+
+    def test_removing_oneself_is_refused_when_the_org_requires_anything(self):
+        """Leaving takes an owner away too."""
+        self._require(UNRELATED)
+        self.assertTrue(OwnerRole.user_has_role(self.user, self.organization))
+        view = OrganizationProfileViewSet.as_view({"delete": "members"})
+        request = self.factory.delete(f"/?username={self.user.username}", **self.extra)
+
+        response = view(request, user=self.organization.user.username)
+
+        self.assert_enrol_required(response)
+        self.assertTrue(OwnerRole.user_has_role(self.user, self.organization))
 
     @gating()
     def test_an_ungated_removal_looks_up_nobody(self):
@@ -509,3 +524,69 @@ class TestProfileDeletionWithAFactor(StepUpGateTestCase, AdminRemovalTestCase):
         response = self._delete_profile(self.user.username)
 
         self.assertEqual(response.status_code, 204)
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestOrgMemberRemovalWithAFactor(StepUpGateTestCase, AdminRemovalTestCase):
+    """``self.user`` has a factor, so the gate challenges whatever the
+    organisation requires."""
+
+    audience = GATE_REMOVE_ORG_ADMIN
+
+    def _remove_alice_with(self, headers):
+        view = OrganizationProfileViewSet.as_view({"delete": "members"})
+        request = self.factory.delete("/?username=alice", **self.extra, **headers)
+        return view(request, user=self.organization.user.username)
+
+    def test_removing_an_owner_is_challenged(self):
+        """Without a grant, ``alice`` stays an owner."""
+        self._require([])
+
+        self.assert_challenged(self._remove_alice())
+        self.assertTrue(self._alice_is_owner())
+
+    def test_a_grant_lets_the_removal_through(self):
+        """The grant is spent on the removal."""
+        grant = self._grant()
+
+        response = self._remove_alice_with(self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(self._alice_is_owner())
+        self.assert_spent(grant)
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestOrgMemberRemovalOnV2(AdminRemovalTestCase):
+    """The v2 endpoint removes a member, or changes their role, with a
+    PATCH."""
+
+    def _patch_v2(self, **data):
+        view = OrganizationProfileViewSetV2.as_view({"patch": "members"})
+        request = self.factory.patch(
+            "/", data={"username": "alice", **data}, format="json", **self.extra
+        )
+        return view(request, user=self.organization.user.username)
+
+    def test_removing_an_owner_is_refused_when_the_org_requires_anything(self):
+        """``alice`` stays an owner."""
+        self._require(UNRELATED)
+
+        self.assert_enrol_required(self._patch_v2(remove=True))
+        self.assertTrue(self._alice_is_owner())
+
+    def test_demoting_an_owner_is_refused_when_the_org_requires_anything(self):
+        """A lower role takes ownership away too."""
+        self._require(UNRELATED)
+
+        self.assert_enrol_required(self._patch_v2(role=EditorRole.name))
+        self.assertTrue(self._alice_is_owner())
+
+    def test_demoting_then_removing_goes_through_when_not_required(self):
+        """The same changes, once the organisation requires nothing."""
+        self._require([])
+
+        demoted = self._patch_v2(role=ManagerRole.name)
+        self.assertEqual(demoted.status_code, 200, demoted.data)
+        self.assertFalse(self._alice_is_owner())
+        self.assertEqual(self._patch_v2(remove=True).status_code, 204)
