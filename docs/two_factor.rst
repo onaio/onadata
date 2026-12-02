@@ -435,6 +435,19 @@ profile gets no challenge.
    difference in seconds. The default is 0. Each second lets a provider that
    ignores ``max_age=0`` use a session that is that much older.
 
+   The provider sends the code and the state in the query of the callback.
+   The error reports of OnaData replace their values, and the values of
+   ``id_token`` and ``access_token``, while ``DEBUG`` is off. A deployment
+   that sets ``DEFAULT_EXCEPTION_REPORTER`` or
+   ``DEFAULT_EXCEPTION_REPORTER_FILTER`` must keep this behaviour.
+
+   The state holds the id of the user who started the step-up. The callback
+   refuses it for any other signed-in user with ``state_user_mismatch``. The
+   state can be used once. The token must carry the nonce of that state, and
+   its ``auth_time`` must not be before the start. The state is not bound to a
+   browser session, because a client can start the step-up with an API token
+   that has no session.
+
 In local mode, the gate lets a user with no second factor through by default
 (``STEP_UP["NO_FACTOR_POLICY"] = "skip_gate"``). With ``deny_prompt_enrol``,
 the gate refuses such a user with ``enrol_required``. A federated deployment
@@ -466,8 +479,9 @@ block of the provider (``oidc.E003``), reports an error. ``manage.py check``
 shows all results.
 
 Step-up always uses the authorization code flow. Thus, ``oidc.E003``
-reports a provider that has a ``STEP_UP`` block but no ``TOKEN_ENDPOINT``,
-also where login uses the implicit flow. Set ``TOKEN_ENDPOINT`` on that
+reports a provider that has a ``STEP_UP`` block but no ``TOKEN_ENDPOINT``
+that is an absolute http or https URL, also where login uses the implicit
+flow. Set ``TOKEN_ENDPOINT`` on that
 provider before you upgrade, or the application does not start. A
 ``STEP_UP_POPUP_ORIGIN`` that is set but is not an http or https origin is
 also ``oidc.E003``.
