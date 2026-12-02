@@ -114,20 +114,24 @@ def _transfers(project, validated_data):
     return new_owner != project.organization
 
 
-def _update_owners(project, validated_data):
+def _transfer_owners(project, validated_data):
     """The project's owner, the account a transfer moves it to, and the owners
-    of the forms whose data the save moves or makes public.
-
-    A form can have an owner other than its project's. A dataview in the
-    project can read a form in another account's project."""
+    of the forms it moves. A form can have an owner other than its
+    project's."""
     yield from project_owners(project)
-    if _transfers(project, validated_data):
-        yield validated_data["organization"]
-        yield from form_user_ids(project.xform_set.filter(deleted_at__isnull=True))
-    if validated_data.get("shared", project.shared):
-        yield from form_user_ids(project.xform_set.filter(shared=False))
-        if not project.shared:
-            yield from private_dataview_owners(project)
+    yield validated_data["organization"]
+    yield from form_user_ids(project.xform_set.filter(deleted_at__isnull=True))
+
+
+def _publish_owners(project):
+    """The project's owner and the owners of the data that saving it public
+    publishes: its private forms, and the private forms its dataviews read.
+    A dataview in the project can read a form in another account's
+    project."""
+    yield from project_owners(project)
+    yield from form_user_ids(project.xform_set.filter(shared=False))
+    if not project.shared:
+        yield from private_dataview_owners(project)
 
 
 def _form_move_owners(xform, project):
@@ -204,7 +208,10 @@ class ProjectViewSet(
                 (GATE_TRANSFER_PROJECT, lambda: _transfers(project, validated_data)),
                 (GATE_PUBLISH_DATA, lambda: _publishes_data(project, validated_data)),
             ),
-            owners=_update_owners(project, validated_data),
+            owners={
+                GATE_TRANSFER_PROJECT: _transfer_owners(project, validated_data),
+                GATE_PUBLISH_DATA: _publish_owners(project),
+            },
         )
 
     @staticmethod

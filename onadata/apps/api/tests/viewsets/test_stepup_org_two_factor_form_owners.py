@@ -226,8 +226,7 @@ class TestProjectFormOwners(TeamWiringTestCase):
         self.assertEqual(self.org_project.invitations.get().role, ManagerRole.name)
 
 
-@gating(GATE_PUBLISH_DATA)
-class TestPublicProjectDataViewOwners(OrgWiringTestCase):
+class DataViewOwnersTestCase(OrgWiringTestCase):
     """A dataview in ``self.org_project`` reads a private form in a project
     that ``otherinc`` owns. Anyone can read a dataview in a public project.
     ``denoinc`` requires nothing, so only ``otherinc`` can refuse."""
@@ -252,14 +251,22 @@ class TestPublicProjectDataViewOwners(OrgWiringTestCase):
         self.assertFalse(self.org_project.xform_set.exists())
         self._require([])
 
-    def _make_public(self):
+    def _patch(self, data):
         view = ProjectViewSet.as_view({"patch": "partial_update"})
-        request = self.factory.patch("/", data={"public": True}, **self.extra)
+        request = self.factory.patch("/", data=data, **self.extra)
         return view(request, pk=self.org_project.pk)
+
+    def _make_public(self):
+        return self._patch({"public": True})
 
     def _project_is_public(self):
         self.org_project.refresh_from_db()
         return self.org_project.shared
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestPublicProjectDataViewOwners(DataViewOwnersTestCase):
+    """Making the project public publishes the dataview's rows."""
 
     def test_publishing_is_refused_when_the_source_org_requires_it(self):
         self._require_of(self.other, [GATE_PUBLISH_DATA])
@@ -290,3 +297,33 @@ class TestPublicProjectDataViewOwners(OrgWiringTestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(self._project_is_public())
+
+
+@gating(GATE_TRANSFER_PROJECT)
+class TestTransferDataViewOwners(DataViewOwnersTestCase):
+    """A transfer leaves the dataview's source form in its own project, so
+    ``otherinc`` has no say in it, even when the same save makes the project
+    public."""
+
+    def _transfer_and_publish(self):
+        return self._patch({"owner": _url("users", self.user.username), "public": True})
+
+    def test_the_source_org_does_not_count_for_a_transfer(self):
+        """``otherinc`` requires a factor to transfer its own projects."""
+        self._require_of(self.other, [GATE_TRANSFER_PROJECT])
+
+        response = self._transfer_and_publish()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.org_project.refresh_from_db()
+        self.assertEqual(self.org_project.organization, self.user)
+        self.assertTrue(self.org_project.shared)
+
+    def test_the_projects_org_still_counts_for_a_transfer(self):
+        """``denoinc`` requiring the transfer refuses it."""
+        self._require([GATE_TRANSFER_PROJECT])
+
+        self.assert_enrol_required(self._transfer_and_publish())
+        self.org_project.refresh_from_db()
+        self.assert_org_owns(self.org_project.organization)
+        self.assertFalse(self.org_project.shared)
