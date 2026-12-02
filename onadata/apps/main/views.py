@@ -45,6 +45,7 @@ from oauth2_provider.views.application import (
     ApplicationUpdate,
 )
 from oauth2_provider.views.base import AuthorizationView, TokenView
+from oauth2_provider.views.device import DeviceConfirmForm, DeviceConfirmView
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import AuthenticationFailed
 
@@ -2007,6 +2008,20 @@ class StepUpApplicationUpdate(ApplicationUpdate):
         # form.instance already holds the posted values, so compare against
         # form.initial.
         if _redirect_target(form.initial) != _redirect_target(form.cleaned_data):
+            refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
+            if refusal is not None:
+                return refusal
+        return super().form_valid(form)
+
+
+class StepUpDeviceConfirm(DeviceConfirmView):
+    """Approves a device only with a grant. Approving issues the device an
+    access token and a refresh token for the user."""
+
+    form_class = _with_grant_field(DeviceConfirmForm)
+
+    def form_valid(self, form):
+        if form.cleaned_data.get("action") == "accept":
             refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
             if refusal is not None:
                 return refusal

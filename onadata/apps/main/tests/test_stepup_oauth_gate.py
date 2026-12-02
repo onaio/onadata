@@ -15,7 +15,12 @@ from django.test.utils import override_settings
 from django.utils import timezone
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
-from oauth2_provider.models import AccessToken, Grant, get_application_model
+from oauth2_provider.models import (
+    AccessToken,
+    Grant,
+    get_application_model,
+    get_device_grant_model,
+)
 from oidc.stepup_grants import issue_grant, spend_grant
 
 AUTHORIZE_OAUTH_APP = "authorize-oauth-app"
@@ -308,6 +313,56 @@ class TestRegisteringAnOAuthApplication(StepUpOAuthTestCase):
         application.refresh_from_db()
         self.assertEqual(application.name, "Renamed application")
         self.assertEqual(application.redirect_uris, REDIRECT_URI)
+
+
+@override_settings(STEP_UP=STEP_UP_ON)
+class TestConfirmingAnOAuthDevice(StepUpOAuthTestCase):
+    """Approving a device issues it a long-lived credential for the user, as
+    approving an application does."""
+
+    def setUp(self):
+        super().setUp()
+        self.application = self._application()
+        self.device = get_device_grant_model().objects.create(
+            user=self.user,
+            device_code="device-code",
+            user_code="USERCODE",
+            client_id=self.application.client_id,
+            expires=timezone.now() + timedelta(minutes=10),
+        )
+
+    def _confirm(self, action, **extra):
+        return self.client.post(
+            f"/o/device-confirm/{self.application.client_id}/USERCODE",
+            {"action": action, **extra},
+        )
+
+    def _status(self):
+        self.device.refresh_from_db()
+        return self.device.status
+
+    def test_accepting_without_a_grant_is_refused(self):
+        response = self._confirm("accept")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self._status(), self.device.AUTHORIZATION_PENDING)
+
+    def test_a_grant_lets_the_device_through(self):
+        grant = self._grant()
+
+        response = self._confirm("accept", grant=grant)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self._status(), self.device.AUTHORIZED)
+        self.assertFalse(spend_grant(self.user.pk, AUTHORIZE_OAUTH_APP, grant))
+
+    def test_denying_is_not_challenged(self):
+        self.assertEqual(self._confirm("accept").status_code, 403)
+
+        response = self._confirm("deny")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self._status(), self.device.DENIED)
 
 
 @override_settings(STEP_UP=STEP_UP_OFF)

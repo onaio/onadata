@@ -328,7 +328,8 @@ def check_federated_step_up_binds_by_email(app_configs=None, **kwargs):
 
 def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
-    """The OAuth consent and application pages cannot run a challenge.
+    """The OAuth consent, device and application pages cannot run a
+    challenge.
 
     Their grant field starts empty, and the browser a client redirects there
     cannot add the grant header, so a gated approval is always refused.
@@ -337,10 +338,11 @@ def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
         return []
     return [
         CheckWarning(
-            f"{GATE_AUTHORIZE_OAUTH_APP!r} is gated, but /o/authorize/ and "
-            "/o/applications/ cannot run a step-up challenge: every user the "
-            "gate challenges is refused with 403 when approving or "
-            "registering an OAuth application.",
+            f"{GATE_AUTHORIZE_OAUTH_APP!r} is gated, but /o/authorize/, "
+            "/o/device-confirm/ and /o/applications/ cannot run a step-up "
+            "challenge: every user the gate challenges is refused with 403 "
+            "when approving a device or an OAuth application, or registering "
+            "or changing one.",
             hint=f"Remove {GATE_AUTHORIZE_OAUTH_APP!r} from STEP_UP['ACTIONS'] "
             "unless those refusals are intended.",
             id="stepup.W009",
