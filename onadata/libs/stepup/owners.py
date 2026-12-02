@@ -54,6 +54,34 @@ def form_user_ids(xforms):
     return xforms.order_by().values_list("user_id", flat=True).distinct()
 
 
+def linked_dataset_owners(pk, dataview=False):
+    """The accounts owning the form, or the data view, with primary key
+    ``pk`` whose data a linked-dataset media row serves.
+
+    Reads the primary, as the requirement lookup does."""
+    if not str(pk).isdigit():
+        return
+    if dataview:
+        found = (
+            DataView.objects.using(DEFAULT_DB_ALIAS)
+            .select_related("project", "xform__project")
+            .filter(pk=pk)
+            .first()
+        )
+        if found is not None:
+            yield found.project.organization_id
+            yield from form_owners(found.xform)
+        return
+    found = (
+        XForm.objects.using(DEFAULT_DB_ALIAS)
+        .select_related("project")
+        .filter(pk=pk)
+        .first()
+    )
+    if found is not None:
+        yield from form_owners(found)
+
+
 def private_dataview_owners(project):
     """The accounts owning each form, and its project, that an active dataview
     in ``project`` reads and whose data is not public.

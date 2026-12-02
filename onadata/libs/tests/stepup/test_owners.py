@@ -22,6 +22,7 @@ from onadata.libs.stepup.owners import (
     form_owners,
     form_user_ids,
     granted_owners,
+    linked_dataset_owners,
     new_role_owners,
     private_dataview_owners,
     private_merged_source_owners,
@@ -143,6 +144,41 @@ class TestContentOwners(TestBase):
         self.assertEqual(forms.count(), 2)
 
         self.assertEqual(list(form_user_ids(forms)), [self.user.pk])
+
+
+class TestLinkedDatasetOwners(TestBase):
+    """``self.xform`` is linked by primary key, directly or through a data
+    view in ``self.project``."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.project = self.xform.project
+        self.dataview = DataView.objects.create(
+            name="linked", xform=self.xform, project=self.project, columns=["name"]
+        )
+        self.owners = {self.xform.user_id, self.project.organization_id}
+
+    def test_a_linked_form_counts_its_owners(self):
+        """The form's owner and its project's owner count."""
+        self.assertEqual(set(linked_dataset_owners(str(self.xform.pk))), self.owners)
+
+    def test_a_linked_data_view_counts_its_form_and_project(self):
+        """A data view counts its project's owner and its form's owners."""
+        self.assertEqual(
+            set(linked_dataset_owners(str(self.dataview.pk), dataview=True)),
+            self.owners,
+        )
+
+    def test_a_link_to_nothing_counts_nobody(self):
+        """A key that is not a number, or names no row, counts nobody."""
+        missing = max(self.xform.pk, self.dataview.pk) + 1
+        self.assertFalse(XForm.objects.filter(pk=missing).exists())
+        self.assertFalse(DataView.objects.filter(pk=missing).exists())
+        for pk in ("abc", "", str(missing)):
+            with self.subTest(pk=pk):
+                self.assertEqual(list(linked_dataset_owners(pk)), [])
+                self.assertEqual(list(linked_dataset_owners(pk, dataview=True)), [])
 
 
 class TestPrivateDataviewOwners(TestBase):

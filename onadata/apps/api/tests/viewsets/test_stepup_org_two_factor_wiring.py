@@ -460,6 +460,81 @@ class TestOrgProfileOwners(OrgWiringTestCase):
 
 
 @gating(GATE_PUBLISH_DATA)
+class TestLinkedDatasetOwners(OrgWiringTestCase):
+    """A media row on a personal form that links to an org form or data view
+    publishes the org's data, so the org's requirement applies."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_xls_form_to_project()
+        self.org_form = self.xform
+        self.assert_org_owns(self.org_form.user)
+        self._project_create({"name": "personal"})
+        self._publish_xls_form_to_project()
+        self.host = self.xform
+        self.assertEqual(self.host.user, self.user)
+        self.assertEqual(self.host.project.organization, self.user)
+
+    def _link(self, value):
+        view = MetaDataViewSet.as_view({"post": "create"})
+        data = {"data_type": "media", "data_value": value, "xform": self.host.pk}
+        return view(self.factory.post("/", data=data, **self.extra))
+
+    def _links(self):
+        return set(
+            MetaData.objects.filter(
+                object_id=self.host.pk, data_type="media"
+            ).values_list("data_value", flat=True)
+        )
+
+    def _org_data_view(self):
+        return DataView.objects.create(
+            name="org view",
+            xform=self.org_form,
+            project=self.org_project,
+            columns=["name"],
+        )
+
+    def test_a_form_link_is_refused_when_the_linked_org_requires_it(self):
+        """The host form is personal, so only the linked form's org can
+        refuse."""
+        value = f"xform {self.org_form.pk} linked"
+        self._require([GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._link(value))
+        self.assertNotIn(value, self._links())
+
+    def test_a_form_link_goes_through_when_not_required(self):
+        """The same link goes through when the org requires nothing."""
+        value = f"xform {self.org_form.pk} linked"
+        self._require([])
+
+        response = self._link(value)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn(value, self._links())
+
+    def test_a_data_view_link_is_refused_when_the_linked_org_requires_it(self):
+        """A data view link serves its org form's data."""
+        value = f"dataview {self._org_data_view().pk} linked"
+        self._require([GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._link(value))
+        self.assertNotIn(value, self._links())
+
+    def test_a_data_view_link_goes_through_when_not_required(self):
+        """The same data view link goes through when the org requires
+        nothing."""
+        value = f"dataview {self._org_data_view().pk} linked"
+        self._require([])
+
+        response = self._link(value)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn(value, self._links())
+
+
+@gating(GATE_PUBLISH_DATA)
 class TestMetaDataOwners(OrgWiringTestCase):
     """A public link on a form, a project or a submission."""
 
