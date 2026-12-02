@@ -217,8 +217,8 @@ class TestOrgMemberDemotion(AdminRemovalTestCase):
 
 @gating(GATE_REMOVE_ORG_ADMIN)
 class TestOrgDeletion(AdminRemovalTestCase):
-    def _delete_org(self):
-        view = OrganizationProfileViewSet.as_view({"delete": "destroy"})
+    def _delete_org(self, viewset=OrganizationProfileViewSet):
+        view = viewset.as_view({"delete": "destroy"})
         request = self.factory.delete("/", **self.extra)
         return view(request, user=self.organization.user.username)
 
@@ -237,6 +237,17 @@ class TestOrgDeletion(AdminRemovalTestCase):
         self._require([])
 
         self.assertEqual(self._delete_org().status_code, 204)
+        self.assertFalse(self._org_exists())
+
+    def test_deleting_the_org_on_v2_is_refused_when_it_requires_anything(self):
+        """``/api/v2/orgs/{org}`` inherits the gated deletion from v1."""
+        self._require(UNRELATED)
+
+        self.assert_enrol_required(self._delete_org(OrganizationProfileViewSetV2))
+        self.assertTrue(self._org_exists())
+        self._require([])
+        response = self._delete_org(OrganizationProfileViewSetV2)
+        self.assertEqual(response.status_code, 204)
         self.assertFalse(self._org_exists())
 
     def _delete_profile(self):

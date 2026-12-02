@@ -396,7 +396,8 @@ Audience                       Action
                                team on ``/api/v1/teams/{pk}``; a change to the
                                ``username`` of an organisation on
                                ``/api/v1/profiles/{org}``; the deletion of the
-                               organisation on ``/api/v1/orgs/{org}`` or
+                               organisation on ``/api/v1/orgs/{org}``,
+                               ``/api/v2/orgs/{org}`` or
                                ``/api/v1/profiles/{org}``
 =============================  ====================================================
 
