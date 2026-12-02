@@ -26,7 +26,7 @@ from onadata.apps.logger.import_tools import django_file
 from onadata.apps.logger.models import Instance, InstanceHistory
 from onadata.apps.logger.models.kms import KMSKey
 from onadata.apps.logger.models.survey_type import SurveyType
-from onadata.apps.logger.models.xform import XForm
+from onadata.apps.logger.models.xform import XForm, XLSFormError
 from onadata.apps.logger.models.xform_version import XFormVersion
 from onadata.apps.logger.xform_instance_parser import AttachmentNameError
 from onadata.apps.main.tests.test_base import TestBase
@@ -1685,6 +1685,50 @@ class PublishXmlFormReplaceTestCase(TestBase):
                 xform_id=xform_id, version=xform.version
             ).exists()
         )
+
+    def _managed_encrypted_form_with_a_submission(self):
+        dd = self._publish()
+        xform = XForm.objects.get(pk=dd.pk)
+        self.assertFalse(xform.xls)
+        # Encrypting needs the json as a dict, as migration 0031 left it.
+        xform.json = xform.json_dict()
+        xform.public_key = "fake-public-key"
+        xform.is_managed = True
+        xform.save()
+        # A save puts the stored key back only while there are no submissions.
+        XForm.objects.filter(pk=xform.pk).update(num_of_submissions=1)
+        xform.refresh_from_db()
+        self.assertTrue(xform.encrypted)
+        self.assertIn("base64RsaPublicKey", xform.xml)
+        self.assertEqual(xform.num_of_submissions, 1)
+        return xform
+
+    def test_xml_without_a_key_cannot_replace_an_encrypted_form(self):
+        """The replacement would turn encryption off, so it is refused and
+        the form is left as it was."""
+        xform = self._managed_encrypted_form_with_a_submission()
+        version = xform.version
+
+        with self.assertRaisesMessage(XLSFormError, "encryption setting"):
+            self._publish(id_string=xform.id_string)
+
+        xform.refresh_from_db()
+        self.assertTrue(xform.encrypted)
+        self.assertEqual(xform.version, version)
+        self.assertIn("base64RsaPublicKey", xform.xml)
+
+    def test_xml_with_a_key_replaces_an_encrypted_form(self):
+        """An XML form that carries a public key keeps the form encrypted."""
+        xform = self._managed_encrypted_form_with_a_submission()
+        version = xform.version
+        xml_file = ContentFile(xform.xml.encode(), name="transportation.xml")
+
+        publish_xml_form(xml_file, self.user, self.project, xform.id_string)
+
+        xform.refresh_from_db()
+        self.assertNotEqual(xform.version, version)
+        self.assertTrue(xform.encrypted)
+        self.assertIn("base64RsaPublicKey", xform.xml)
 
 
 class PublishXLSFormTestCase(TestBase):

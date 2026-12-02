@@ -6438,6 +6438,53 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                 ).exists()
             )
 
+    def test_xml_without_a_key_cannot_replace_a_managed_xml_form(self):
+        """The replacement would turn encryption off, so it gets a 400 that
+        names the encryption setting and the form stays encrypted."""
+        path = os.path.join(
+            settings.PROJECT_ROOT,
+            "apps",
+            "main",
+            "tests",
+            "fixtures",
+            "transportation",
+            "transportation.xml",
+        )
+        with HTTMock(enketo_mock):
+            with open(path, "rb") as xml_file:
+                request = self.factory.post(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = XFormViewSet.as_view({"post": "create"})(request)
+            self.assertEqual(response.status_code, 201, response.data)
+            xform = XForm.objects.get(pk=response.data["formid"])
+            self.assertFalse(xform.xls)
+            # Encrypting needs the json as a dict, as migration 0031 left it.
+            xform.json = xform.json_dict()
+            xform.public_key = "fake-public-key"
+            xform.is_managed = True
+            xform.save()
+            # A save puts the stored key back only while there are no
+            # submissions.
+            XForm.objects.filter(pk=xform.pk).update(num_of_submissions=1)
+            xform.refresh_from_db()
+            self.assertTrue(xform.encrypted)
+            version = xform.version
+
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = XFormViewSet.as_view({"patch": "partial_update"})(
+                    request, pk=xform.pk
+                )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("encryption setting", response.data["text"])
+        xform.refresh_from_db()
+        self.assertTrue(xform.encrypted)
+        self.assertEqual(xform.version, version)
+
 
 class ExportAsyncTestCase(XFormViewSetBaseTestCase):
     """Tests for exporting form data asynchronously"""

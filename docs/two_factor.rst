@@ -377,7 +377,9 @@ Audience                       Action
                                to any of its fields except its name
 ``form-require-auth``          ``require_auth`` turned off on ``/api/v1/forms/{pk}``
 ``disable-form-encryption``    the encryption of a form turned off with
-                               ``enable_kms_encryption`` on ``/api/v1/forms/{pk}``
+                               ``enable_kms_encryption`` on ``/api/v1/forms/{pk}``.
+                               A replacement of an encrypted form with an XML
+                               form that has no public key gets **400**.
 =============================  ====================================================
 
 The meta permissions of a form can turn an editor, data-entry or read-only
