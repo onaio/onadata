@@ -56,6 +56,14 @@ class TestRequiringOrganization(OrgHarness):
             requiring_organization((self.org_user.pk,), "publish-data"), "denoinc"
         )
 
+    def test_refuses_an_owner_that_is_not_a_user_or_its_key(self):
+        """An organisation's profile id is not its user id."""
+        self._require(["publish-data"])
+
+        for owner in (self.organization, str(self.org_user.pk), True):
+            with self.subTest(owner=owner), self.assertRaises(TypeError):
+                requiring_organization((owner,), "publish-data")
+
     def test_looks_up_every_owner_in_one_query(self):
         self._require(["publish-data"])
         owners = (self.person, self.org_user, self.user.pk, None)

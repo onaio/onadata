@@ -4,15 +4,29 @@ two-factor for it."""
 
 from collections.abc import Mapping
 
+from django.contrib.auth import get_user_model
 from django.db import DEFAULT_DB_ALIAS
 
 from onadata.libs.stepup.capabilities import onadata_manages_second_factor
 from onadata.libs.stepup.policy import ORG_SCOPED_ACTIONS, requires_two_factor
 
 
+def _owner_id(owner):
+    """The primary key of ``owner``, a User or its primary key, or None.
+
+    Anything else raises ``TypeError``. Read as a user id, the id of another
+    model, such as an ``OrganizationProfile``, would match no organisation and
+    let the request through."""
+    if owner is None or isinstance(owner, get_user_model()):
+        return getattr(owner, "pk", None)
+    if isinstance(owner, int) and not isinstance(owner, bool):
+        return owner
+    raise TypeError(f"An owner is a User or its primary key, not {type(owner)!r}.")
+
+
 def _owner_ids(owners) -> frozenset:
     """The primary keys of ``owners``, User accounts or their primary keys."""
-    ids = (getattr(owner, "pk", owner) for owner in owners)
+    ids = (_owner_id(owner) for owner in owners)
     return frozenset(owner_id for owner_id in ids if owner_id is not None)
 
 
