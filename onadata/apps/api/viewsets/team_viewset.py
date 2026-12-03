@@ -362,8 +362,7 @@ class TeamViewSet(
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         with gated_section():
-            if remove:
-                self.object = locked_for_gates(self.object)
+            self.object = locked_for_gates(self.object)
             lock_project_shares_for_gates(serializer.validated_data["project"].pk)
             refusal = (
                 self._owner_removal_refusal(request, self.object)

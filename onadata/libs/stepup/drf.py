@@ -108,7 +108,7 @@ def locked_form_for_gates(xform):
 
 def lock_project_shares_for_gates(project_pk):
     """``lock_project_shares`` where the deployment gates any action. Take it
-    first in the gated section of a share.
+    first in the gated section of a share, after the team row in a team share.
 
     A gate waives a share when the target already holds the role. A downgrade
     or removal that holds the same lock cannot then commit between that check

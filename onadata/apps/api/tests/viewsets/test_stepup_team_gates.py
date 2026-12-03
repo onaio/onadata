@@ -222,6 +222,31 @@ class TestTeamShareGate(TeamGateTestCase):
         self.assertIsNotNone(lock)
         self.assertLess(lock, checks[0])
 
+    def test_the_share_locks_the_team_before_the_project_shares(self):
+        """A removal locks the team row, then waits for the project shares
+        lock. A share that took them in the other order could deadlock with
+        it. Depends on ``locked_for_gates`` before
+        ``lock_project_shares_for_gates`` in ``TeamViewSet.share``."""
+        self.assertEqual(self._share("manager").status_code, 401)
+        self._give_the_team("manager")
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._share("manager")
+
+        self.assertEqual(response.status_code, 204)
+        team_lock = next(
+            (
+                index
+                for index, query in enumerate(queries.captured_queries)
+                if 'FROM "api_team"' in query["sql"] and "FOR UPDATE" in query["sql"]
+            ),
+            None,
+        )
+        shares_lock = project_shares_lock(queries, self.project.pk)
+        self.assertIsNotNone(team_lock)
+        self.assertIsNotNone(shares_lock)
+        self.assertLess(team_lock, shares_lock)
+
     def test_removing_the_team_takes_the_project_shares_lock(self):
         """A check that waits for it then sees the team removed. Depends on
         ``lock_project_shares_for_gates`` in ``TeamViewSet.share``, which runs
