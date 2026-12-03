@@ -6,6 +6,7 @@ when a gate needs the owners.
 """
 
 from django.db import DEFAULT_DB_ALIAS
+from django.db.models import Q
 
 from onadata.apps.logger.models import (
     DataView,
@@ -37,7 +38,7 @@ def form_owners(xform):
 def _merged_source_owners(merged_pk):
     """The accounts owning each source form, and its project, of the merged
     dataset ``merged_pk``, deleted ones too. Reads the primary, as
-    :func:`private_dataview_owners` does."""
+    :func:`source_forms` does."""
     for user_id, organization_id in (
         MergedXForm.objects.using(DEFAULT_DB_ALIAS)
         .filter(pk=merged_pk)
@@ -59,7 +60,10 @@ def linked_dataset_owners(pk, dataview=False):
     ``pk`` whose data a linked-dataset media row serves.
 
     Reads the primary, as the requirement lookup does."""
-    if not str(pk).isdigit():
+    # Parse as the metadata serializer and the media download do.
+    try:
+        pk = int(pk)
+    except (TypeError, ValueError):
         return
     if dataview:
         found = (
@@ -82,29 +86,61 @@ def linked_dataset_owners(pk, dataview=False):
         yield from form_owners(found)
 
 
+def _form_and_project_owners(xforms):
+    """The account owning each of ``xforms``, a queryset of forms, and the
+    account owning its project."""
+    for user_id, organization_id in (
+        xforms.order_by().values_list("user_id", "project__organization_id").distinct()
+    ):
+        yield user_id
+        yield organization_id
+
+
+def source_forms(project, merged_datasets=True):
+    """The active forms that an active dataview in ``project`` reads and, with
+    ``merged_datasets``, that an active merged dataset in ``project`` reads.
+
+    Each can be in another project. A dataview over a merged dataset reads the
+    active source forms of that dataset.
+
+    Reads the primary, as the requirement lookup does. A lagging replica can
+    miss a dataview that already exists."""
+    dataview_forms = (
+        DataView.objects.using(DEFAULT_DB_ALIAS)
+        .filter(project=project, deleted_at__isnull=True)
+        .values("xform_id")
+    )
+    merged = Q(pk__in=dataview_forms)
+    if merged_datasets:
+        merged |= Q(project=project)
+    merged_sources = (
+        MergedXForm.objects.using(DEFAULT_DB_ALIAS)
+        .filter(merged, deleted_at__isnull=True, xforms__isnull=False)
+        .values("xforms")
+    )
+    return XForm.objects.using(DEFAULT_DB_ALIAS).filter(
+        Q(pk__in=dataview_forms) | Q(pk__in=merged_sources),
+        deleted_at__isnull=True,
+    )
+
+
+def source_form_owners(project):
+    """The accounts owning each form of :func:`source_forms`, and its project.
+
+    A transfer moves the dataviews and merged datasets of ``project``, and they
+    keep reading those forms."""
+    yield from _form_and_project_owners(source_forms(project))
+
+
 def private_dataview_owners(project):
     """The accounts owning each form, and its project, that an active dataview
     in ``project`` reads and whose data is not public.
 
     Anyone can read a dataview in a public project, so making ``project``
-    public publishes the rows of each such form.
-
-    Reads the primary, as the requirement lookup does. A lagging replica can
-    miss a dataview that already exists."""
-    for user_id, organization_id in (
-        DataView.objects.using(DEFAULT_DB_ALIAS)
-        .filter(
-            project=project,
-            deleted_at__isnull=True,
-            xform__deleted_at__isnull=True,
-            xform__shared_data=False,
-        )
-        .order_by()
-        .values_list("xform__user_id", "xform__project__organization_id")
-        .distinct()
-    ):
-        yield user_id
-        yield organization_id
+    public publishes the rows of each such form."""
+    yield from _form_and_project_owners(
+        source_forms(project, merged_datasets=False).filter(shared_data=False)
+    )
 
 
 def private_merged_source_owners(project):
@@ -113,7 +149,7 @@ def private_merged_source_owners(project):
 
     Saving ``project`` public makes each such merged dataset public, and a
     public merged dataset serves the submissions of its source forms. Reads
-    the primary, as :func:`private_dataview_owners` does."""
+    the primary, as :func:`source_forms` does."""
     for user_id, organization_id in (
         MergedXForm.objects.using(DEFAULT_DB_ALIAS)
         .filter(

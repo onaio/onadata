@@ -522,7 +522,11 @@ and the owner of the project of that form. A dataview in a public project shows 
 all users. A dataview can read a form in a project of a different account.
 Thus, when a project becomes public, the gate also counts the owner of each
 form that a dataview in the project reads, and the owner of the project of
-that form. This applies only to a form whose data is not public. A team
+that form. This applies only to a form whose data is not public. A dataview
+over a merged dataset reads the source forms of that dataset, so those forms
+count too. A transfer moves the dataviews and merged datasets of the project.
+Thus, a transfer also counts the owner of each form that they read, and the
+owner of the project of that form, also if its data is public. A team
 change counts the owners of each project and form that the team owns or
 manages. This applies if a user joins a team, if a team moves, or if a team
 gets new members. The roles of the team go with it. A share with a team does

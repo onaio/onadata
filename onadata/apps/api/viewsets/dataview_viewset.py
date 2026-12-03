@@ -3,6 +3,7 @@
 
 import json
 
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.http import Http404, HttpResponseBadRequest
 from django.utils.translation import gettext as _
@@ -10,7 +11,7 @@ from django.utils.translation import gettext as _
 from celery.result import AsyncResult
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ParseError
+from rest_framework.exceptions import ParseError, ValidationError
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.settings import api_settings
@@ -32,8 +33,9 @@ from onadata.libs.serializers.dataview_serializer import DataViewSerializer
 from onadata.libs.serializers.geojson_serializer import GeoJsonSerializer
 from onadata.libs.serializers.xform_serializer import XFormSerializer
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import lock_projects, locked_for_gates
 from onadata.libs.stepup.owners import form_owners, project_owners
-from onadata.libs.stepup.policy import GATE_PUBLISH_DATA
+from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, gated_actions
 from onadata.libs.utils import common_tags
 from onadata.libs.utils.api_export_tools import (
     custom_response_handler,
@@ -88,6 +90,19 @@ def _dataview_owners(dataview, validated_data):
     yield from form_owners(
         validated_data.get("xform", getattr(dataview, "xform", None))
     )
+
+
+def _with_locked_project(dataview, validated_data):
+    """``validated_data`` with the project that the dataview is in once the
+    write is applied, read again from its locked row where the deployment
+    gates any action. Call it in a transaction.
+
+    A concurrent project update can make that project public. The lock makes
+    the two writes run one at a time, so the gate sees the current value."""
+    project = validated_data.get("project", getattr(dataview, "project", None))
+    if project is None:
+        return validated_data
+    return {**validated_data, "project": locked_for_gates(project)}
 
 
 def _publishes_data(dataview, validated_data):
@@ -185,6 +200,7 @@ class DataViewViewSet(
         return context
 
     def _publish_refusal(self, request, dataview, validated_data):
+        validated_data = _with_locked_project(dataview, validated_data)
         if _publishes_data(dataview, validated_data):
             return self.check_step_up(
                 request,
@@ -194,9 +210,29 @@ class DataViewViewSet(
         return None
 
     def create(self, request, *args, **kwargs):
-        return self.gated_create(
-            request, lambda data: self._publish_refusal(request, None, data)
-        )
+        with transaction.atomic():
+            return self.gated_create(
+                request, lambda data: self._publish_refusal(request, None, data)
+            )
+
+    def _project_named_in(self, request):
+        """The pk of the project that ``request`` moves the dataview to, or
+        None when it names none or an invalid one, which validation refuses."""
+        data = request.data if isinstance(request.data, dict) else {}
+        if "project" not in data:
+            return None
+        field = self.get_serializer().fields["project"]
+        try:
+            return field.to_internal_value(data["project"]).pk
+        except ValidationError:
+            return None
+
+    def _locked_for_update(self, request, instance):
+        """The dataview, locked after its project and the project it moves to,
+        in the order of ``lock_projects``."""
+        if gated_actions():
+            lock_projects(instance.project_id, self._project_named_in(request))
+        return locked_for_gates(instance)
 
     def update(self, request, *args, **kwargs):
         return self.gated_update(

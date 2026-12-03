@@ -11,8 +11,11 @@ request goes through because the organisation does not require the action.
 
 import json
 import os
+import re
 
 from django.conf import settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from onadata.apps.api.models.organization_profile import OrganizationProfile
@@ -48,6 +51,7 @@ from onadata.libs.stepup.policy import (
     GATE_REQUIRE_AUTH,
     GATE_SHARE_FORM_ADMIN,
     GATE_TRANSFER_PROJECT,
+    gated_actions,
 )
 from onadata.libs.test_utils.stepup import (
     gating,
@@ -109,8 +113,10 @@ class OrgWiringTestCase(OrgTwoFactorTestCase):
         return self.xform
 
 
-@gating(GATE_PUBLISH_DATA)
-class TestDataViewOwners(OrgWiringTestCase):
+class DataViewWriteTestCase(OrgWiringTestCase):
+    """``self.org_form`` is a private form of ``denoinc``. ``denoinc`` also owns
+    ``self.public_project``, which is public."""
+
     def setUp(self):
         super().setUp()
         self._publish_xls_form_to_project(xlsform_path=TUTORIAL)
@@ -149,6 +155,9 @@ class TestDataViewOwners(OrgWiringTestCase):
             columns=["name"],
         )
 
+
+@gating(GATE_PUBLISH_DATA)
+class TestDataViewOwners(DataViewWriteTestCase):
     def test_creating_a_public_dataview_is_refused_when_the_org_requires_it(self):
         """Creating a public dataview is refused when the org requires it."""
         self._require([GATE_PUBLISH_DATA])
@@ -200,6 +209,82 @@ class TestDataViewOwners(OrgWiringTestCase):
         response = self._create(self.public_project, personal_form)
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(DataView.objects.get().xform, personal_form)
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestDataViewWriteLocksTheProject(DataViewWriteTestCase):
+    """A concurrent update can make the destination project public between the
+    gate and the save. The write locks the project row and reads ``shared``
+    from it before the gate. The lock stays until the save ends."""
+
+    def _statements(self, write, status_code):
+        self.assertTrue(gated_actions())
+        with CaptureQueriesContext(connection) as queries:
+            response = write()
+
+        self.assertEqual(response.status_code, status_code, response.data)
+        return [query["sql"] for query in queries.captured_queries]
+
+    @staticmethod
+    def _project_locks(statements, project):
+        return [
+            index
+            for index, sql in enumerate(statements)
+            if sql.startswith("SELECT")
+            and sql.endswith("FOR UPDATE")
+            and 'FROM "logger_project"' in sql
+            and re.search(rf'"logger_project"\."id" = {project.pk}\b', sql)
+        ]
+
+    def _assert_read_locked_before(self, statements, project, write):
+        """``project`` is locked, and ``shared`` read from its locked row,
+        before the first statement that starts with ``write``."""
+        writes = [i for i, sql in enumerate(statements) if sql.startswith(write)]
+        reads = [
+            index
+            for index in self._project_locks(statements, project)
+            if '"logger_project"."shared"' in statements[index]
+        ]
+        self.assertTrue(writes, statements)
+        self.assertTrue(reads, statements)
+        self.assertLess(reads[0], writes[0])
+
+    def test_a_create_locks_the_project_before_the_insert(self):
+        """The destination is the only project."""
+        self._require([])
+
+        statements = self._statements(lambda: self._create(self.public_project), 201)
+
+        self.assertEqual(DataView.objects.get().project, self.public_project)
+        self._assert_read_locked_before(
+            statements, self.public_project, 'INSERT INTO "logger_dataview"'
+        )
+
+    def test_a_move_locks_both_projects_in_order_before_the_update(self):
+        """The data view is locked after both projects. ``xform`` locks its
+        projects in the same order, so the two cannot deadlock."""
+        dataview = self._private_dataview()
+        self.assertLess(self.org_project.pk, self.public_project.pk)
+        self._require([])
+
+        statements = self._statements(
+            lambda: self._move(dataview, self.public_project), 200
+        )
+
+        dataview.refresh_from_db()
+        self.assertEqual(dataview.project, self.public_project)
+        update = 'UPDATE "logger_dataview"'
+        self._assert_read_locked_before(statements, self.public_project, update)
+        old = self._project_locks(statements, self.org_project)
+        new = self._project_locks(statements, self.public_project)
+        dataview_locks = [
+            index
+            for index, sql in enumerate(statements)
+            if sql.endswith("FOR UPDATE") and 'FROM "logger_dataview"' in sql
+        ]
+        self.assertTrue(old and new and dataview_locks, statements)
+        self.assertLess(old[0], new[0])
+        self.assertLess(new[0], dataview_locks[0])
 
 
 @gating(GATE_TRANSFER_PROJECT)
@@ -511,6 +596,19 @@ class TestLinkedDatasetOwners(OrgWiringTestCase):
 
         response = self._link(value)
 
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn(value, self._links())
+
+    def test_a_form_link_with_a_signed_key_is_refused_when_the_org_requires_it(self):
+        """The serializer and the media download read the key with ``int()``,
+        which takes a sign."""
+        value = f"xform +{self.org_form.pk} linked"
+        self._require([GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._link(value))
+        self.assertNotIn(value, self._links())
+        self._require([])
+        response = self._link(value)
         self.assertEqual(response.status_code, 201, response.data)
         self.assertIn(value, self._links())
 

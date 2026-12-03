@@ -26,6 +26,7 @@ from onadata.libs.stepup.owners import (
     new_role_owners,
     private_dataview_owners,
     private_merged_source_owners,
+    source_form_owners,
     team_owners,
 )
 from onadata.libs.test_utils.lagging_replica import lagging_replica
@@ -169,6 +170,16 @@ class TestLinkedDatasetOwners(TestBase):
             set(linked_dataset_owners(str(self.dataview.pk), dataview=True)),
             self.owners,
         )
+
+    def test_a_key_with_a_sign_counts_its_owners(self):
+        """The media download reads the key with ``int()``, which takes a
+        sign."""
+        for pk, dataview in ((self.xform.pk, False), (self.dataview.pk, True)):
+            with self.subTest(dataview=dataview):
+                self.assertEqual(
+                    set(linked_dataset_owners(f"+{pk}", dataview=dataview)),
+                    self.owners,
+                )
 
     def test_a_link_to_nothing_counts_nobody(self):
         """A key that is not a number, or names no row, counts nobody."""
@@ -341,6 +352,104 @@ class TestPrivateMergedSourceOwners(MergedDatasetTestCase):
             self.assertTrue(MergedXForm.objects.get(pk=self.merged.pk).shared)
 
             owners = self._owners()
+
+        self.assertIn(self.org_user.pk, owners)
+
+
+class TestDataviewOverAMergedDataset(MergedDatasetTestCase):
+    """A dataview in ``self.view_project`` reads ``self.merged``, which is in
+    another project. The dataview reads the rows of the active source forms."""
+
+    def setUp(self):
+        super().setUp()
+        self.view_project = Project.objects.create(
+            name="view project", organization=self.user, created_by=self.user
+        )
+        self.assertNotEqual(self.view_project, self.merged.project)
+        self.dataview = DataView.objects.create(
+            name="filtered",
+            xform=self.merged,
+            project=self.view_project,
+            columns=["fruit"],
+        )
+
+    def test_publishing_counts_the_project_owner_of_a_private_source(self):
+        """``denoinc`` owns only the project of a source form."""
+        owners = set(private_dataview_owners(self.view_project))
+
+        self.assertIn(self.org_user.pk, owners)
+
+    def test_publishing_skips_a_public_or_deleted_source(self):
+        """Its rows are public already, or no dataview reads them."""
+        self.assertIn(self.org_user.pk, set(private_dataview_owners(self.view_project)))
+        for field, value in (("shared_data", True), ("deleted_at", timezone.now())):
+            with self.subTest(field=field):
+                source = XForm.objects.filter(pk=self.sources[1].pk)
+                source.update(**{field: value})
+
+                owners = set(private_dataview_owners(self.view_project))
+
+                self.assertNotIn(self.org_user.pk, owners)
+                source.update(shared_data=False, deleted_at=None)
+
+
+class TestSourceFormOwners(MergedDatasetTestCase):
+    """The forms that a dataview or merged dataset in a project reads go with
+    it on a transfer."""
+
+    def test_counts_the_sources_of_a_merged_dataset_in_the_project(self):
+        """A public source counts too: the transfer does not publish it."""
+        XForm.objects.filter(pk=self.sources[1].pk).update(shared_data=True)
+
+        self.assertIn(self.org_user.pk, set(source_form_owners(self.project)))
+
+    def test_counts_the_form_a_dataview_reads(self):
+        """The form of a dataview can be in another project."""
+        view_project = Project.objects.create(
+            name="view project", organization=self.user, created_by=self.user
+        )
+        self.assertEqual(set(source_form_owners(view_project)), set())
+        DataView.objects.create(
+            name="filtered",
+            xform=self.sources[1],
+            project=view_project,
+            columns=["fruit"],
+        )
+
+        self.assertEqual(
+            set(source_form_owners(view_project)), {self.user.pk, self.org_user.pk}
+        )
+
+    def test_a_deleted_merged_dataset_or_source_counts_nobody(self):
+        """Neither serves submissions."""
+        self.assertIn(self.org_user.pk, set(source_form_owners(self.project)))
+        for model, obj in ((MergedXForm, self.merged), (XForm, self.sources[1])):
+            with self.subTest(model=model.__name__):
+                model.objects.filter(pk=obj.pk).update(deleted_at=timezone.now())
+
+                self.assertNotIn(
+                    self.org_user.pk, set(source_form_owners(self.project))
+                )
+
+                model.objects.filter(pk=obj.pk).update(deleted_at=None)
+
+    def test_reads_the_primary(self):
+        """A replica that lags misses a dataview that already exists.
+        ``TestBase`` is a TransactionTestCase, as ``lagging_replica`` needs."""
+        view_project = Project.objects.create(
+            name="view project", organization=self.user, created_by=self.user
+        )
+
+        with lagging_replica():
+            DataView.objects.create(
+                name="filtered",
+                xform=self.sources[1],
+                project=view_project,
+                columns=["fruit"],
+            )
+            self.assertFalse(DataView.objects.filter(project=view_project).exists())
+
+            owners = set(source_form_owners(view_project))
 
         self.assertIn(self.org_user.pk, owners)
 

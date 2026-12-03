@@ -26,9 +26,10 @@ from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
 )
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
-from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
+from onadata.apps.api.viewsets.project_viewset import ProjectViewSet, _publish_owners
 from onadata.apps.logger.models import DataView, MergedXForm, XForm
 from onadata.apps.main.models import MetaData
+from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import EditorRole, ManagerRole
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
@@ -38,6 +39,7 @@ from onadata.libs.stepup.policy import (
     GATE_TRANSFER_PROJECT,
 )
 from onadata.libs.stepup.sharing import reapplying_appoints_admins
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_OWNER,
     gating,
@@ -318,19 +320,23 @@ class TestPublicProjectDataViewOwners(DataViewOwnersTestCase):
 
 @gating(GATE_TRANSFER_PROJECT)
 class TestTransferDataViewOwners(DataViewOwnersTestCase):
-    """A transfer leaves the dataview's source form in its own project, so
-    ``otherinc`` has no say in it, even when the same save makes the project
-    public."""
+    """The dataview goes with the project, and keeps reading ``otherinc``'s
+    form. The new owner's project permissions let its readers read the
+    dataview, so ``otherinc`` counts for the transfer."""
 
     def _transfer_and_publish(self):
         return self._patch({"owner": _url("users", self.user.username), "public": True})
 
-    def test_the_source_org_does_not_count_for_a_transfer(self):
-        """``otherinc`` requires a factor to transfer its own projects."""
+    def test_the_source_org_counts_for_a_transfer(self):
+        """``otherinc`` requiring the transfer refuses it."""
         self._require_of(self.other, [GATE_TRANSFER_PROJECT])
 
+        self.assert_enrol_required(self._transfer_and_publish())
+        self.org_project.refresh_from_db()
+        self.assert_org_owns(self.org_project.organization)
+        self.assertFalse(self.org_project.shared)
+        self._require_of(self.other, [])
         response = self._transfer_and_publish()
-
         self.assertEqual(response.status_code, 200, response.data)
         self.org_project.refresh_from_db()
         self.assertEqual(self.org_project.organization, self.user)
@@ -346,12 +352,10 @@ class TestTransferDataViewOwners(DataViewOwnersTestCase):
         self.assertFalse(self.org_project.shared)
 
 
-@gating(GATE_PUBLISH_DATA)
-class TestPublicProjectMergedDatasetOwners(OrgWiringTestCase):
-    """A private merged dataset in ``self.org_project`` reads private forms in
-    a project that ``otherinc`` owns. Saving the project public makes the
-    merged dataset public, and it serves those forms' submissions. ``denoinc``
-    requires nothing, so only ``otherinc`` can refuse."""
+class MergedSourcesTestCase(OrgWiringTestCase):
+    """``self.sources`` are private forms of ``self.user`` in a project that
+    ``otherinc`` owns. ``denoinc`` requires nothing, so only ``otherinc`` can
+    refuse."""
 
     def setUp(self):
         super().setUp()
@@ -360,33 +364,51 @@ class TestPublicProjectMergedDatasetOwners(OrgWiringTestCase):
             {"name": "other project", "owner": _url("users", self.other.user.username)}
         )
         other_project = self.project
-        sources = [
+        self.sources = [
             self._publish_markdown(MD, self.user, project=other_project, id_string=name)
             for name in ("a", "b")
         ]
-        for xform in sources:
+        for xform in self.sources:
             self.assert_org_owns(xform.project.organization, self.other)
             self.assertFalse(xform.shared_data)
         self._require([])
-        self.merged = self._merge(sources)
-        self.assertFalse(self.merged.shared)
         self.assertFalse(self.org_project.shared)
 
-    def _merge(self, xforms):
+    def _merge(self, project):
         view = MergedXFormViewSet.as_view({"post": "create"})
         data = {
-            "xforms": [_url("forms", xform.pk) for xform in xforms],
+            "xforms": [_url("forms", xform.pk) for xform in self.sources],
             "name": "Merged Dataset",
-            "project": _url("projects", self.org_project.pk),
+            "project": _url("projects", project.pk),
         }
         response = view(self.factory.post("/", data=data, **self.extra))
         self.assertEqual(response.status_code, 201, response.data)
-        return MergedXForm.objects.get(pk=response.data["id"])
+        merged = MergedXForm.objects.get(pk=response.data["id"])
+        self.assertFalse(merged.shared)
+        return merged
+
+    def _patch(self, data):
+        view = ProjectViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch("/", data=data, **self.extra)
+        return view(request, pk=self.org_project.pk)
 
     def _make_public(self):
-        view = ProjectViewSet.as_view({"patch": "partial_update"})
-        request = self.factory.patch("/", data={"public": True}, **self.extra)
-        return view(request, pk=self.org_project.pk)
+        return self._patch({"public": True})
+
+    def _project_is_public(self):
+        self.org_project.refresh_from_db()
+        return self.org_project.shared
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestPublicProjectMergedDatasetOwners(MergedSourcesTestCase):
+    """A private merged dataset in ``self.org_project`` reads the sources.
+    Saving the project public makes the merged dataset public, and it serves
+    the submissions of the sources."""
+
+    def setUp(self):
+        super().setUp()
+        self.merged = self._merge(self.org_project)
 
     def _merged_is_public(self):
         self.merged.refresh_from_db()
@@ -407,3 +429,89 @@ class TestPublicProjectMergedDatasetOwners(OrgWiringTestCase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(self._merged_is_public())
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestPublicProjectDataViewOnMergedDatasetOwners(MergedSourcesTestCase):
+    """A dataview in ``self.org_project`` reads a merged dataset in a personal
+    project. The dataview reads the rows of the sources, so making
+    ``self.org_project`` public publishes them."""
+
+    def setUp(self):
+        super().setUp()
+        self._project_create({"name": "personal"})
+        self.assertEqual(self.project.organization, self.user)
+        merged = self._merge(self.project)
+        DataView.objects.create(
+            name="filtered", xform=merged, project=self.org_project, columns=["fruit"]
+        )
+        self.assertFalse(MergedXForm.objects.filter(project=self.org_project).exists())
+
+    def test_publishing_is_refused_when_the_source_org_requires_it(self):
+        """``otherinc`` owns only the project of each source."""
+        self._require_of(self.other, [GATE_PUBLISH_DATA])
+
+        self.assert_enrol_required(self._make_public())
+        self.assertFalse(self._project_is_public())
+
+    def test_publishing_goes_through_when_the_source_org_does_not(self):
+        """The same save goes through once ``otherinc`` requires nothing."""
+        self._require_of(self.other, [])
+
+        response = self._make_public()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(self._project_is_public())
+
+
+@gating(GATE_TRANSFER_PROJECT)
+class TestTransferMergedDatasetOwners(MergedSourcesTestCase):
+    """A transfer moves the merged dataset in ``self.org_project`` and gives
+    the new owner's readers its sources' submissions."""
+
+    def setUp(self):
+        super().setUp()
+        self.merged = self._merge(self.org_project)
+
+    def _transfer(self):
+        return self._patch({"owner": _url("users", self.user.username)})
+
+    def test_a_transfer_is_refused_when_the_source_org_requires_it(self):
+        """``otherinc`` owns only the project of each source."""
+        self._require_of(self.other, [GATE_TRANSFER_PROJECT])
+
+        self.assert_enrol_required(self._transfer())
+        self.org_project.refresh_from_db()
+        self.assert_org_owns(self.org_project.organization)
+
+    def test_a_transfer_goes_through_when_the_source_org_does_not(self):
+        """The same transfer goes through once ``otherinc`` requires
+        nothing."""
+        self._require_of(self.other, [])
+
+        response = self._transfer()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.org_project.refresh_from_db()
+        self.assertEqual(self.org_project.organization, self.user)
+
+
+class TestPublishOwnersReadThePrimary(TestBase):
+    """The project save makes its private forms public on the primary.
+    ``TestBase`` is a TransactionTestCase, as ``lagging_replica`` needs."""
+
+    def test_a_form_the_replica_sees_as_public_counts(self):
+        """``bob`` owns a form in a project of ``self.user``."""
+        self._publish_transportation_form()
+        project = self.xform.project
+        bob = self._create_user("bob", "bob")
+        XForm.objects.filter(pk=self.xform.pk).update(user=bob, shared=True)
+        self.assertNotEqual(project.organization, bob)
+
+        with lagging_replica():
+            XForm.objects.filter(pk=self.xform.pk).update(shared=False)
+            self.assertTrue(XForm.objects.get(pk=self.xform.pk).shared)
+
+            owners = set(_publish_owners(project))
+
+        self.assertIn(bob.pk, owners)

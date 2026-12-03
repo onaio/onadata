@@ -8,7 +8,7 @@ from itertools import chain
 
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext as _
@@ -69,6 +69,7 @@ from onadata.libs.stepup.owners import (
     private_dataview_owners,
     private_merged_source_owners,
     project_owners,
+    source_form_owners,
 )
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
@@ -123,21 +124,27 @@ def _transfers(project, validated_data):
 
 
 def _transfer_owners(project, validated_data):
-    """The project's owner, the account a transfer moves it to, and the owners
-    of the forms it moves. A form can have an owner other than its
+    """The project's owner, the account a transfer moves it to, the owners of
+    the forms it moves, and the owners of the forms that its dataviews and
+    merged datasets read. A form can have an owner other than its
     project's."""
     yield from project_owners(project)
     yield validated_data["organization"]
     yield from form_user_ids(project.xform_set.filter(deleted_at__isnull=True))
+    yield from source_form_owners(project)
 
 
 def _publish_owners(project):
     """The project's owner and the owners of the data that saving it public
     publishes: its private forms, the private forms its dataviews read, and
     the private sources of its merged datasets. A dataview or merged dataset
-    in the project can read a form in another account's project."""
+    in the project can read a form in another account's project.
+
+    Each lookup reads the primary, where the save makes the forms public."""
     yield from project_owners(project)
-    yield from form_user_ids(project.xform_set.filter(shared=False))
+    yield from form_user_ids(
+        project.xform_set.using(DEFAULT_DB_ALIAS).filter(shared=False)
+    )
     yield from private_merged_source_owners(project)
     if not project.shared:
         yield from private_dataview_owners(project)
