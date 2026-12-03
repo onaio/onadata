@@ -10,6 +10,8 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 
+from multidb.pinning import use_master
+
 from onadata.apps.logger.models import (
     Entity,
     EntityHistory,
@@ -147,6 +149,7 @@ def soft_delete_entities_bulk(entity_qs: QuerySet[Entity], deleted_by=None) -> N
         entity.soft_delete(deleted_by)
 
 
+@use_master
 @transaction.atomic()
 def create_or_update_entity_from_instance(instance: Instance) -> None:
     """Create or Update Entity from Instance
