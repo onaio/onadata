@@ -4007,6 +4007,7 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             self.invitation.pk, "https://example.com/register"
         )
 
+    @override_settings(PROJECT_INVITATION_URL={"*": "https://example.com/register"})
     def test_the_email_is_queued_after_the_commit(self, mock_send_mail):
         """The task reads the email from the row, so it must not run before
         the update that changes the email commits."""
