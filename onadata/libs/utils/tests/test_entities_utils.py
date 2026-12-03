@@ -874,6 +874,24 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(self.entity.json["circumference_cm"], 300)
         self.assertEqual(self.entity.history.count(), 0)
 
+    def test_instance_edited_after_load(self):
+        """An Instance edited after it was loaded updates the Entity from the edit"""
+        xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        edited_xml = instance.xml.replace(
+            "<circumference>30</circumference>", "<circumference>32</circumference>"
+        )
+        Instance.objects.filter(pk=instance.pk).update(xml=edited_xml)
+
+        create_or_update_entity_from_instance(instance)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 32)
+        self.assertEqual(self.entity.history.get().xml, edited_xml)
+
     def test_instance_processed_twice_with_lagging_replica(self):
         """The Entity is updated once when the replica hasn't replayed the update"""
         xform = self._publish_entity_update_form(self.user, self.project)
