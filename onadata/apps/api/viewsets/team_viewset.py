@@ -2,14 +2,11 @@
 """
 The /teams API endpoint implementation.
 """
-from contextlib import nullcontext
 from itertools import chain
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
 from django.utils.translation import gettext as _
 
-from multidb.pinning import use_master
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -41,12 +38,11 @@ from onadata.libs.serializers.share_team_project_serializer import (
 )
 from onadata.libs.serializers.team_serializer import TeamSerializer
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import locked_for_gates
+from onadata.libs.stepup.drf import gated_section, locked_for_gates
 from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
-    gated_actions,
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
@@ -113,7 +109,6 @@ class TeamViewSet(
                 _("You must be an owner or manager of the organization.")
             )
 
-    @use_master
     def _join_refusal(self, request, team, user):
         """Joining a team hands the new member every role the team holds.
         Joining the Owners team makes someone an organisation owner. Joining
@@ -123,8 +118,7 @@ class TeamViewSet(
         The Owners team is both, and one grant covers it, under the first
         audience the deployment gates.
 
-        The check reads the primary, where ``_change_membership`` locks the
-        team."""
+        Call it in a gated section, after the team row is locked."""
         join_audiences = (GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
         if request.method != "POST" or not any(map(is_gated, join_audiences)):
             return None
@@ -196,7 +190,7 @@ class TeamViewSet(
 
         Where an action is gated, a rename locks the team row before it checks
         the members. A join holds the same lock, so it sees the stored name."""
-        with transaction.atomic() if gated_actions() else nullcontext():
+        with gated_section():
             team = locked_for_gates(team)
             refusal = self._join_refusal(request, team, user)
             if refusal is not None:

@@ -9,12 +9,18 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
+from multidb.pinning import (
+    pin_this_thread,
+    this_thread_is_pinned,
+    unpin_this_thread,
+    use_master,
+)
 from oidc.stepup_grants import issue_grant
 from rest_framework.parsers import JSONParser
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from onadata.libs.stepup.drf import RequiresStepUp, lock_projects
+from onadata.libs.stepup.drf import RequiresStepUp, gated_section, lock_projects
 from onadata.libs.test_utils.stepup import project_and_form_locks
 from onadata.libs.tests.stepup.test_challenge import (
     FEDERATED,
@@ -306,3 +312,39 @@ class TestLockProjects(TestCase):
             project_and_form_locks(queries),
             [("logger_project", 2), ("logger_project", 5)],
         )
+
+
+class TestGatedSection(TestCase):
+    """Tests for ``gated_section``. Each test starts unpinned."""
+
+    def setUp(self):
+        unpin_this_thread()
+        self.addCleanup(unpin_this_thread)
+
+    @override_settings(STEP_UP=GATED)
+    def test_a_use_master_inside_the_section_leaves_the_thread_unpinned(self):
+        """A section built on ``use_master`` would stay pinned here, since the
+        inner ``use_master`` overwrites its saved state."""
+        with gated_section():
+            self.assertTrue(this_thread_is_pinned())
+            with use_master:
+                pass
+            self.assertTrue(this_thread_is_pinned())
+
+        self.assertFalse(this_thread_is_pinned())
+
+    @override_settings(STEP_UP=GATED)
+    def test_a_pinned_thread_stays_pinned(self):
+        """The section leaves a pin it did not take."""
+        pin_this_thread()
+
+        with gated_section():
+            pass
+
+        self.assertTrue(this_thread_is_pinned())
+
+    @override_settings(STEP_UP={"MODE": "local", "ACTIONS": []})
+    def test_the_section_pins_nothing_where_nothing_is_gated(self):
+        """Without a gate there is no check to read the primary for."""
+        with gated_section():
+            self.assertFalse(this_thread_is_pinned())

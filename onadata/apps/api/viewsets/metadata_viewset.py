@@ -30,7 +30,7 @@ from onadata.libs.renderers.renderers import (
 from onadata.apps.api.tools import get_baseviewset_class
 from onadata.libs.data import strtobool
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import lock_projects, lock_row, locked
+from onadata.libs.stepup.drf import gated_section, lock_projects, lock_row, locked
 from onadata.libs.stepup.policy import (
     ADMIN_ROLE_NAMES,
     GATE_CHANGE_WEBHOOK,
@@ -262,7 +262,7 @@ class MetaDataViewSet(
     def destroy(self, request, *args, **kwargs):
         """A removed row can uncover another public link or TextIt row of the
         form."""
-        with transaction.atomic():
+        with transaction.atomic(), gated_section(atomic=False):
             instance = locked(self.get_object())
             _lock_parent(instance.content_object, instance.data_type)
             refusal = self.gated_change_refusal(

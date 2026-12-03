@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """Viewset mixin turning a policy decision into a step-up challenge."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 from django.db import transaction
 
+from multidb.pinning import pin_this_thread, this_thread_is_pinned, unpin_this_thread
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -21,6 +22,30 @@ from onadata.libs.stepup.gate import (
     refusal_reason,
 )
 from onadata.libs.stepup.policy import gated_actions
+
+
+@contextmanager
+def gated_section(atomic=True):
+    """Where the deployment gates any action, pin reads to the primary and,
+    with ``atomic``, open a transaction. Elsewhere, do nothing.
+
+    A gate locks rows on the primary, then checks them. A replica can lag
+    behind a change that the lock waited for, so the check reads the primary.
+
+    The section restores the pin itself. ``use_master`` keeps one saved state
+    per thread, so a ``use_master`` inside it would leave the thread pinned.
+    """
+    if not gated_actions():
+        yield
+        return
+    was_pinned = this_thread_is_pinned()
+    pin_this_thread()
+    try:
+        with transaction.atomic() if atomic else nullcontext():
+            yield
+    finally:
+        if not was_pinned:
+            unpin_this_thread()
 
 
 def locked(instance):
@@ -123,7 +148,7 @@ class RequiresStepUp:
 
     def _locked_for_update(self, request, instance):
         """``instance`` as ``locked_for_gates`` returns it. ``gated_update``
-        calls it in its transaction. An override can first lock other rows
+        calls it in its gated section. An override can first lock other rows
         that the update writes."""
         return locked_for_gates(instance)
 
@@ -131,15 +156,18 @@ class RequiresStepUp:
         """DRF's create with a gate between validating and writing.
 
         ``refusal_for(validated_data)`` returns None to proceed or a Response
-        to answer instead, as for ``gated_update``.
+        to answer instead, as for ``gated_update``. It runs in a gated section
+        with no transaction of its own. A ``refusal_for`` that locks rows needs
+        the caller to open one.
         """
         # pylint: disable=no-member
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        refusal = refusal_for(serializer.validated_data)
-        if refusal is not None:
-            return refusal
-        self.perform_create(serializer)
+        with gated_section(atomic=False):
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            refusal = refusal_for(serializer.validated_data)
+            if refusal is not None:
+                return refusal
+            self.perform_create(serializer)
         headers = self.get_success_headers(serializer.data)
         return Response(
             serializer.data, status=status.HTTP_201_CREATED, headers=headers
@@ -158,8 +186,7 @@ class RequiresStepUp:
         value that the gate did not see.
         """
         # pylint: disable=no-member
-        gating = bool(gated_actions())
-        with transaction.atomic() if gating else nullcontext():
+        with gated_section():
             instance = self._locked_for_update(request, self.get_object())
             serializer = self.get_serializer(
                 instance, data=request.data, partial=partial

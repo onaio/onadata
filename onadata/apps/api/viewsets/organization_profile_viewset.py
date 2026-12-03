@@ -11,7 +11,6 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils.module_loading import import_string
 
-from multidb.pinning import use_master
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -49,7 +48,7 @@ from onadata.libs.serializers.organization_serializer import (
     RotateOrganizationKeySerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import lock_rows
+from onadata.libs.stepup.drf import gated_section, lock_rows
 from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
@@ -161,7 +160,7 @@ class OrganizationProfileViewSet(
     @staticmethod
     def _lock_member_teams(organization):
         """Lock the members and Owners teams of ``organization`` where an action
-        is gated. Call it in a transaction, before the member check.
+        is gated. Call it in a gated section, before the member check.
 
         A team join locks its team row before it checks and writes too, so the
         two cannot deadlock. After the lock, the check reads the members that a
@@ -171,7 +170,6 @@ class OrganizationProfileViewSet(
             names = (f"{username}#{MEMBERS}", f"{username}#{Team.OWNER_TEAM_NAME}")
             lock_rows(Team, name__in=names)
 
-    @use_master
     def member_role_refusal(self, request, organization, validated_data):
         """Refuse a member change that appoints an admin without a grant.
 
@@ -185,8 +183,7 @@ class OrganizationProfileViewSet(
         grant. The shares are then marked ``repeat_only`` in
         ``validated_data``, as for a project share.
 
-        The check reads the primary. A replica can lag behind a change that
-        ``_lock_member_teams`` waited for."""
+        Call it in a gated section, after ``_lock_member_teams``."""
         username = validated_data.get("username")
         if validated_data.get("remove") or not username:
             return None
@@ -277,13 +274,14 @@ class OrganizationProfileViewSet(
         if not serializer.is_valid():
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        self._lock_member_teams(organization)
-        refusal = self.member_role_refusal(
-            request, organization, serializer.validated_data
-        )
-        if refusal is not None:
-            return refusal
-        serializer.save()
+        with gated_section():
+            self._lock_member_teams(organization)
+            refusal = self.member_role_refusal(
+                request, organization, serializer.validated_data
+            )
+            if refusal is not None:
+                return refusal
+            serializer.save()
 
         data = self.serializer_class(organization, context={"request": request}).data
         # pylint: disable=attribute-defined-outside-init

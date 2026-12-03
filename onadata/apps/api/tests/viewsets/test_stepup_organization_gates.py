@@ -11,8 +11,6 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
-from django_otp.plugins.otp_totp.models import TOTPDevice
-from multidb.pinning import use_master
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.models.organization_profile import (
@@ -20,10 +18,7 @@ from onadata.apps.api.models.organization_profile import (
     get_organization_members_team,
 )
 from onadata.apps.api.tasks import share_project_async
-from onadata.apps.api.tools import (
-    get_organization_members,
-    remove_user_from_organization,
-)
+from onadata.apps.api.tools import get_organization_members
 from onadata.apps.api.viewsets.organization_profile_viewset import (
     OrganizationProfileViewSet,
 )
@@ -31,7 +26,6 @@ from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
     OrganizationProfileViewSet as OrganizationProfileViewSetV2,
 )
 from onadata.apps.logger.models.kms import KMSKey
-from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.models.share_team_project import ShareTeamProject
 from onadata.libs.permissions import (
     EditorRole,
@@ -40,7 +34,6 @@ from onadata.libs.permissions import (
     ReadOnlyRole,
     get_team_project_default_permissions,
 )
-from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_OWNER,
     StepUpGateTestCase,
@@ -347,40 +340,6 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
-
-
-@gating("grant-org-admin")
-class TestMemberCheckReadsThePrimary(TestBase):
-    """The member check runs after the member teams are locked on the
-    primary, so it reads the primary too. A TransactionTestCase, as
-    ``lagging_replica`` needs."""
-
-    def setUp(self):
-        super().setUp()
-        TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
-        self.organization = self._create_organization("denoinc", "Dennis", self.user)
-        self.alice = self._create_user("alice", "alice", create_profile=True)
-        self._add_user_to_organization(self.organization, self.alice, OwnerRole.name)
-        self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
-
-    def test_an_owner_removed_on_the_primary_is_challenged(self):
-        """The replica still shows alice as an owner. Adding her back as an
-        owner appoints one, so the check must see her removed."""
-        request = self.factory.post("/")
-        request.user = self.user
-
-        with lagging_replica():
-            remove_user_from_organization(self.organization, self.alice)
-            self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
-            with use_master:
-                self.assertFalse(OwnerRole.user_has_role(self.alice, self.organization))
-            refusal = OrganizationProfileViewSet().member_role_refusal(
-                request, self.organization, {"username": "alice", "role": "owner"}
-            )
-
-        self.assertIsNotNone(refusal)
-        self.assertEqual(refusal.status_code, 401)
-        self.assertEqual(refusal.data["audience"], "grant-org-admin")
 
 
 @gating("share-team-admin")

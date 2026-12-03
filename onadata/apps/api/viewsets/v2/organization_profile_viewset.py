@@ -33,6 +33,7 @@ from onadata.libs.serializers.v2.organization_serializer import (
     OrganizationPrivateSerializer,
     OrganizationSerializer,
 )
+from onadata.libs.stepup.drf import gated_section
 from onadata.libs.utils.cache_tools import safe_cache_get, safe_cache_set
 
 # pylint: disable=invalid-name
@@ -158,13 +159,14 @@ class OrganizationProfileViewSet(OrganizationProfileViewSetV1):
         if request.method != "GET":
             serializer = self.get_serializer(data=request.data, context=context)
             serializer.is_valid(raise_exception=True)
-            self._lock_member_teams(organization)
-            refusal = self.member_role_refusal(
-                request, organization, serializer.validated_data
-            )
-            if refusal is not None:
-                return refusal
-            serializer.save()
+            with gated_section():
+                self._lock_member_teams(organization)
+                refusal = self.member_role_refusal(
+                    request, organization, serializer.validated_data
+                )
+                if refusal is not None:
+                    return refusal
+                serializer.save()
 
             if serializer.validated_data["remove"]:
                 return Response(status=status.HTTP_204_NO_CONTENT)
