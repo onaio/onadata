@@ -31,6 +31,7 @@ from onadata.apps.api.tools import get_baseviewset_class
 from onadata.libs.data import strtobool
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.drf import gated_section, lock_projects, lock_row, locked
+from onadata.libs.stepup.owners import content_owners, linked_dataset_owners
 from onadata.libs.stepup.policy import (
     ADMIN_ROLE_NAMES,
     GATE_CHANGE_WEBHOOK,
@@ -89,6 +90,16 @@ def _linked_dataset(data_type, data_value):
     if tag is None or len(parts) < 2:
         return None
     return tag, parts[1]
+
+
+def _write_owners(content_object, data_type, data_value):
+    """The owners of ``content_object`` and, for a linked dataset, of the form
+    or data view whose data the row serves."""
+    yield from content_owners(content_object)
+    linked = _linked_dataset(data_type, data_value)
+    if linked is not None:
+        tag, pk = linked
+        yield from linked_dataset_owners(pk, dataview=tag == DATAVIEW_TAG)
 
 
 def _change_links_dataset(row, data_type, data_value):
@@ -230,6 +241,7 @@ class MetaDataViewSet(
                     lambda: data_type == TEXTIT
                     and _changes_textit(content_object, data_value),
                 ),
+                owners=_write_owners(content_object, data_type, data_value),
             )
 
         with transaction.atomic():
@@ -253,6 +265,7 @@ class MetaDataViewSet(
                     or _change_turns_on_public_link(instance, data_type, data_value),
                     lambda: _change_redirects_textit(instance, data_type, data_value),
                 ),
+                owners=_write_owners(instance.content_object, data_type, data_value),
             )
 
         return self.gated_update(
@@ -277,6 +290,7 @@ class MetaDataViewSet(
                         lambda: _change_redirects_textit(instance),
                     ),
                 ),
+                owners=content_owners(instance.content_object),
             )
             if refusal is not None:
                 return refusal

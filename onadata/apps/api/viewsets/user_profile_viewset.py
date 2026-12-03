@@ -10,7 +10,7 @@ from copy import deepcopy
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.validators import ValidationError
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import Count
 from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.utils import timezone
@@ -30,6 +30,7 @@ from reversion.views import RevisionMixin
 from six.moves.urllib.parse import urlencode
 
 from onadata.apps.api.constants import USERNAME_LOOKUP_REGEX
+from onadata.apps.api.models.organization_profile import OrganizationProfile
 from onadata.apps.api.permissions import UserProfilePermissions
 from onadata.apps.api.tasks import send_verification_email
 from onadata.apps.api.tools import get_baseviewset_class
@@ -46,11 +47,13 @@ from onadata.libs.serializers.monthly_submissions_serializer import (
 from onadata.libs.serializers.user_profile_serializer import UserProfileSerializer
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.drf import locked
+from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_CHANGE_EMAIL,
     GATE_CHANGE_PASSWORD,
     GATE_CHANGE_USERNAME,
     GATE_PRIVACY_CONSENT,
+    GATE_REMOVE_ORG_ADMIN,
     GATE_REQUIRE_AUTH,
     eu_consent_record,
 )
@@ -199,6 +202,31 @@ def _changes_username(validated_data, profile) -> bool:
     return validated_data.get("username", current) != current
 
 
+def _is_organization(profile) -> bool:
+    """Whether ``profile`` is an organisation's. Reads the primary, as the
+    requirement lookup does."""
+    return (
+        OrganizationProfile.objects.using(DEFAULT_DB_ALIAS)
+        .filter(pk=profile.pk)
+        .exists()
+    )
+
+
+def _rename_audiences(validated_data, profile) -> list:
+    """The gated audiences renaming ``profile``'s account needs, the one its
+    grant is for first. Empty when the username stays.
+
+    An organisation's Owners team keeps the old name, so it no longer makes
+    its members owners. Renaming an organisation removes them."""
+    renames = _changes_username(validated_data, profile)
+    return changed_gated_actions(
+        (
+            (GATE_CHANGE_USERNAME, renames),
+            (GATE_REMOVE_ORG_ADMIN, lambda: renames and _is_organization(profile)),
+        )
+    )
+
+
 def _changes_consent(validated_data, profile) -> bool:
     """Whether a wholesale metadata write changes the consent record.
 
@@ -305,11 +333,32 @@ class UserProfileViewSet(
         username = kwargs.get("user")
         request_username = request.user.username if request.user else ""
         safe_cache_delete(f"{USER_PROFILE_PREFIX}{username}{request_username}")
-        return self.gated_update(
-            request,
-            lambda profile, data: self._step_up_refusal(request, profile, data),
-            partial=kwargs.get("partial", False),
-        )
+        with transaction.atomic():
+            return self.gated_update(
+                request,
+                lambda profile, data: self._step_up_refusal(request, profile, data),
+                partial=kwargs.get("partial", False),
+            )
+
+    def _locked_for_update(self, request, instance):
+        # An organisation update locks an organisation's row before it saves
+        # the user row. Lock it first here too, gated or not, so the two
+        # cannot deadlock. A person's settings page and digest login save the
+        # user row first, so a person's row keeps the gated-only lock.
+        if _is_organization(instance):
+            return locked(instance)
+        return super()._locked_for_update(request, instance)
+
+    def destroy(self, request, *args, **kwargs):
+        """Deleting an organisation's profile deletes the organisation."""
+        profile = self.get_object()
+        if _is_organization(profile):
+            refusal = self.check_step_up(
+                request, GATE_REMOVE_ORG_ADMIN, owners=(profile.user_id,)
+            )
+            if refusal is not None:
+                return refusal
+        return super().destroy(request, *args, **kwargs)
 
     def retrieve(self, request, *args, **kwargs):
         """Get user profile from cache or db"""
@@ -397,14 +446,17 @@ class UserProfileViewSet(
         only on an actual change, because a full-profile write echoes
         unchanged values back.
         """
+        renames = _rename_audiences(validated_data, profile)
         return self.gated_change_refusal(
             request,
             (
                 (GATE_REQUIRE_AUTH, _changes_require_auth(validated_data, profile)),
                 (GATE_CHANGE_EMAIL, _changes_email(validated_data, profile)),
                 (GATE_PRIVACY_CONSENT, _changes_consent(validated_data, profile)),
-                (GATE_CHANGE_USERNAME, _changes_username(validated_data, profile)),
+                *((action, True) for action in renames[:1]),
             ),
+            owners=(profile.user_id,),
+            covers=((action, True) for action in renames[1:]),
         )
 
     def _merge_metadata(self, request, username):

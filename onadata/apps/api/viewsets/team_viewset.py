@@ -44,8 +44,10 @@ from onadata.libs.stepup.drf import (
     locked_for_gates,
 )
 from onadata.libs.stepup.gate import changed_gated_actions
+from onadata.libs.stepup.owners import team_owners
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
+    GATE_REMOVE_ORG_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
     is_gated,
 )
@@ -54,6 +56,7 @@ from onadata.libs.stepup.sharing import (
     holds_roles,
     reapplying_appoints_admins,
     team_reaches_admin_role,
+    team_share_admin_forms,
 )
 from onadata.libs.utils.common_tools import merge_dicts
 
@@ -72,16 +75,45 @@ def _team_holds_role(team, project, role):
     )
 
 
-def _takes_the_owners_name(team, validated_data):
-    """Whether the update gives ``team``, which has members, the name of its
-    organisation's Owners team. The name is stored as ``Team.save`` stores
-    it, in the organisation the team ends up in."""
+def _stored_name(team, validated_data):
+    """The name ``team`` is stored under once the update is applied. The model
+    prefixes a name with its organisation's username, as ``Team.save`` does."""
     organization = validated_data.get("organization") or team.organization
-    name = validated_data.get("team_name", team.name)
+    name = validated_data.get("team_name") or team.name
     if not name.startswith(organization.username):
         name = f"{organization.username}#{name}"
+    return name
+
+
+def _takes_the_owners_name(team, validated_data):
+    """Whether the update gives ``team``, which has members, the name of the
+    Owners team of the organisation it ends up in."""
+    organization = validated_data.get("organization") or team.organization
     owners_name = f"{organization.username}#{Team.OWNER_TEAM_NAME}"
-    return name == owners_name and team.name != owners_name and team.user_set.exists()
+    return (
+        _stored_name(team, validated_data) == owners_name
+        and team.name != owners_name
+        and team.user_set.exists()
+    )
+
+
+def _share_owners(team, project, role_name, grants_new_admin):
+    """The accounts owning the team, the project, and each form of the project
+    that the share makes someone an owner or manager of.
+
+    A form on which the team holds the role already counts only when the
+    form's meta permissions, applied again, promote one of its users."""
+    yield team.organization_id
+    yield project.organization_id
+    for xform in team_share_admin_forms(
+        team, project.xform_set.all(), role_name, grants_new_admin
+    ):
+        yield xform.user_id
+
+
+def _renames_or_moves(team, validated_data) -> bool:
+    """Whether the update changes the stored name of ``team``."""
+    return _stored_name(team, validated_data) != team.name
 
 
 # pylint: disable=too-many-ancestors
@@ -134,7 +166,28 @@ class TeamViewSet(
                 (GATE_SHARE_TEAM_ADMIN, lambda: team_reaches_admin_role(team)),
             )
         )
-        return self.check_step_up(request, gated[0]) if gated else None
+        if not gated:
+            return None
+        return self.check_step_up(
+            request,
+            gated[0],
+            owners={
+                GATE_GRANT_ORG_ADMIN: (team.organization_id,),
+                GATE_SHARE_TEAM_ADMIN: team_owners(team),
+            },
+            covers=((action, True) for action in gated[1:]),
+        )
+
+    def _owner_removal_refusal(self, request, team, user=None):
+        """Leaving or deleting the Owners team, or removing it from a
+        project, removes organisation owners. ``user`` is the member who
+        leaves, or None when the whole team goes."""
+        leaves = user is None or team.user_set.filter(pk=user.pk).exists()
+        if not (leaves and is_organization_owners_team(team)):
+            return None
+        return self.check_step_up(
+            request, GATE_REMOVE_ORG_ADMIN, owners=(team.organization_id,)
+        )
 
     def _share_admin_refusal(self, request, validated_data):
         """Refuse giving a team an owner or manager role without a grant.
@@ -152,28 +205,51 @@ class TeamViewSet(
         # A share re-applies each form's meta permissions to all its users,
         # whatever role it names.
         if grants_new_admin or reapplying_appoints_admins(xforms):
-            return self.check_step_up(request, GATE_SHARE_TEAM_ADMIN)
+            return self.check_step_up(
+                request,
+                GATE_SHARE_TEAM_ADMIN,
+                owners=_share_owners(team, project, role_name, grants_new_admin),
+            )
         return None
 
     def _update_refusal(self, request, team, validated_data):
-        """Refuse whichever gated change the update makes, or None.
+        """The members of a team with the Owners name are organisation owners,
+        so a team that takes that name makes them owners, and a renamed or
+        moved Owners team no longer does. A moved team keeps its roles on the
+        old organisation's projects and forms, so moving it hands them to the
+        new organisation's admins.
 
-        The members of a team with the Owners name are organisation owners.
-        A moved team keeps its roles on the old organisation's projects and
-        forms, so moving it hands them to the new organisation's admins."""
+        One grant covers every change the update makes, under the first
+        audience the deployment gates."""
         organization = validated_data.get("organization")
-        return self.gated_change_refusal(
-            request,
+        gated = changed_gated_actions(
             (
                 (
                     GATE_GRANT_ORG_ADMIN,
                     lambda: _takes_the_owners_name(team, validated_data),
                 ),
                 (
+                    GATE_REMOVE_ORG_ADMIN,
+                    lambda: is_organization_owners_team(team)
+                    and _renames_or_moves(team, validated_data),
+                ),
+                (
                     GATE_SHARE_TEAM_ADMIN,
                     organization not in (None, team.organization),
                 ),
-            ),
+            )
+        )
+        if not gated:
+            return None
+        return self.check_step_up(
+            request,
+            gated[0],
+            owners={
+                GATE_GRANT_ORG_ADMIN: (organization or team.organization,),
+                GATE_REMOVE_ORG_ADMIN: (team.organization_id,),
+                GATE_SHARE_TEAM_ADMIN: chain((organization,), team_owners(team)),
+            },
+            covers=((action, True) for action in gated[1:]),
         )
 
     def update(self, request, *args, **kwargs):
@@ -185,7 +261,11 @@ class TeamViewSet(
 
     def destroy(self, request, *args, **kwargs):
         """Deletes a team."""
-        self._check_organization_admin(request, self.get_object())
+        team = self.get_object()
+        self._check_organization_admin(request, team)
+        refusal = self._owner_removal_refusal(request, team)
+        if refusal is not None:
+            return refusal
 
         return super().destroy(request, *args, **kwargs)
 
@@ -196,7 +276,10 @@ class TeamViewSet(
         the members. A join holds the same lock, so it sees the stored name."""
         with gated_section():
             team = locked_for_gates(team)
-            refusal = self._join_refusal(request, team, user)
+            if request.method == "DELETE":
+                refusal = self._owner_removal_refusal(request, team, user)
+            else:
+                refusal = self._join_refusal(request, team, user)
             if refusal is not None:
                 return refusal
             if request.method == "POST":
@@ -269,7 +352,7 @@ class TeamViewSet(
         with gated_section():
             lock_project_shares_for_gates(serializer.validated_data["project"].pk)
             refusal = (
-                None
+                self._owner_removal_refusal(request, self.object)
                 if remove
                 else self._share_admin_refusal(request, serializer.validated_data)
             )

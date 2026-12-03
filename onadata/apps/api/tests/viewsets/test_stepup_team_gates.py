@@ -677,18 +677,16 @@ class TestRenameTeamToOwnersGate(TeamGateTestCase):
         self.assertEqual(self._team_name(), self.owners_name)
 
     @gating("grant-org-admin", "share-team-admin")
-    def test_a_move_that_also_takes_the_owners_name_is_refused_whole(self):
-        """One grant cannot cover two gated changes."""
+    def test_a_move_that_also_takes_the_owners_name_is_challenged_once(self):
+        """One grant covers every change of a team update, under the first
+        audience the deployment gates."""
         home = self.organization
         self._org_create({"org": "otherinc"})
         self.organization = home
 
         response = self._rename("Owners", organization="otherinc")
 
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(response.data["error"], "one_gated_change_per_request")
-        self.assertCountEqual(
-            response.data["audiences"], ["grant-org-admin", "share-team-admin"]
-        )
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(response.data["audience"], "grant-org-admin")
         self.team.refresh_from_db()
         self.assertEqual(self.team.organization, home.user)

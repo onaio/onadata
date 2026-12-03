@@ -4,6 +4,7 @@ The /projects API endpoint implementation.
 """
 
 import logging
+from itertools import chain
 
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
@@ -60,6 +61,15 @@ from onadata.libs.serializers.xform_serializer import (
 from onadata.libs.stepup import RequiresStepUp
 from onadata.libs.stepup.drf import locked
 from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
+from onadata.libs.stepup.owners import (
+    form_owners,
+    form_user_ids,
+    granted_owners,
+    new_role_owners,
+    private_dataview_owners,
+    private_merged_source_owners,
+    project_owners,
+)
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
@@ -69,6 +79,7 @@ from onadata.libs.stepup.policy import (
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
+    admin_roles_granted,
     grants_admin_role,
     holds_roles,
     move_appoints_admins,
@@ -109,6 +120,32 @@ def _publishes_data(project, validated_data):
 def _transfers(project, validated_data):
     new_owner = validated_data.get("organization", project.organization)
     return new_owner != project.organization
+
+
+def _transfer_owners(project, validated_data):
+    """The project's owner, the account a transfer moves it to, and the owners
+    of the forms it moves. A form can have an owner other than its
+    project's."""
+    yield from project_owners(project)
+    yield validated_data["organization"]
+    yield from form_user_ids(project.xform_set.filter(deleted_at__isnull=True))
+
+
+def _publish_owners(project):
+    """The project's owner and the owners of the data that saving it public
+    publishes: its private forms, the private forms its dataviews read, and
+    the private sources of its merged datasets. A dataview or merged dataset
+    in the project can read a form in another account's project."""
+    yield from project_owners(project)
+    yield from form_user_ids(project.xform_set.filter(shared=False))
+    yield from private_merged_source_owners(project)
+    if not project.shared:
+        yield from private_dataview_owners(project)
+
+
+def _form_move_owners(xform, project):
+    yield from form_owners(xform)
+    yield from project_owners(project)
 
 
 # pylint: disable=too-many-ancestors
@@ -180,6 +217,10 @@ class ProjectViewSet(
                 (GATE_TRANSFER_PROJECT, lambda: _transfers(project, validated_data)),
                 (GATE_PUBLISH_DATA, lambda: _publishes_data(project, validated_data)),
             ),
+            owners={
+                GATE_TRANSFER_PROJECT: _transfer_owners(project, validated_data),
+                GATE_PUBLISH_DATA: _publish_owners(project),
+            },
         )
 
     @staticmethod
@@ -200,6 +241,11 @@ class ProjectViewSet(
                 return False
             return move_appoints_admins(xform, project)
 
+        def appoints_admins_covered_by_a_transfer():
+            if not (transfers and is_gated(GATE_TRANSFER_PROJECT)):
+                return False
+            return move_appoints_admins(xform, project)
+
         require_gated_change(
             request,
             (
@@ -210,6 +256,8 @@ class ProjectViewSet(
                     project.shared and not (xform.shared or xform.shared_data),
                 ),
             ),
+            owners=_form_move_owners(xform, project),
+            covers=((GATE_SHARE_FORM_ADMIN, appoints_admins_covered_by_a_transfer),),
         )
 
     def update(self, request, *args, **kwargs):
@@ -318,13 +366,19 @@ class ProjectViewSet(
         if not granted:
             validated_data["repeat_only"] = True
             return None
-        targets = User.objects.filter(
-            username__in=validated_data["username"].split(",")
+        targets = list(
+            User.objects.filter(username__in=validated_data["username"].split(","))
         )
         if all(holds_roles(user, granted) for user in targets):
             validated_data["repeat_only"] = True
             return None
-        return self.check_step_up(request, GATE_SHARE_PROJECT_ADMIN)
+        return self.check_step_up(
+            request,
+            GATE_SHARE_PROJECT_ADMIN,
+            owners=chain(
+                project_owners(self.object), new_role_owners(granted, targets)
+            ),
+        )
 
     @action(methods=["PUT"], detail=True)
     def share(self, request, *args, **kwargs):
@@ -406,11 +460,13 @@ class ProjectViewSet(
         """An accepted invitation confers its role, meta permissions
         included, so inviting an owner or manager needs the same factor as
         sharing with one. Pointing an admin invitation at another email invites
-        someone new."""
+        someone new. The person invited has no account yet, so each admin role
+        on a form is new and its owner counts."""
         if not is_gated(GATE_INVITE_PROJECT_ADMIN):
             return None
         role = validated_data["role"]
-        if not grants_admin_role(validated_data["project"].xform_set.all(), role):
+        project = validated_data["project"]
+        if not grants_admin_role(project.xform_set.all(), role):
             return None
         if (
             invitation is not None
@@ -418,7 +474,14 @@ class ProjectViewSet(
             and invitation.email == validated_data["email"]
         ):
             return None
-        return self.check_step_up(request, GATE_INVITE_PROJECT_ADMIN)
+        return self.check_step_up(
+            request,
+            GATE_INVITE_PROJECT_ADMIN,
+            owners=chain(
+                project_owners(project),
+                granted_owners(admin_roles_granted(project.xform_set.all(), role)),
+            ),
+        )
 
     @action(
         detail=True,
