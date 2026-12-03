@@ -27,6 +27,7 @@ from onadata.libs.permissions import (
     ManagerRole,
     OwnerRole,
     ReadOnlyRole,
+    is_organization_admin,
 )
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
@@ -275,6 +276,10 @@ class TestOwnerRemovalCheckCost(TeamGateTestCase):
     """The owner removal check reads the team only where a deployment gates
     the removal of an owner. alice is not a member, so no check refuses her."""
 
+    def setUp(self):
+        super().setUp()
+        self.assertFalse(self._in_team(self.owner_team, self.alice))
+
     def _removal_check(self):
         request = self.factory.delete("/", **self.extra)
         with CaptureQueriesContext(connection) as queries:
@@ -332,6 +337,56 @@ class TestOwnerRemovalReadsThePrimary(PrimaryReadTestCase):
 
         self.assert_challenged(response, "remove-org-admin")
         self.assertTrue(self._alice_is_in_owners())
+
+
+@gating("remove-org-admin")
+class TestOwnersNameReadsThePrimary(PrimaryReadTestCase):
+    """A team takes the Owners name on the primary while the replica still
+    shows its old name. Deleting the team, or removing it from a project,
+    then removes organisation owners, so the check must see the new name."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.project = self.xform.project
+        self.organization = self._create_organization_of_bob()
+        OwnerRole.add(self.user, self.organization)
+        self.owners_name = f"denoinc#{Team.OWNER_TEAM_NAME}"
+        self.team = Team.objects.get(name=self.owners_name)
+        Team.objects.filter(pk=self.team.pk).update(name="denoinc#former")
+        ShareTeamProject(self.team, self.project, ManagerRole.name).save()
+        self.assertTrue(is_organization_admin(self.user, self.organization))
+
+    def _team_name(self):
+        return Team.objects.get(pk=self.team.pk).name
+
+    def _send_after_the_rename(self, method, action, data):
+        with lagging_replica():
+            Team.objects.filter(pk=self.team.pk).update(name=self.owners_name)
+            self.assertEqual(self._team_name(), "denoinc#former")
+            with use_master:
+                self.assertEqual(self._team_name(), self.owners_name)
+            return self._send(TeamViewSet, method, action, data, pk=self.team.pk)
+
+    def test_a_delete_reads_the_locked_team(self):
+        """Depends on the gated section in ``TeamViewSet.destroy``."""
+        response = self._send_after_the_rename("delete", "destroy", {})
+
+        self.assert_challenged(response, "remove-org-admin")
+        self.assertTrue(Team.objects.filter(pk=self.team.pk).exists())
+
+    def test_a_project_removal_reads_the_locked_team(self):
+        """Depends on ``locked_for_gates`` in ``TeamViewSet.share``."""
+        response = self._send_after_the_rename(
+            "post",
+            "share",
+            {"project": self.project.pk, "role": ManagerRole.name, "remove": True},
+        )
+
+        self.assert_challenged(response, "remove-org-admin")
+        self.assertTrue(
+            ManagerRole.has_role(get_perms(self.team, self.project), self.project)
+        )
 
 
 @gating("share-team-admin")

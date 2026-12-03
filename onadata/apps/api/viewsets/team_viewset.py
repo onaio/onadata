@@ -188,7 +188,10 @@ class TeamViewSet(
     def _owner_removal_refusal(self, request, team, user=None):
         """Leaving or deleting the Owners team, or removing it from a
         project, removes organisation owners. ``user`` is the member who
-        leaves, or None when the whole team goes."""
+        leaves, or None when the whole team goes.
+
+        Call it in a gated section, with ``team`` from ``locked_for_gates``. A
+        rename holds the same lock, so the check sees the stored name."""
         if not is_gated(GATE_REMOVE_ORG_ADMIN):
             return None
         leaves = user is None or team.user_set.filter(pk=user.pk).exists()
@@ -272,11 +275,11 @@ class TeamViewSet(
         """Deletes a team."""
         team = self.get_object()
         self._check_organization_admin(request, team)
-        refusal = self._owner_removal_refusal(request, team)
-        if refusal is not None:
-            return refusal
-
-        return super().destroy(request, *args, **kwargs)
+        with gated_section():
+            refusal = self._owner_removal_refusal(request, locked_for_gates(team))
+            if refusal is not None:
+                return refusal
+            return super().destroy(request, *args, **kwargs)
 
     def _change_membership(self, request, team, user):
         """Add ``user`` to ``team`` or remove them, or return a refusal.
@@ -359,6 +362,8 @@ class TeamViewSet(
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         with gated_section():
+            if remove:
+                self.object = locked_for_gates(self.object)
             lock_project_shares_for_gates(serializer.validated_data["project"].pk)
             refusal = (
                 self._owner_removal_refusal(request, self.object)
