@@ -493,8 +493,9 @@ each request with an error. To make the process exit, set ``need-app = true``.
 Step-up always uses the authorization code flow. Thus, ``oidc.E003``
 reports a provider that has a ``STEP_UP`` block but no ``TOKEN_ENDPOINT``
 that is an absolute http or https URL, also where login uses the implicit
-flow. Set ``TOKEN_ENDPOINT`` on that
-provider before you upgrade, or the application does not start. A
+flow. ``oidc.E003`` also reports an ``AUTHORIZATION_ENDPOINT`` that is not
+an absolute http or https URL, such as ``/authorize``. Set both endpoints
+on that provider before you upgrade, or the application does not start. A
 ``STEP_UP_POPUP_ORIGIN`` that is set but is not an http or https origin is
 also ``oidc.E003``.
 
