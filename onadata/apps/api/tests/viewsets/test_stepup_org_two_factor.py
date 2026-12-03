@@ -28,7 +28,11 @@ from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.libs.permissions import ManagerRole
 from onadata.libs.stepup.capabilities import account_capabilities
-from onadata.libs.stepup.policy import GATE_ORG_TWO_FACTOR_POLICY, ORG_SCOPED_ACTIONS
+from onadata.libs.stepup.policy import (
+    GATE_ORG_TWO_FACTOR_POLICY,
+    ORG_SCOPED_ACTIONS,
+    gated_actions,
+)
 from onadata.libs.test_utils.stepup import (
     StepUpGateTestCase,
     gating,
@@ -341,11 +345,10 @@ class TestAnOldRequirementWithTwoFactorOff(OrgTwoFactorTestCase):
 class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
     """The save writes the whole row, the policy too. Without a row lock, an
     edit that loads the profile before another request sets a policy, and
-    saves after it, writes the old policy back. The update locks the row only
-    where an action is gated, and a policy has effect only there."""
+    saves after it, writes the old policy back. The update locks the row also
+    where nothing is gated: a policy set then has effect once gating starts."""
 
-    def test_the_row_is_read_for_update_before_the_save(self):
-        """The row is read for update before the save."""
+    def _assert_read_for_update_before_the_save(self):
         with CaptureQueriesContext(connection) as queries:
             response = self._patch_org({"name": "Renamed"})
 
@@ -366,6 +369,16 @@ class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
         self.assertTrue(locks, statements)
         self.assertTrue(saves, statements)
         self.assertLess(locks[0], saves[0])
+
+    def test_the_row_is_read_for_update_before_the_save(self):
+        """The row is read for update before the save."""
+        self._assert_read_for_update_before_the_save()
+
+    @gating()
+    def test_the_row_is_locked_where_nothing_is_gated(self):
+        """The row is read for update before the save where nothing is gated."""
+        self.assertEqual(gated_actions(), frozenset())
+        self._assert_read_for_update_before_the_save()
 
 
 @gating(GATE_ORG_TWO_FACTOR_POLICY, "require-auth-toggle")

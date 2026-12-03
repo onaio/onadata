@@ -10,6 +10,7 @@ from functools import cache
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils.module_loading import import_string
 
 from rest_framework import status
@@ -50,6 +51,7 @@ from onadata.libs.serializers.organization_serializer import (
     RotateOrganizationKeySerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import locked
 from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.owners import new_role_owners, team_holding_owners
 from onadata.libs.stepup.policy import (
@@ -330,15 +332,21 @@ class OrganizationProfileViewSet(
             covers=((action, True) for action in gated[1:]),
         )
 
+    def _locked_for_update(self, request, instance):
+        # A policy set while nothing is gated has effect once gating starts,
+        # so a concurrent save must not write an old one back.
+        return locked(instance)
+
     def update(self, request, *args, **kwargs):  # pylint: disable=unused-argument
         """Update org in cache and db"""
-        response = self.gated_update(
-            request,
-            lambda organization, data: self._settings_refusal(
-                request, organization, data
-            ),
-            partial=kwargs.get("partial", False),
-        )
+        with transaction.atomic():
+            response = self.gated_update(
+                request,
+                lambda organization, data: self._settings_refusal(
+                    request, organization, data
+                ),
+                partial=kwargs.get("partial", False),
+            )
         if not status.is_success(response.status_code):
             return response
         organization = self.get_object()
