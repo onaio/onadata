@@ -74,6 +74,7 @@ def organization_requirement(owners, actions):
     requirements = (
         OrganizationProfile.objects.using(DEFAULT_DB_ALIAS)
         .filter(user_id__in=owner_ids)
+        .order_by("user_id")
         .values_list("user_id", "user__username", "two_factor_required_actions")
     )
     return next(

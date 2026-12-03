@@ -44,13 +44,17 @@ def _stored_meta_perms(xforms):
     return _stored_meta_perms_of([xform.pk for xform in xforms])
 
 
-def _stored_meta_perms_of(xform_pks):
+def _stored_meta_perms_of(xform_pks, using=None):
     stored = {}
-    for object_id, value in MetaData.objects.filter(
-        content_type=ContentType.objects.get_for_model(XForm),
-        object_id__in=xform_pks,
-        data_type=XFORM_META_PERMS,
-    ).values_list("object_id", "data_value"):
+    for object_id, value in (
+        MetaData.objects.db_manager(using)
+        .filter(
+            content_type=ContentType.objects.get_for_model(XForm),
+            object_id__in=xform_pks,
+            data_type=XFORM_META_PERMS,
+        )
+        .values_list("object_id", "data_value")
+    ):
         stored.setdefault(object_id, []).append(value)
     return stored
 
@@ -150,10 +154,10 @@ _USER_PERMISSION_MODELS = {
 }
 
 
-def _direct_codenames(users, objects) -> dict:
+def _direct_codenames(users, objects, using=None) -> dict:
     """The codenames each of ``users`` holds on each of ``objects``, Projects
     and XForms, by a direct grant, keyed by ``(user pk, model, object pk)``.
-    One query per model."""
+    One query per model, on the database ``using`` names."""
     pks_by_model = {}
     for obj in objects:
         pks_by_model.setdefault(type(obj), set()).add(obj.pk)
@@ -161,22 +165,25 @@ def _direct_codenames(users, objects) -> dict:
     for model, pks in pks_by_model.items():
         for user_pk, object_pk, codename in (
             _USER_PERMISSION_MODELS[model]
-            .objects.filter(user__in=users, content_object_id__in=pks)
+            .objects.db_manager(using)
+            .filter(user__in=users, content_object_id__in=pks)
             .values_list("user_id", "content_object_id", "permission__codename")
         ):
             held.setdefault((user_pk, model, object_pk), set()).add(codename)
     return held
 
 
-def roles_not_held(granted, users) -> list:
+def roles_not_held(granted, users, using=None) -> list:
     """The ``(obj, role)`` pairs in ``granted`` that one of ``users`` does
     not hold yet by a direct grant, as :func:`holds_roles` counts it.
 
     Reads the grants on Projects and XForms in one query per model, whatever
-    the number of objects and users."""
+    the number of objects and users, on the database ``using`` names."""
     granted, users = list(granted), list(users)
     held = _direct_codenames(
-        users, [obj for obj, _role in granted if type(obj) in _USER_PERMISSION_MODELS]
+        users,
+        [obj for obj, _role in granted if type(obj) in _USER_PERMISSION_MODELS],
+        using=using,
     )
 
     def holds(user, obj, role):
@@ -296,23 +303,28 @@ def _reaches_admin(codenames, model, stored=()):
     )
 
 
-def _raised_xform_pks(teams):
+def _raised_xform_pks(teams, using=None):
     """The pks of the forms, not deleted, whose meta permissions turn a role
-    one of ``teams`` holds into owner or manager."""
+    one of ``teams`` holds into owner or manager. Reads the database
+    ``using`` names."""
     with_meta_perms = MetaData.objects.filter(
         content_type=ContentType.objects.get_for_model(XForm),
         data_type=XFORM_META_PERMS,
     ).values("object_id")
     held = {}
-    for team_pk, xform_pk, codename in XFormGroupObjectPermission.objects.filter(
-        group__in=teams,
-        content_object__deleted_at__isnull=True,
-        content_object_id__in=with_meta_perms,
-    ).values_list("group_id", "content_object_id", "permission__codename"):
+    for team_pk, xform_pk, codename in (
+        XFormGroupObjectPermission.objects.db_manager(using)
+        .filter(
+            group__in=teams,
+            content_object__deleted_at__isnull=True,
+            content_object_id__in=with_meta_perms,
+        )
+        .values_list("group_id", "content_object_id", "permission__codename")
+    ):
         held.setdefault((team_pk, xform_pk), set()).add(codename)
     if not held:
         return set()
-    stored = _stored_meta_perms_of({xform_pk for _team, xform_pk in held})
+    stored = _stored_meta_perms_of({xform_pk for _team, xform_pk in held}, using=using)
     return {
         xform_pk
         for (_team, xform_pk), codenames in held.items()
@@ -320,19 +332,20 @@ def _raised_xform_pks(teams):
     }
 
 
-def team_admin_objects(teams):
+def team_admin_objects(teams, using=None):
     """Querysets of the projects and the forms, not deleted, that ``teams``
     own or manage, and so that joining one of them makes someone an admin of.
+    Each reads the database ``using`` names.
 
     A team may hold that role outright, or hold one that a form's meta
     permissions turn into owner or manager."""
     teams = list(teams)
-    projects = Project.objects.filter(
+    projects = Project.objects.db_manager(using).filter(
         pk__in=_admin_object_pks(ProjectGroupObjectPermission, Project, teams)
     )
-    xforms = XForm.objects.filter(
+    xforms = XForm.objects.db_manager(using).filter(
         Q(pk__in=_admin_object_pks(XFormGroupObjectPermission, XForm, teams))
-        | Q(pk__in=_raised_xform_pks(teams))
+        | Q(pk__in=_raised_xform_pks(teams, using=using))
     )
     return projects, xforms
 

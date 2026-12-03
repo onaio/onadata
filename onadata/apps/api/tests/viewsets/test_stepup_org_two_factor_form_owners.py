@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from guardian.shortcuts import get_perms
 
+from onadata.apps.api.models import Team
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_team_wiring import (
     TeamWiringTestCase,
@@ -25,12 +26,16 @@ from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
     _url,
 )
 from onadata.apps.api.tools import add_user_to_team
-from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
+from onadata.apps.api.viewsets.merged_xform_viewset import (
+    MergedXFormViewSet,
+    _source_owners,
+)
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet, _publish_owners
-from onadata.apps.logger.models import DataView, MergedXForm, XForm
+from onadata.apps.api.viewsets.team_viewset import _share_owners
+from onadata.apps.logger.models import DataView, MergedXForm, Project, XForm
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.permissions import EditorRole, ManagerRole
+from onadata.libs.permissions import EditorRole, ManagerRole, get_role
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
@@ -215,8 +220,12 @@ class TestProjectFormOwners(TeamWiringTestCase):
     ):
         """A team share counts that form when its meta permissions promote a user."""
         self._team_manages_the_form_only()
-        bob = self._create_user("bob", "bob", create_profile=True)
-        EditorRole.add(bob, self.xform)
+        carol = self._create_user("carol", "carol", create_profile=True)
+        EditorRole.add(carol, self.xform)
+        self.assertNotEqual(carol, self.user)
+        self.assertEqual(
+            get_role(get_perms(carol, self.xform), self.xform), EditorRole.name
+        )
         MetaData.xform_meta_permission(self.xform, data_value=EDITOR_BECOMES_OWNER)
         self.assertTrue(reapplying_appoints_admins((self.xform,)))
         self._require_of(self.other, [GATE_SHARE_TEAM_ADMIN])
@@ -515,3 +524,53 @@ class TestPublishOwnersReadThePrimary(TestBase):
             owners = set(_publish_owners(project))
 
         self.assertIn(carol.pk, owners)
+
+
+class TestShareAndMergeOwnersReadThePrimary(TestBase):
+    """``carol`` owns ``self.xform``. ``TestBase`` is a TransactionTestCase,
+    as ``lagging_replica`` needs."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.carol = self._create_user("carol", "carol")
+        XForm.objects.filter(pk=self.xform.pk).update(user=self.carol)
+        self.xform.refresh_from_db()
+        self.assertNotEqual(self.xform.project.organization, self.carol)
+
+    def test_a_team_share_counts_a_form_the_replica_sees_elsewhere(self):
+        """The form has just moved into the shared project."""
+        organization = self._create_organization("denoinc", "Dennis", self.user)
+        # Creating a team grants its organisation's created_by permissions on it.
+        organization.created_by = self.user
+        organization.save(update_fields=["created_by"])
+        team = Team.objects.create(
+            name="dreamteam", organization=organization.user, created_by=self.user
+        )
+        project = Project.objects.create(
+            name="shared", organization=self.user, created_by=self.user
+        )
+
+        with lagging_replica():
+            XForm.objects.filter(pk=self.xform.pk).update(project=project)
+            self.assertFalse(project.xform_set.exists())
+
+            owners = set(_share_owners(team, project, ManagerRole.name, True))
+
+        self.assertIn(self.carol.pk, owners)
+
+    def test_a_merge_counts_the_account_a_source_project_has_moved_to(self):
+        """``dave`` takes over the project of the source form. The replica
+        still sees it in its old account."""
+        project = self.xform.project
+        dave = self._create_user("dave", "dave")
+
+        with lagging_replica():
+            Project.objects.filter(pk=project.pk).update(organization=dave)
+            self.assertEqual(
+                Project.objects.get(pk=project.pk).organization_id, self.user.pk
+            )
+
+            owners = set(_source_owners(project, [self.xform]))
+
+        self.assertIn(dave.pk, owners)

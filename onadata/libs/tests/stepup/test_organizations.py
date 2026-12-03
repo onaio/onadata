@@ -2,7 +2,9 @@
 """Tests for onadata.libs.stepup.organizations."""
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from onadata.apps.api.models.organization_profile import OrganizationProfile
 from onadata.libs.stepup.organizations import organization_requirement
@@ -79,6 +81,19 @@ class TestOrganizationRequirement(OrgHarness):
             found = organization_requirement(owners, "publish-data")
 
         self.assertEqual(found, DENOINC_PUBLISH)
+
+    def test_reads_the_organisations_in_user_order(self):
+        """Several organisations can require the action. The database order
+        is not stable, so the query sets the one the 403 names."""
+        self._require(["publish-data"])
+
+        with CaptureQueriesContext(connection) as captured:
+            found = organization_requirement((self.org_user,), "publish-data")
+
+        self.assertEqual(found, DENOINC_PUBLISH)
+        self.assertRegex(
+            captured.captured_queries[-1]["sql"], r'ORDER BY "\w+"\."user_id" ASC'
+        )
 
     def test_no_query_for_an_account_action_or_no_owners(self):
         """No query for an account action or no owners."""

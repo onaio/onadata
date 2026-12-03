@@ -102,18 +102,23 @@ class TestOrgMemberRemoval(AdminRemovalTestCase):
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.organization))
 
     def test_removing_an_owner_who_only_joined_the_owners_team_is_refused(self):
-        """An owner added through the Owners team, not the members route."""
-        bob = self._create_user("bob", "bob", create_profile=True)
-        add_user_to_team(get_or_create_organization_owners_team(self.organization), bob)
-        self.assertTrue(self.organization.is_organization_owner(bob))
+        """An owner added through the Owners team, not the members route,
+        holds no owner role on the organisation."""
+        carol = self._create_user("carol", "carol", create_profile=True)
+        add_user_to_team(
+            get_or_create_organization_owners_team(self.organization), carol
+        )
+        self.assertNotEqual(carol, self.user)
+        self.assertFalse(OwnerRole.user_has_role(carol, self.organization))
+        self.assertTrue(self.organization.is_organization_owner(carol))
         self._require(UNRELATED)
 
         view = OrganizationProfileViewSet.as_view({"delete": "members"})
-        request = self.factory.delete("/?username=bob", **self.extra)
+        request = self.factory.delete("/?username=carol", **self.extra)
         response = view(request, user=self.organization.user.username)
 
         self.assert_enrol_required(response)
-        self.assertTrue(self.organization.is_organization_owner(bob))
+        self.assertTrue(self.organization.is_organization_owner(carol))
 
     def test_removing_a_member_with_no_admin_role_goes_through(self):
         """Only an owner or manager holds control to take away."""
@@ -667,6 +672,15 @@ class TestOrgRenameWithBothGated(OrgRenameTestCase):
         self.assert_enrol_required(self._rename())
         self.assertEqual(self._org_username(), "denoinc")
 
+    def test_renaming_the_org_goes_through_when_not_required(self):
+        """The same rename, once the organisation requires nothing."""
+        self._require([])
+
+        response = self._rename()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._org_username(), "renamedinc")
+
 
 @gating(GATE_CHANGE_USERNAME, GATE_REMOVE_ORG_ADMIN)
 class TestOrgRenameWithAFactor(StepUpGateTestCase, OrgRenameTestCase):
@@ -742,6 +756,39 @@ class TestOrgMemberRemovalWithAFactor(StepUpGateTestCase, AdminRemovalTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertFalse(self._alice_is_owner())
         self.assert_spent(grant)
+
+
+@gating(GATE_REMOVE_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
+class TestOrgMemberDemotionWithAFactor(StepUpGateTestCase, AdminRemovalTestCase):
+    """``self.user`` has a factor. The demotion shares no admin role, so
+    ``share-team-admin`` gates nothing in it."""
+
+    audience = GATE_REMOVE_ORG_ADMIN
+
+    def test_a_grant_lets_the_demotion_through_with_repeat_only_shares(self):
+        """The grant covers the removal only, so the project shares must not
+        grant a role revoked after the gate."""
+        grant = self._grant()
+        view = OrganizationProfileViewSet.as_view({"put": "members"})
+        request = self.factory.put(
+            "/",
+            data={"username": "alice", "role": EditorRole.name},
+            format="json",
+            **self.extra,
+            **self._with_grant(grant),
+        )
+
+        with patch(
+            "onadata.libs.serializers.organization_member_serializer"
+            ".add_user_to_organization"
+        ) as add_user:
+            response = view(request, user=self.organization.user.username)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assert_spent(grant)
+        add_user.assert_called_once_with(
+            self.organization, self.alice, EditorRole.name, repeat_only=True
+        )
 
 
 @gating(GATE_REMOVE_ORG_ADMIN)

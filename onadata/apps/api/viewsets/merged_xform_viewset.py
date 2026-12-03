@@ -6,6 +6,7 @@ MergedXFormViewSet: API endpoint for /api/merged-datasets
 import json
 from contextlib import suppress
 
+from django.db import DEFAULT_DB_ALIAS
 from django.db.models import Max, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpResponseBadRequest
@@ -52,10 +53,12 @@ def _transfers_data(project, xforms):
 
 
 def _source_owners(project, xforms):
+    """The accounts owning ``project``, each of ``xforms`` and its project.
+    Reads the primary, as the requirement lookup does."""
     yield from project_owners(project)
     for xform in xforms:
         yield xform.user_id
-    yield from Project.objects.filter(
+    yield from Project.objects.using(DEFAULT_DB_ALIAS).filter(
         pk__in={xform.project_id for xform in xforms}
     ).values_list("organization_id", flat=True)
 

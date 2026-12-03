@@ -683,8 +683,8 @@ class TestFormMoveOwners(OrgWiringTestCase):
         self.assertEqual(self._project_of_the_form(), self.personal_project)
 
     @gating(GATE_TRANSFER_PROJECT, GATE_SHARE_FORM_ADMIN)
-    def test_an_org_requiring_only_the_covered_action_refuses_the_move(self):
-        """An org requiring only the covered action refuses the move."""
+    def test_an_org_requiring_only_share_form_admin_refuses_the_move(self):
+        """Any requirement covers the transfer."""
         alice = self._move_appointing_an_admin()
         self._require([GATE_SHARE_FORM_ADMIN])
 
@@ -703,6 +703,22 @@ class TestFormMoveOwners(OrgWiringTestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(self._project_of_the_form(), self.org_project)
         self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+
+    @gating(GATE_TRANSFER_PROJECT, GATE_SHARE_FORM_ADMIN)
+    def test_a_transfer_does_not_read_the_admins_a_move_appoints(self):
+        """Any requirement covers both actions, for the same owners, so the
+        transfer decides alone."""
+        self._personal_form()
+        self._require([GATE_SHARE_FORM_ADMIN])
+
+        with patch(
+            "onadata.apps.api.viewsets.project_viewset.move_appoints_admins"
+        ) as appoints:
+            response = self._move(self.org_project)
+
+        self.assert_enrol_required(response)
+        self.assertEqual(response.data["audience"], GATE_TRANSFER_PROJECT)
+        appoints.assert_not_called()
 
     def _move_appointing_an_admin(self):
         """A personal form whose meta permissions make an editor of

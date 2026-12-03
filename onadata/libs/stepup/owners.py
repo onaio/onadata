@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The accounts that own what a gated action touches.
 
-Each helper is a generator, so the related rows it reads are fetched only
-when a gate needs the owners.
+Most helpers are generators, and the others return querysets, so the rows
+they read are fetched only when a gate needs the owners.
 """
 
 from django.db import DEFAULT_DB_ALIAS
@@ -32,16 +32,16 @@ def form_owners(xform):
     yield xform.user_id
     yield xform.project.organization_id
     if xform.is_merged_dataset:
-        yield from _merged_source_owners(xform.pk)
+        yield from _merged_source_owners((xform.pk,))
 
 
-def _merged_source_owners(merged_pk):
+def _merged_source_owners(merged_pks):
     """The accounts owning each source form, and its project, of the merged
-    dataset ``merged_pk``, deleted ones too. Reads the primary, as
-    :func:`source_forms` does."""
+    datasets with primary keys ``merged_pks``, deleted ones too. Reads the
+    primary, as :func:`source_forms` does."""
     for user_id, organization_id in (
         MergedXForm.objects.using(DEFAULT_DB_ALIAS)
-        .filter(pk=merged_pk)
+        .filter(pk__in=merged_pks)
         .order_by()
         .values_list("xforms__user_id", "xforms__project__organization_id")
         .distinct()
@@ -187,24 +187,24 @@ def granted_owners(granted):
 def new_role_owners(granted, users):
     """The accounts owning each object in ``granted``, ``(object, role)``
     pairs, that one of ``users`` does not hold the role on yet by a direct
-    grant, as :func:`roles_not_held` counts it."""
-    yield from granted_owners(roles_not_held(granted, users))
+    grant, as :func:`roles_not_held` counts it. Reads the grants from the
+    primary, as the requirement lookup does."""
+    yield from granted_owners(roles_not_held(granted, users, using=DEFAULT_DB_ALIAS))
 
 
 def team_holding_owners(teams):
-    """The accounts owning each project and form ``teams`` own or manage.
+    """The accounts owning each project and form ``teams`` own or manage, and
+    each source form, and its project, of a merged dataset among those forms.
 
     Joining or moving a team hands its roles on, so an organisation whose
     project or form a team owns or manages governs that too, whichever
     organisation the team belongs to. A lesser role hands out nothing the
-    gated actions protect, so its organisation does not count."""
-    projects, xforms = team_admin_objects(teams)
+    gated actions protect, so its organisation does not count. Reads the
+    primary, as the requirement lookup does."""
+    projects, xforms = team_admin_objects(teams, using=DEFAULT_DB_ALIAS)
     yield from projects.values_list("organization_id", flat=True).distinct()
-    for user_id, organization_id in xforms.values_list(
-        "user_id", "project__organization_id"
-    ).distinct():
-        yield user_id
-        yield organization_id
+    yield from _form_and_project_owners(xforms)
+    yield from _merged_source_owners(xforms.filter(is_merged_dataset=True).values("pk"))
 
 
 def team_owners(team):

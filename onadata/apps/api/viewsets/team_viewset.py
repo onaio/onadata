@@ -5,6 +5,7 @@ The /teams API endpoint implementation.
 from itertools import chain
 
 from django.contrib.auth import get_user_model
+from django.db import DEFAULT_DB_ALIAS
 from django.utils.translation import gettext as _
 
 from rest_framework import status
@@ -44,7 +45,7 @@ from onadata.libs.stepup.drf import (
     locked_for_gates,
 )
 from onadata.libs.stepup.gate import changed_gated_actions
-from onadata.libs.stepup.owners import team_owners
+from onadata.libs.stepup.owners import form_owners, team_owners
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
     GATE_REMOVE_ORG_ADMIN,
@@ -99,16 +100,18 @@ def _takes_the_owners_name(team, validated_data):
 
 def _share_owners(team, project, role_name, grants_new_admin):
     """The accounts owning the team, the project, and each form of the project
-    that the share makes someone an owner or manager of.
+    that the share makes someone an owner or manager of, as
+    :func:`form_owners` counts them.
 
     A form on which the team holds the role already counts only when the
-    form's meta permissions, applied again, promote one of its users."""
+    form's meta permissions, applied again, promote one of its users. Reads
+    the forms from the primary, as the requirement lookup does."""
     yield team.organization_id
     yield project.organization_id
     for xform in team_share_admin_forms(
-        team, project.xform_set.all(), role_name, grants_new_admin
+        team, project.xform_set.using(DEFAULT_DB_ALIAS), role_name, grants_new_admin
     ):
-        yield xform.user_id
+        yield from form_owners(xform)
 
 
 def _renames_or_moves(team, validated_data) -> bool:

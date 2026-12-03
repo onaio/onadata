@@ -14,6 +14,7 @@ from onadata.apps.logger.models import (
     Project,
     XForm,
 )
+from onadata.apps.logger.models.xform import XFormUserObjectPermission
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.serializers.merged_xform_serializer import MergedXFormSerializer
@@ -97,6 +98,24 @@ class TestNewRoleOwners(TestBase):
 
         self.assertTrue(owners)
         self.assertEqual(len(three.captured_queries), len(one.captured_queries))
+
+    def test_reads_the_grants_from_the_primary(self):
+        """``dave`` has just been made a manager, which the replica does not
+        see yet. ``TestBase`` is a TransactionTestCase, as ``lagging_replica``
+        needs."""
+        granted = self._granted()
+        self.assertTrue(list(new_role_owners(granted, (self.dave,))))
+
+        with lagging_replica():
+            for obj in (self.xform.project, self.xform):
+                ManagerRole.add(self.dave, obj)
+            self.assertFalse(
+                XFormUserObjectPermission.objects.filter(user=self.dave).exists()
+            )
+
+            owners = list(new_role_owners(granted, (self.alice, self.dave)))
+
+        self.assertEqual(owners, [])
 
 
 class TestContentOwners(TestBase):

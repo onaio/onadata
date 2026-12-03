@@ -8,18 +8,21 @@ from django.utils import timezone
 
 from guardian.shortcuts import get_perms
 
-from onadata.apps.api.models import Team
+from onadata.apps.api.models import OrganizationProfile, Team
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.logger.models import Project, XForm
+from onadata.apps.logger.models.xform import XFormGroupObjectPermission
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole, get_role
 from onadata.libs.stepup.owners import team_holding_owners
 from onadata.libs.stepup.sharing import team_admin_objects, team_reaches_admin_role
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_MANAGER,
     EDITOR_STAYS_BELOW_ADMIN,
 )
+from onadata.libs.tests.stepup.test_owners import MergedDatasetTestCase
 from onadata.libs.utils.common_tags import XFORM_META_PERMS
 
 NOTHING = (set(), set())
@@ -199,3 +202,63 @@ class TestTeamAdminHoldings(TestBase):
 
         self.assertEqual(self._holdings(), (set(), {xform.pk for xform in xforms}))
         self.assertEqual(self._query_counts(), one_form)
+
+
+class TestTeamHoldingMergedSources(MergedDatasetTestCase):
+    """``dreamteam`` belongs to ``denoinc``, which owns only the project of a
+    source form of ``self.merged``."""
+
+    def setUp(self):
+        super().setUp()
+        # Creating a team grants its organisation's created_by permissions on it.
+        OrganizationProfile.objects.filter(user=self.org_user).update(
+            created_by=self.user
+        )
+        self.team = Team.objects.create(
+            name="dreamteam", organization=self.org_user, created_by=self.user
+        )
+        self.merged_form = XForm.objects.get(pk=self.merged.pk)
+        self.assertEqual(self.merged.project.organization, self.user)
+        self.assertEqual(self.merged.user, self.user)
+
+    def _manage(self, merged):
+        xform = XForm.objects.get(pk=merged.pk)
+        ManagerRole.add(self.team, xform)
+        self.assertEqual(get_role(get_perms(self.team, xform), xform), ManagerRole.name)
+
+    def test_a_merged_dataset_the_team_manages_counts_its_sources(self):
+        """Its submissions are those of its source forms."""
+        self._manage(self.merged)
+
+        self.assertEqual(
+            set(team_holding_owners([self.team])), {self.user.pk, self.org_user.pk}
+        )
+
+    def test_the_query_count_does_not_grow_with_the_merged_datasets(self):
+        """The sources of every merged dataset are read together."""
+        self._manage(self.merged)
+        # Also warms the content type cache the counts would otherwise include.
+        list(team_holding_owners([self.team]))
+        with CaptureQueriesContext(connection) as one:
+            list(team_holding_owners([self.team]))
+        self._manage(self._merge())
+        self._manage(self._merge())
+
+        with CaptureQueriesContext(connection) as three:
+            owners = set(team_holding_owners([self.team]))
+
+        self.assertIn(self.org_user.pk, owners)
+        self.assertEqual(len(three.captured_queries), len(one.captured_queries))
+
+    def test_reads_the_primary(self):
+        """The replica lags, so it misses the team's new role. ``TestBase`` is
+        a TransactionTestCase, as ``lagging_replica`` needs."""
+        with lagging_replica():
+            ManagerRole.add(self.team, self.merged_form)
+            self.assertFalse(
+                XFormGroupObjectPermission.objects.filter(group=self.team).exists()
+            )
+
+            owners = set(team_holding_owners([self.team]))
+
+        self.assertEqual(owners, {self.user.pk, self.org_user.pk})

@@ -242,16 +242,13 @@ class ProjectViewSet(
         data takes on a public project's visibility. The form's meta
         permissions, re-applied after the move, can make the new project's
         users its owners or managers. Where transfers are gated, the transfer
-        grant covers that."""
+        grant covers that. Any organisation requirement covers both actions,
+        for the same owners, so the transfer alone decides for a user with no
+        factor too."""
         transfers = moves_form_to_another_account(xform, project)
 
         def appoints_admins_not_covered_by_a_transfer():
             if transfers and is_gated(GATE_TRANSFER_PROJECT):
-                return False
-            return move_appoints_admins(xform, project)
-
-        def appoints_admins_covered_by_a_transfer():
-            if not (transfers and is_gated(GATE_TRANSFER_PROJECT)):
                 return False
             return move_appoints_admins(xform, project)
 
@@ -266,7 +263,6 @@ class ProjectViewSet(
                 ),
             ),
             owners=_form_move_owners(xform, project),
-            covers=((GATE_SHARE_FORM_ADMIN, appoints_admins_covered_by_a_transfer),),
         )
 
     def update(self, request, *args, **kwargs):
