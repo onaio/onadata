@@ -193,6 +193,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
                 _create_entity_from_instance(instance, registration_form, entity_node)
 
         else:
+            # Re-saving an unchanged submission must not overwrite later updates
             if (
                 entity.deleted_at is None
                 and entity.pk not in applied_entity_ids
