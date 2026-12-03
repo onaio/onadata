@@ -28,7 +28,10 @@ from onadata.apps.logger.models.kms import KMSKey
 from onadata.apps.logger.models.survey_type import SurveyType
 from onadata.apps.logger.models.xform import XForm
 from onadata.apps.logger.models.xform_version import XFormVersion
-from onadata.apps.logger.xform_instance_parser import AttachmentNameError
+from onadata.apps.logger.xform_instance_parser import (
+    AttachmentNameError,
+    DuplicateInstance,
+)
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.kms.tools import encrypt_xform
 from onadata.libs.test_utils.lagging_replica import lagging_replica
@@ -795,6 +798,41 @@ class CreateInstanceTestCase(PyxformTestCase, TestBase):
         instance.refresh_from_db()
         self.assertEqual(instance.xml, latest_xml)
         self.assertEqual(instance.uuid, "f793c627-ce05-4225-8426-b59b86416754")
+
+    def test_resubmit_superseded_entity_update(self):
+        """Re-sending an edited submission's earlier version does not update the Entity"""
+        xform = self._publish_entity_update_form(self.user)
+        old_uuid = "45d27780-48fd-4035-8655-9332649385bd"
+        new_uuid = "e8b3cb3a-56a0-4bba-b3c1-3c8e0a1d2f5a"
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", old_uuid
+        )
+        old_xml = instance.xml
+        edited_xml = old_xml.replace(
+            "<circumference>30</circumference>", "<circumference>31</circumference>"
+        ).replace(f"uuid:{old_uuid}", f"uuid:{new_uuid}")
+        Instance.objects.filter(pk=instance.pk).update(xml=edited_xml, uuid=new_uuid)
+        InstanceHistory.objects.create(
+            xform_instance=instance, uuid=old_uuid, user=self.user, xml=old_xml
+        )
+        self._simulate_existing_entity()
+        self._create_entity_update_instance(
+            xform, 32, "2024-06-19", "fa6bcdce-e344-4dbd-9227-0f1cbdddb09c"
+        )
+        request = HttpRequest()
+        request.user = self.user
+
+        result = create_instance(
+            self.user.username,
+            BytesIO(old_xml.encode("utf-8")),
+            [],
+            request=request,
+        )
+
+        self.assertIsInstance(result, DuplicateInstance)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 32)
+        self.assertEqual(self.entity.history.count(), 1)
 
     @override_settings(INSTANCE_EDIT_CONFLICT_RESOLUTION="last_write_wins")
     def test_edit_conflict_resolution_last_write_wins(self):
