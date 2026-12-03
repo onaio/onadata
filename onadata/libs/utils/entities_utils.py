@@ -153,6 +153,9 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
     :param instance: Instance to create/update Entity from
     """
+    if instance.deleted_at is not None:
+        return
+
     registration_form_qs = RegistrationForm.objects.filter(
         xform=instance.xform, is_active=True
     )
