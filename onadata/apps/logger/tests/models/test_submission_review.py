@@ -170,21 +170,9 @@ class TestSubmissionReview(TestBase):
         self._simulate_existing_entity()
         xform = self._publish_entity_update_form(self.user)
         MetaData.submission_review(xform, "true")
-        xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>'
-            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
-            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
-            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
-            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
-            "<circumference>30</circumference>"
-            "<today>2024-05-28</today>"
-            "<meta>"
-            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
-            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48" update="1" baseVersion=""/>'
-            "</meta>"
-            "</data>"
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
         )
-        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
 
         SubmissionReview.objects.create(
             instance=instance, status=SubmissionReview.APPROVED
