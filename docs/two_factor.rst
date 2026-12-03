@@ -552,11 +552,11 @@ not empty also covers ``org-two-factor-policy``, ``remove-org-admin``,
 stored ``two_factor_required_actions`` does not show these audiences. Thus,
 without a factor, the members that a requirement binds cannot remove it or
 remove the owners who have a factor. They also cannot move a project or form
-into or out of the organisation, or merge forms into a dataset in one of its
-projects. They also cannot make another account an owner or manager. That
-account could use its own factor to pass each gate. The requirement applies
-only to actions that the deployment gates. A user with a factor gets the usual
-challenge. Federated mode does not change.
+into or out of the organisation, or merge another account's forms into a
+dataset in one of its projects. They also cannot make another account an
+owner or manager. That account could use its own factor to pass each gate. The
+requirement applies only to actions that the deployment gates. A user with a
+factor gets the usual challenge. Federated mode does not change.
 
 The requirement does not cover the deletion of projects, forms or data. It
 also does not cover the removal of a role from one project or one form.

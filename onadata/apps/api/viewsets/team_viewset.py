@@ -190,8 +190,7 @@ class TeamViewSet(
         project, removes organisation owners. ``user`` is the member who
         leaves, or None when the whole team goes.
 
-        Call it in a gated section, with ``team`` from ``locked_for_gates``. A
-        rename holds the same lock, so the check sees the stored name."""
+        Call it in a gated section, with ``team`` from ``locked_for_gates``."""
         if not is_gated(GATE_REMOVE_ORG_ADMIN):
             return None
         leaves = user is None or team.user_set.filter(pk=user.pk).exists()
