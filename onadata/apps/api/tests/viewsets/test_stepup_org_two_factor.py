@@ -414,6 +414,16 @@ class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
             statements, "main_userprofile", "auth_user", "main_userprofile"
         )
 
+    def test_a_person_profiles_update_locks_where_an_action_is_gated(self):
+        """Where an action is gated, a person's profile update locks the row
+        before it saves it.
+        """
+        self.assertTrue(gated_actions())
+        statements = self._statements(
+            lambda: self._patch_profile({"city": "Nairobi"}, self.user.username)
+        )
+        self._assert_locked_before(statements, "main_userprofile", "main_userprofile")
+
     @gating()
     def test_a_person_profiles_update_takes_no_lock_where_nothing_is_gated(self):
         """Where nothing is gated, a person's profile update locks no row.
