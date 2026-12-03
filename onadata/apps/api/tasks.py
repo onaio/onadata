@@ -221,9 +221,10 @@ def regenerate_form_instance_json(xform_id: int):
 def share_project_async(project_id, username, role, remove=False, repeat_only=False):
     """Share project asynchronously.
 
-    ``repeat_only`` marks a share that was let through without a step-up
-    grant because the user already held every owner or manager role it
-    grants. It is skipped if one of those roles was revoked since."""
+    ``repeat_only`` marks a share that the gate let through without a
+    step-up grant, because it gave the user no owner or manager role that
+    they lacked. The task skips it if it would now give one: a role was
+    revoked since, or a form's meta permissions now raise the role."""
     try:
         project = Project.objects.get(pk=project_id)
 
@@ -249,8 +250,8 @@ def _repeat_project_share(project, username, role):
         user, project_admin_roles_granted(project, role)
     ):
         logger.warning(
-            "Skipped a repeat share of project %s: the user no longer holds "
-            "the role it repeats.",
+            "Skipped a repeat share of project %s: it would give the user an "
+            "owner or manager role that they lack.",
             project.pk,
         )
         return

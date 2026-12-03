@@ -3,7 +3,10 @@
 Project invitations serializer
 """
 import re
+from functools import partial
+
 from django.conf import settings
+from django.db import transaction
 from django.utils.translation import gettext as _
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -117,7 +120,11 @@ class ProjectInvitationSerializer(serializers.ModelSerializer):
         updated_instance = super().update(instance, validated_data)
 
         if has_email_changed:
-            self._send_project_invitation_email(instance.id)
+            # The task reads the email from the row. An update can run in a
+            # transaction, so queue the task once the new email is committed.
+            transaction.on_commit(
+                partial(self._send_project_invitation_email, instance.id)
+            )
 
         return updated_instance
 

@@ -311,7 +311,8 @@ Audience                       Action
 ``grant-org-admin``            a change that makes a user an owner or manager on
                                ``/api/v1/orgs/{org}/members`` or ``/api/v2/orgs/{org}/members``;
                                a change that adds a user to the Owners team of the
-                               organisation
+                               organisation; a change on ``/api/v1/teams/{pk}`` that
+                               gives a team with members the Owners name
 ``rotate-org-key``             ``POST /api/v1/orgs/{org}/rotate-key``
 ``change-username``            a change to ``username`` on ``/api/v1/profiles/{username}``
 ``change-webhook``             a new webhook on ``/api/v1/restservices``, or a change

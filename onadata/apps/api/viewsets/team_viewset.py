@@ -5,6 +5,7 @@ The /teams API endpoint implementation.
 from itertools import chain
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils.translation import gettext as _
 
 from rest_framework import status
@@ -38,6 +39,7 @@ from onadata.libs.serializers.share_team_project_serializer import (
 )
 from onadata.libs.serializers.team_serializer import TeamSerializer
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import locked_for_gates
 from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
@@ -208,13 +210,17 @@ class TeamViewSet(
                     status_code = status.HTTP_400_BAD_REQUEST
                     data["username"] = [_(f"User `{username}` does not exist.")]
                 else:
-                    refusal = self._join_refusal(request, team, user)
-                    if refusal is not None:
-                        return refusal
-                    if request.method == "POST":
-                        add_user_to_team(team, user)
-                    elif request.method == "DELETE":
-                        remove_user_from_team(team, user)
+                    # A rename locks the team row before it checks the members,
+                    # so a join that holds the same lock sees the stored name.
+                    with transaction.atomic():
+                        team = locked_for_gates(team)
+                        refusal = self._join_refusal(request, team, user)
+                        if refusal is not None:
+                            return refusal
+                        if request.method == "POST":
+                            add_user_to_team(team, user)
+                        elif request.method == "DELETE":
+                            remove_user_from_team(team, user)
                     status_code = status.HTTP_201_CREATED
             else:
                 status_code = status.HTTP_400_BAD_REQUEST

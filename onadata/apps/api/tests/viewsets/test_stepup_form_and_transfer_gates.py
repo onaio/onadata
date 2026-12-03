@@ -550,6 +550,22 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertFalse(self.xform.shared)
         self.assertFalse(self.xform.shared_data)
 
+    def test_the_move_reads_the_project_on_the_locked_row(self):
+        """The check sees the destination public, as it is once locked, not
+        as the view loaded it."""
+        self._project_create({"name": "closed"})
+        closed = self.project
+        stale = Project.objects.get(pk=closed.pk)
+        Project.objects.filter(pk=closed.pk).update(shared=True)
+        self.assertFalse(stale.shared)
+
+        with patch.object(ProjectViewSet, "get_object", return_value=stale):
+            response = self._move(closed)
+
+        self.assert_challenged(response)
+        self._reload()
+        self.assertEqual(self.xform.project, self.private_project)
+
     def test_a_move_locks_both_projects_before_the_form(self):
         """The form save writes the destination project's row. The move locks
         the projects first, as an update does, so the two cannot deadlock."""

@@ -4,6 +4,7 @@ Tests for the step-up gates on the team endpoints.
 """
 
 import json
+from unittest.mock import patch
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -583,6 +584,22 @@ class TestRenameTeamToOwnersGate(TeamGateTestCase):
     def _team_name(self):
         self.team.refresh_from_db()
         return self.team.name
+
+    def test_a_join_reads_the_team_from_the_locked_row(self):
+        """A join that loaded the team before a rename to the Owners name
+        committed checks the stored name. The rename locks the team row before
+        it checks the members, and the join holds the same lock."""
+        carol = self._create_user("carol", "carol", create_profile=True)
+        stale = Team.objects.get(pk=self.team.pk)
+        Team.objects.filter(pk=self.team.pk).update(name=self.owners_name)
+        self.assertNotEqual(stale.name, self.owners_name)
+
+        with patch.object(TeamViewSet, "get_object", return_value=stale):
+            response = self._members("post", self.team, username="carol")
+
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(response.data["audience"], "grant-org-admin")
+        self.assertFalse(self._in_team(self.team, carol))
 
     def test_renaming_a_team_with_members_to_owners_is_challenged(self):
         """Without a grant, the rename answers 401 and makes no owner."""
