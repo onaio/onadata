@@ -698,7 +698,7 @@ def create_instance(
         duplicate_instance = history.xform_instance
         # ensure we have saved the extra attachments
         with transaction.atomic():
-            duplicate_instance.save()
+            duplicate_instance.save(update_fields=["json", "date_modified"])
             save_attachments(
                 xform, duplicate_instance, media_files, remove_deleted_media=True
             )
