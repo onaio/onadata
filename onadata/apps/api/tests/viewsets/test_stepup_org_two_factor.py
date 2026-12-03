@@ -388,10 +388,10 @@ class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
             "api_organizationprofile",
         )
 
-    def _patch_profile(self, data):
+    def _patch_profile(self, data, username="denoinc"):
         view = UserProfileViewSet.as_view({"patch": "partial_update"})
         request = self.factory.patch("/", data=data, format="json", **self.extra)
-        return view(request, user="denoinc")
+        return view(request, user=username)
 
     def test_the_row_is_read_for_update_before_the_save(self):
         """The row is locked before the user row and the profile are saved."""
@@ -413,6 +413,22 @@ class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
         self._assert_locked_before(
             statements, "main_userprofile", "auth_user", "main_userprofile"
         )
+
+    @gating()
+    def test_a_person_profiles_update_takes_no_lock_where_nothing_is_gated(self):
+        """Where nothing is gated, a person's profile update locks no row.
+
+        Their settings page saves the user row first, with no lock.
+        """
+        self.assertEqual(gated_actions(), frozenset())
+        statements = self._statements(
+            lambda: self._patch_profile({"city": "Nairobi"}, self.user.username)
+        )
+        self.assertTrue(
+            [sql for sql in statements if sql.startswith('UPDATE "main_userprofile"')],
+            statements,
+        )
+        self.assertFalse([sql for sql in statements if "FOR UPDATE" in sql], statements)
 
 
 @gating(GATE_ORG_TWO_FACTOR_POLICY, "require-auth-toggle")
