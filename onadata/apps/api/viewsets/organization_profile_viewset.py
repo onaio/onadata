@@ -334,7 +334,9 @@ class OrganizationProfileViewSet(
 
     def _locked_for_update(self, request, instance):
         # A policy set while nothing is gated has effect once gating starts,
-        # so a concurrent save must not write an old one back.
+        # so a concurrent save must not write an old one back. ``update``
+        # opens the transaction, since ``gated_update`` opens one only where
+        # an action is gated.
         return locked(instance)
 
     def update(self, request, *args, **kwargs):  # pylint: disable=unused-argument

@@ -333,11 +333,17 @@ class UserProfileViewSet(
         username = kwargs.get("user")
         request_username = request.user.username if request.user else ""
         safe_cache_delete(f"{USER_PROFILE_PREFIX}{username}{request_username}")
-        return self.gated_update(
-            request,
-            lambda profile, data: self._step_up_refusal(request, profile, data),
-            partial=kwargs.get("partial", False),
-        )
+        with transaction.atomic():
+            return self.gated_update(
+                request,
+                lambda profile, data: self._step_up_refusal(request, profile, data),
+                partial=kwargs.get("partial", False),
+            )
+
+    def _locked_for_update(self, request, instance):
+        # An organisation update locks this row before it saves the user row.
+        # Lock it first here too, gated or not, so the two cannot deadlock.
+        return locked(instance)
 
     def destroy(self, request, *args, **kwargs):
         """Deleting an organisation's profile deletes the organisation."""

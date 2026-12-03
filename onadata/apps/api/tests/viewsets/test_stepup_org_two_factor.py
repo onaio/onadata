@@ -22,6 +22,7 @@ from onadata.apps.api.viewsets.organization_profile_viewset import (
     OrganizationProfileViewSet,
 )
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
+from onadata.apps.api.viewsets.user_profile_viewset import UserProfileViewSet
 from onadata.apps.api.viewsets.v2.organization_profile_viewset import (
     OrganizationProfileViewSet as OrganizationProfileViewSetV2,
 )
@@ -346,39 +347,72 @@ class TestAnUpdateLocksTheOrganisation(OrgTwoFactorTestCase):
     """The save writes the whole row, the policy too. Without a row lock, an
     edit that loads the profile before another request sets a policy, and
     saves after it, writes the old policy back. The update locks the row also
-    where nothing is gated: a policy set then has effect once gating starts."""
+    where nothing is gated: a policy set then has effect once gating starts.
 
-    def _assert_read_for_update_before_the_save(self):
+    An update of the organisation's profile through ``/profiles`` writes the
+    same profile row and the user row. Both endpoints lock the profile row
+    before they write the user row, so the two cannot deadlock.
+    """
+
+    def _statements(self, patch):
         with CaptureQueriesContext(connection) as queries:
-            response = self._patch_org({"name": "Renamed"})
+            response = patch()
 
         self.assertEqual(response.status_code, 200, response.data)
-        statements = [query["sql"] for query in queries.captured_queries]
+        return [query["sql"] for query in queries.captured_queries]
+
+    def _assert_locked_before(self, statements, locked_table, *written_tables):
         locks = [
             index
             for index, sql in enumerate(statements)
             if sql.startswith("SELECT")
             and "FOR UPDATE" in sql
-            and '"api_organizationprofile"' in sql
-        ]
-        saves = [
-            index
-            for index, sql in enumerate(statements)
-            if sql.startswith('UPDATE "api_organizationprofile"')
+            and f'"{locked_table}"' in sql
         ]
         self.assertTrue(locks, statements)
-        self.assertTrue(saves, statements)
-        self.assertLess(locks[0], saves[0])
+        for table in written_tables:
+            writes = [
+                index
+                for index, sql in enumerate(statements)
+                if sql.startswith(f'UPDATE "{table}"')
+            ]
+            self.assertTrue(writes, (table, statements))
+            self.assertLess(locks[0], writes[0], table)
+
+    def _assert_org_update_locks_first(self):
+        statements = self._statements(lambda: self._patch_org({"name": "Renamed"}))
+        self._assert_locked_before(
+            statements,
+            "api_organizationprofile",
+            "auth_user",
+            "api_organizationprofile",
+        )
+
+    def _patch_profile(self, data):
+        view = UserProfileViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch("/", data=data, format="json", **self.extra)
+        return view(request, user="denoinc")
 
     def test_the_row_is_read_for_update_before_the_save(self):
-        """The row is read for update before the save."""
-        self._assert_read_for_update_before_the_save()
+        """The row is locked before the user row and the profile are saved."""
+        self._assert_org_update_locks_first()
 
     @gating()
     def test_the_row_is_locked_where_nothing_is_gated(self):
-        """The row is read for update before the save where nothing is gated."""
+        """Where nothing is gated, the row is locked before any save."""
         self.assertEqual(gated_actions(), frozenset())
-        self._assert_read_for_update_before_the_save()
+        self._assert_org_update_locks_first()
+
+    @gating()
+    def test_a_profiles_update_locks_the_profile_first(self):
+        """Where nothing is gated, ``/profiles`` locks the organisation's
+        profile row before it saves the user row.
+        """
+        self.assertEqual(gated_actions(), frozenset())
+        statements = self._statements(lambda: self._patch_profile({"city": "Nairobi"}))
+        self._assert_locked_before(
+            statements, "main_userprofile", "auth_user", "main_userprofile"
+        )
 
 
 @gating(GATE_ORG_TWO_FACTOR_POLICY, "require-auth-toggle")
