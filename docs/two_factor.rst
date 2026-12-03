@@ -5,9 +5,9 @@ A deployment can let an account protect its sign-in with a second factor. The
 second factor is an authenticator app (TOTP). Single-use recovery codes
 replace the app if the user loses it.
 
-Each endpoint on this page acts on the authenticated caller only. No endpoint
-accepts a username. Thus, no caller can change the second factor of another
-user.
+The ``/api/v1/totp`` and ``/api/v1/stepup`` endpoints act on the
+authenticated caller only. They accept no username. Thus, no caller can change
+the second factor of another user.
 
 The second-factor endpoints are under ``/api/v1/totp``. The step-up
 endpoints are under ``/api/v1/stepup``, and ``/api/v1/user/capabilities``
@@ -486,8 +486,9 @@ then hide the controls that do not apply::
 The startup checks report a step-up configuration that will not work as
 intended. A WSGI server does not run the checks. Thus, the WSGI application
 does not load if a step-up check, or the ona-oidc check of the ``STEP_UP``
-block of the provider (``oidc.E003``), reports an error. ``manage.py check``
-shows all results.
+block of the provider (``oidc.E003``), reports an error. uWSGI then answers
+each request with an error. To make the process exit, set ``need-app = true``.
+``manage.py check`` shows all results.
 
 Step-up always uses the authorization code flow. Thus, ``oidc.E003``
 reports a provider that has a ``STEP_UP`` block but no ``TOKEN_ENDPOINT``

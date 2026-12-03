@@ -129,7 +129,7 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         return Response({"grant": grant})
 
     def verify_step_up_context(self, request, context):
-        """The state must belong to the session redeeming it."""
+        """The state must belong to the user redeeming it."""
         if context.get("user_pk") != request.user.pk:
             logger.warning("step-up: state belongs to a different user")
             return "state_user_mismatch"
