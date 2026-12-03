@@ -643,7 +643,9 @@ class TestShareRoutesReadThePrimary(PrimaryReadTestCase):
                 )
 
         self.assert_challenged(response, GATE_SHARE_FORM_ADMIN)
-        self.assertEqual(owners.call_args.args[0].project_id, target.pk)
+        shared_form = owners.call_args.args[0]
+        self.assertEqual(shared_form.project_id, target.pk)
+        self.assertIn(self.dave.pk, set(form_owners(shared_form)))
 
     def test_a_team_share_counts_the_organisation_a_team_has_moved_to(self):
         """Depends on the locked team in the check of ``TeamViewSet.share``."""
