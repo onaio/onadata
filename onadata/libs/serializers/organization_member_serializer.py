@@ -118,6 +118,7 @@ class OrganizationMemberSerializer(serializers.Serializer):
             "email_subject", SHARE_ORG_SUBJECT.format(username, organization.name)
         )
         remove = validated_data.get("remove")
+        repeat_only = validated_data.get("repeat_only", False)
 
         if username:
             user = User.objects.get(username=username)
@@ -126,7 +127,9 @@ class OrganizationMemberSerializer(serializers.Serializer):
                 remove_user_from_organization(organization, user)
 
             else:
-                add_user_to_organization(organization, user, role)
+                add_user_to_organization(
+                    organization, user, role, repeat_only=repeat_only
+                )
 
                 if email_msg and email_subject and user.email:
                     send_mail(

@@ -7,10 +7,12 @@ import logging
 
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext as _
 
+from multidb.pinning import use_master
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -56,6 +58,7 @@ from onadata.libs.serializers.xform_serializer import (
     XFormSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import locked
 from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
@@ -93,10 +96,14 @@ User = get_user_model()
 
 def _publishes_data(project, validated_data):
     """Saving a public project makes every private form in it public, data
-    included, whether or not ``public`` is what changed."""
+    included, whether or not ``public`` is what changed. That write goes to
+    the primary, so the check reads the primary too."""
     if not validated_data.get("shared", project.shared):
         return False
-    return not project.shared or project.xform_set.filter(shared=False).exists()
+    if not project.shared:
+        return True
+    with use_master:
+        return project.xform_set.filter(shared=False).exists()
 
 
 def _transfers(project, validated_data):
@@ -300,11 +307,16 @@ class ProjectViewSet(
         permissions. A target who already holds the role needs no grant, and
         the share is then marked ``repeat_only`` in ``validated_data``. The
         task checks such a share again when it runs, in case a role was
-        revoked in between."""
+        revoked in between.
+
+        A share that grants no admin role is marked too. The task reads the
+        meta permissions again, and drops the share if they now make it
+        appoint an admin."""
         if not is_gated(GATE_SHARE_PROJECT_ADMIN):
             return None
         granted = project_admin_roles_granted(self.object, validated_data["role"])
         if not granted:
+            validated_data["repeat_only"] = True
             return None
         targets = User.objects.filter(
             username__in=validated_data["username"].split(",")
@@ -442,22 +454,27 @@ class ProjectViewSet(
             return Response(serializer.data)
 
         if method == "PUT":
-            invitation_id = request.data.get("invitation_id")
-            try:
-                invitation = get_object_or_404(
-                    ProjectInvitation,
-                    pk=invitation_id,
-                    project=project,
-                )
-            except (ValueError, TypeError, OverflowError) as error:
-                raise Http404 from error
-            draft_request_data = self.request.data.copy()
-            draft_request_data["project"] = project.pk
-            data = draft_request_data
-            serializer = self.get_serializer(
-                invitation,
-                data=data,
+            return self._update_invitation(request, project)
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _update_invitation(self, request, project):
+        """Update a pending invitation. The row stays locked from the status
+        check to the save, so a concurrent revocation is not undone."""
+        invitation_id = request.data.get("invitation_id")
+        try:
+            invitation = get_object_or_404(
+                ProjectInvitation,
+                pk=invitation_id,
+                project=project,
             )
+        except (ValueError, TypeError, OverflowError) as error:
+            raise Http404 from error
+        data = request.data.copy()
+        data["project"] = project.pk
+        with transaction.atomic():
+            invitation = locked(invitation)
+            serializer = self.get_serializer(invitation, data=data)
             serializer.is_valid(raise_exception=True)
             serializer.check_can_save()
             refusal = self._invite_admin_refusal(
@@ -466,9 +483,7 @@ class ProjectViewSet(
             if refusal is not None:
                 return refusal
             serializer.save()
-            return Response(serializer.data)
-
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(serializer.data)
 
     @action(detail=True, methods=["POST"], url_path="revoke-invitation")
     def revoke_invitation(self, request, *args, **kwargs):

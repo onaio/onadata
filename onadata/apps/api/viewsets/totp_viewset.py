@@ -761,7 +761,19 @@ class TOTPViewSet(ViewSet):
             )
         if not code:
             return _missing_code_response()
-        if not _verify_code(request.user, code, method):
+        # A cache fault raises out of the transaction, so the code is not
+        # spent and the user can try it again.
+        try:
+            with transaction.atomic():
+                verified = _verify_code(request.user, code, method)
+                grant = issue_grant(request.user.pk, audience) if verified else None
+        except CacheWriteFailed:
+            logger.exception("step-up: the cache did not store the grant")
+            return Response(
+                {"error": STEP_UP_UNAVAILABLE},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        if not verified:
             record_verification_failure(
                 request, request.user, {"audience": audience, "method": method}
             )
@@ -771,12 +783,4 @@ class TOTPViewSet(ViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
         clear_verification_failures(request.user)
-        try:
-            grant = issue_grant(request.user.pk, audience)
-        except CacheWriteFailed:
-            logger.exception("step-up: the cache did not store the grant")
-            return Response(
-                {"error": STEP_UP_UNAVAILABLE},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
         return Response({"verified": True, "grant": grant})

@@ -21,10 +21,11 @@ from oidc.stepup_grants import spend_grant
 from onadata.apps.api.models.organization_profile import create_organization_team
 from onadata.apps.api.tasks import share_project_async
 from onadata.apps.api.tools import add_user_to_team
-from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
+from onadata.apps.api.viewsets.project_viewset import ProjectViewSet, _publishes_data
 from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.apps.logger.models import EntityList, Project, ProjectInvitation, XForm
 from onadata.apps.logger.models.project import ProjectUserObjectPermission
+from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.models.share_project import ShareProject
 from onadata.libs.models.share_xform import ShareXForm
 from onadata.libs.permissions import (
@@ -45,6 +46,7 @@ from onadata.libs.stepup.sharing import (
     grants_admin_role,
     project_admin_roles_granted,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_MANAGER,
     EDITOR_BECOMES_OWNER,
@@ -404,6 +406,23 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 200)
         invitation.refresh_from_db()
         self.assertEqual(invitation.role, EditorRole.name)
+
+    def test_an_update_reads_the_status_on_the_locked_row(self, _send):
+        """A revocation can commit after the view loads the invitation. The
+        status check and the save use the row as it is once locked."""
+        invitation = self._pending(ManagerRole.name)
+        stale = ProjectInvitation.objects.get(pk=invitation.pk)
+        ProjectInvitation.objects.filter(pk=invitation.pk).update(
+            status=ProjectInvitation.Status.REVOKED
+        )
+        self.assertEqual(stale.status, ProjectInvitation.Status.PENDING)
+
+        with patch(f"{PROJECT_VIEWSET}.get_object_or_404", return_value=stale):
+            response = self._update(stale, ManagerRole.name)
+
+        self.assertEqual(response.status_code, 400, response.data)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, ProjectInvitation.Status.REVOKED)
 
     def test_an_invalid_invitation_keeps_the_grant(self, _send):
         """Validation comes first, so a mistyped email does not spend it."""
@@ -783,6 +802,31 @@ class TestPublishProjectDataGate(StepUpGateTestCase):
         self.assertFalse(self.project.shared)
 
 
+class TestPublishDataCheckReadsThePrimary(TestBase):
+    """The update makes the forms public on the primary, so the check that
+    gates it reads the primary too. A TransactionTestCase, as
+    ``lagging_replica`` needs."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        Project.objects.filter(pk=self.xform.project_id).update(shared=True)
+        XForm.objects.filter(pk=self.xform.pk).update(shared=True, shared_data=True)
+        self.project = Project.objects.get(pk=self.xform.project_id)
+
+    def test_a_form_made_private_on_the_primary_counts(self):
+        """The replica still shows the form public. Saving the public project
+        makes it public again, so the check must see it private."""
+        with lagging_replica():
+            XForm.objects.filter(pk=self.xform.pk).update(shared=False)
+            self.assertFalse(
+                XForm.objects.filter(pk=self.xform.pk, shared=False).exists()
+            )
+            publishes = _publishes_data(self.project, {})
+
+        self.assertTrue(publishes)
+
+
 @gating(GATE_PUBLISH_DATA)
 class TestPublishFormDataGate(StepUpGateTestCase):
     """A public form's data is readable by anyone, so a stolen session must
@@ -970,6 +1014,40 @@ class TestShareProjectThroughMetaPermsGate(StepUpGateTestCase):
         response = self._share(EditorRole.name)
 
         self.assertEqual(response.status_code, 204)
+        self.assertTrue(EditorRole.user_has_role(self.alice, self.project))
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
+
+    def _queue_an_editor_share_kept_below_admin(self):
+        """Share as editor while no form makes editors admins. Patching the
+        task holds the share back, and the call it got is returned."""
+        self.assert_challenged(self._share(EditorRole.name))
+        self._set_meta_perms(EDITOR_STAYS_BELOW_ADMIN)
+        with patch(SHARE_TASK) as task:
+            self.assertEqual(self._share(EditorRole.name).status_code, 204)
+        self.assertFalse(EditorRole.user_has_role(self.alice, self.project))
+        return task.apply_async.call_args.kwargs
+
+    @staticmethod
+    def _run(queued):
+        share_project_async(*queued["args"], **(queued["kwargs"] or {}))
+
+    def test_a_queued_share_does_not_apply_meta_perms_set_after_the_check(self):
+        """Meta permissions that make editors managers can be set before the
+        queued share runs. The share then writes nothing."""
+        queued = self._queue_an_editor_share_kept_below_admin()
+        self._set_meta_perms(EDITOR_BECOMES_MANAGER)
+
+        self._run(queued)
+
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
+        self.assertFalse(EditorRole.user_has_role(self.alice, self.project))
+
+    def test_a_queued_share_still_applies_where_nothing_promotes_it(self):
+        """The repeat check passes a share that grants no admin role."""
+        queued = self._queue_an_editor_share_kept_below_admin()
+
+        self._run(queued)
+
         self.assertTrue(EditorRole.user_has_role(self.alice, self.project))
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
 

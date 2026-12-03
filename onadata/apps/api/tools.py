@@ -58,6 +58,7 @@ from onadata.libs.permissions import (
     get_team_project_default_permissions,
 )
 from onadata.libs.serializers.project_serializer import ProjectSerializer
+from onadata.libs.stepup.drf import locked_for_gates
 from onadata.libs.utils.api_export_tools import (
     custom_response_handler,
     get_entity_list_export_response,
@@ -248,7 +249,7 @@ def remove_user_from_team(team, user):
             remove_perm(perm.codename, user, members_team)
 
 
-def add_user_to_organization(organization, user, role=None):
+def add_user_to_organization(organization, user, role=None, repeat_only=False):
     """Add a user to an organization
 
     Add user to organization and all projects in the organization
@@ -256,6 +257,8 @@ def add_user_to_organization(organization, user, role=None):
     :param organization: OrganizationProfile instance
     :param user: User instance
     :param role: Role name
+    :param repeat_only: Queue each project share as ``repeat_only``, which
+        ``share_project_async`` describes
     :return: None
     """
 
@@ -286,10 +289,15 @@ def add_user_to_organization(organization, user, role=None):
     # Share all organization projects with the new user
     project_qs = organization.user.project_org.all()
 
+    def share(project, project_role):
+        api_tasks.share_project_async.delay(
+            project.pk, user.username, project_role, repeat_only=repeat_only
+        )
+
     if role == OwnerRole.name:
         # New owners have owner role on all projects
         for project in queryset_iterator(project_qs):
-            api_tasks.share_project_async.delay(project.pk, user.username, role)
+            share(project, role)
 
     else:
         # New members & managers gain default team permissions on projects
@@ -297,12 +305,9 @@ def add_user_to_organization(organization, user, role=None):
             if role == ManagerRole.name and project.created_by == user:
                 # New managers are only granted the manager role on the
                 # projects they created
-                api_tasks.share_project_async.delay(project.pk, user.username, role)
+                share(project, role)
             else:
-                project_role = get_team_project_default_permissions(team, project)
-                api_tasks.share_project_async.delay(
-                    project.pk, user.username, project_role
-                )
+                share(project, get_team_project_default_permissions(team, project))
 
 
 def get_organization_members(organization):
@@ -476,21 +481,25 @@ def publish_project_xform(request, project, check_move=None):
             )
 
         msg = "Form with the same id_string already exists in this account"
-        # Without this check, a user can't transfer a form to projects that
-        # he/she owns because `id_string_exists_in_account` will always
-        # return true
-        if project.organization != xform.user and id_string_exists_in_account():
-            raise exceptions.ParseError(_(msg))
-        if check_move:
-            check_move(xform)
-        xform.user = project.organization
-        xform.project = project
+        with transaction.atomic():
+            # Lock only the form row. lock_project_shares tells why a project
+            # row lock can deadlock.
+            xform = locked_for_gates(xform)
+            # Without this check, a user can't transfer a form to projects that
+            # he/she owns because `id_string_exists_in_account` will always
+            # return true
+            if project.organization != xform.user and id_string_exists_in_account():
+                raise exceptions.ParseError(_(msg))
+            if check_move:
+                check_move(xform)
+            xform.user = project.organization
+            xform.project = project
 
-        try:
-            with transaction.atomic():
-                xform.save()
-        except IntegrityError as e:
-            raise exceptions.ParseError(_(msg)) from e
+            try:
+                with transaction.atomic():
+                    xform.save(update_fields=["user", "project"])
+            except IntegrityError as e:
+                raise exceptions.ParseError(_(msg)) from e
         # First assign permissions to the person who uploaded the form
         OwnerRole.add(request.user, xform)
         try:

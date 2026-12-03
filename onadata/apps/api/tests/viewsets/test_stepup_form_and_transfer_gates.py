@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.db import connection
-from django.test.utils import CaptureQueriesContext
+from django.shortcuts import get_object_or_404
+from django.test.utils import CaptureQueriesContext, override_settings
 
 from oidc.stepup_grants import spend_grant
 
@@ -507,6 +508,46 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assert_unspent(grant)
         self._reload()
         self.assertEqual(self.xform.project, self.private_project)
+        self.assertFalse(self.xform.shared_data)
+
+    def _move_a_stale_public_copy(self, project):
+        """Move the form as loaded while public, after an unpublish commits.
+        The patch hands the move that loaded copy."""
+        XForm.objects.filter(pk=self.xform.pk).update(shared=True, shared_data=True)
+        stale = XForm.objects.get(pk=self.xform.pk)
+        XForm.objects.filter(pk=self.xform.pk).update(shared=False, shared_data=False)
+        self.assertTrue(stale.shared_data)
+
+        def load(model, **kwargs):
+            return stale if model is XForm else get_object_or_404(model, **kwargs)
+
+        with patch("onadata.apps.api.tools.get_object_or_404", side_effect=load):
+            return self._move(project)
+
+    def test_the_move_reads_the_form_on_the_locked_row(self):
+        """The check sees the form private, as it is once locked."""
+        response = self._move_a_stale_public_copy(self.public_project)
+
+        self.assert_challenged(response)
+        self._reload()
+        self.assertEqual(self.xform.project, self.private_project)
+        self.assertFalse(self.xform.shared)
+        self.assertFalse(self.xform.shared_data)
+
+    @override_settings(STEP_UP={"MODE": "local", "ACTIONS": []})
+    def test_a_move_writes_only_the_fields_it_changes(self):
+        """Where nothing is gated the form is not locked, so the save must
+        not write back the visibility of the loaded copy."""
+        self._project_create({"name": "closed"})
+        closed = self.project
+        self.assertFalse(closed.shared)
+
+        response = self._move_a_stale_public_copy(closed)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self._reload()
+        self.assertEqual(self.xform.project, closed)
+        self.assertFalse(self.xform.shared)
         self.assertFalse(self.xform.shared_data)
 
     def _patch_project(self, project, headers=None):

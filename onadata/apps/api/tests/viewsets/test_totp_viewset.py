@@ -744,6 +744,26 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.data, {"error": "step_up_unavailable"})
 
+    def test_a_recovery_code_survives_a_grant_the_cache_did_not_store(self):
+        """The code is spent in the transaction that issues the grant, so a
+        cache fault rolls the spend back and the user can try again."""
+        device = self._enroll()
+        with next_totp_window():
+            codes = self._post_with_api_key(
+                "recovery_generate", {"code": current_code(device.key)}
+            ).data["codes"]
+
+        with patch(
+            "onadata.apps.api.viewsets.totp_viewset.issue_grant",
+            side_effect=CacheWriteFailed("the cache did not store the grant"),
+        ):
+            failed = self._verify({"code": codes[0], "method": "recovery"})
+        retried = self._verify({"code": codes[0], "method": "recovery"})
+
+        self.assertEqual(failed.status_code, 503)
+        self.assertEqual(retried.status_code, 200, retried.data)
+        self.assertTrue(retried.data["verified"])
+
     def test_verify_refuses_an_audience_the_deployment_does_not_know(self):
         """Omitted and mistyped are the same refusal, and neither costs a code.
 

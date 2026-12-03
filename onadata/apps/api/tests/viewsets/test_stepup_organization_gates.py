@@ -15,6 +15,7 @@ from onadata.apps.api.models.organization_profile import (
     OrganizationProfile,
     get_organization_members_team,
 )
+from onadata.apps.api.tasks import share_project_async
 from onadata.apps.api.tools import get_organization_members
 from onadata.apps.api.viewsets.organization_profile_viewset import (
     OrganizationProfileViewSet,
@@ -28,6 +29,7 @@ from onadata.libs.permissions import (
     EditorRole,
     ManagerRole,
     OwnerRole,
+    ReadOnlyRole,
     get_team_project_default_permissions,
 )
 from onadata.libs.test_utils.stepup import (
@@ -300,8 +302,8 @@ class TestOrganisationMembersTeamGate(StepUpGateTestCase):
         self.assertEqual(self.xform.user, self.organization.user)
         self.alice = self._create_user("alice", "alice", create_profile=True)
 
-    def _add_member(self, headers=None):
-        view = OrganizationProfileViewSet.as_view({"post": "members"})
+    def _add_member(self, headers=None, viewset=OrganizationProfileViewSet):
+        view = viewset.as_view({"post": "members"})
         request = self.factory.post(
             "/",
             data={"username": "alice", "role": "editor"},
@@ -361,6 +363,40 @@ class TestOrganisationMembersTeamGate(StepUpGateTestCase):
         response = self._add_member()
 
         self.assertEqual(response.status_code, 201)
+
+    def _re_add_and_downgrade_before_the_shares_run(self, viewset):
+        """Re-add alice once she owns the form. Patching ``delay`` holds back
+        the shares the request queues, so the downgrade commits first."""
+        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+        grant = issue_grant(self.user.pk, "share-team-admin")
+        self.assertEqual(
+            self._add_member({"HTTP_X_STEP_UP_GRANT": grant}).status_code, 201
+        )
+        self.assertTrue(self._alice_owns_the_form())
+
+        with patch.object(share_project_async, "delay") as queued:
+            response = self._add_member(viewset=viewset)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(queued.called)
+        ReadOnlyRole.add(self.alice, self.xform)
+        self.assertFalse(self._alice_owns_the_form())
+        for call in queued.call_args_list:
+            share_project_async(*call.args, **call.kwargs)
+
+    def test_a_waived_re_add_does_not_restore_a_revoked_role(self):
+        """The queued share checks the role again and writes nothing."""
+        self._re_add_and_downgrade_before_the_shares_run(OrganizationProfileViewSet)
+
+        self.assertFalse(self._alice_owns_the_form())
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.xform))
+
+    def test_a_waived_v2_re_add_does_not_restore_a_revoked_role(self):
+        """The v2 members route queues the same checked share."""
+        self._re_add_and_downgrade_before_the_shares_run(OrganizationProfileViewSetV2)
+
+        self.assertFalse(self._alice_owns_the_form())
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.xform))
 
     def test_joining_a_members_team_with_a_promoting_form_role_is_challenged(self):
         """A role the members team holds on a form, outside any project

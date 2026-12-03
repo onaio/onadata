@@ -160,7 +160,11 @@ class OrganizationProfileViewSet(
         their own factor. Adding a member, even one already added, also shares
         every organisation project with them and puts them in the members
         team. That can make them an owner or manager of a project or form. One
-        grant covers both, under the first audience the deployment gates."""
+        grant covers both, under the first audience the deployment gates.
+
+        A member who already holds every role the shares grant needs no
+        grant. The shares are then marked ``repeat_only`` in
+        ``validated_data``, as for a project share."""
         username = validated_data.get("username")
         if validated_data.get("remove") or not username:
             return None
@@ -189,7 +193,11 @@ class OrganizationProfileViewSet(
                 (GATE_SHARE_TEAM_ADMIN, appoints_project_or_form_admin),
             )
         )
-        return self.check_step_up(request, gated[0]) if gated else None
+        if gated:
+            return self.check_step_up(request, gated[0])
+        if is_gated(GATE_SHARE_TEAM_ADMIN):
+            validated_data["repeat_only"] = True
+        return None
 
     def update(self, request, *args, **kwargs):  # pylint: disable=unused-argument
         """Update org in cache and db"""
@@ -228,9 +236,7 @@ class OrganizationProfileViewSet(
         # the query string because clients cannot reliably send a DELETE body.
         # The body takes precedence so the username the permission check
         # authorized is the one acted on.
-        query_params = (
-            request.query_params.dict() if request.method == "DELETE" else {}
-        )
+        query_params = request.query_params.dict() if request.method == "DELETE" else {}
         data = merge_dicts(
             query_params, request.data, {"organization": organization.pk}
         )

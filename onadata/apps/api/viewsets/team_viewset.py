@@ -67,6 +67,18 @@ def _team_holds_role(team, project, role):
     )
 
 
+def _takes_the_owners_name(team, validated_data):
+    """Whether the update gives ``team``, which has members, the name of its
+    organisation's Owners team. The name is stored as ``Team.save`` stores
+    it, in the organisation the team ends up in."""
+    organization = validated_data.get("organization") or team.organization
+    name = validated_data.get("team_name", team.name)
+    if not name.startswith(organization.username):
+        name = f"{organization.username}#{name}"
+    owners_name = f"{organization.username}#{Team.OWNER_TEAM_NAME}"
+    return name == owners_name and team.name != owners_name and team.user_set.exists()
+
+
 # pylint: disable=too-many-ancestors
 class TeamViewSet(
     AuthenticateHeaderMixin,
@@ -136,21 +148,31 @@ class TeamViewSet(
             return self.check_step_up(request, GATE_SHARE_TEAM_ADMIN)
         return None
 
-    def _move_refusal(self, request, team, validated_data):
-        """A moved team keeps its roles on the old organisation's projects and
+    def _update_refusal(self, request, team, validated_data):
+        """Refuse whichever gated change the update makes, or None.
+
+        The members of a team with the Owners name are organisation owners.
+        A moved team keeps its roles on the old organisation's projects and
         forms, so moving it hands them to the new organisation's admins."""
         organization = validated_data.get("organization")
-        if not is_gated(GATE_SHARE_TEAM_ADMIN) or organization in (
-            None,
-            team.organization,
-        ):
-            return None
-        return self.check_step_up(request, GATE_SHARE_TEAM_ADMIN)
+        return self.gated_change_refusal(
+            request,
+            (
+                (
+                    GATE_GRANT_ORG_ADMIN,
+                    lambda: _takes_the_owners_name(team, validated_data),
+                ),
+                (
+                    GATE_SHARE_TEAM_ADMIN,
+                    organization not in (None, team.organization),
+                ),
+            ),
+        )
 
     def update(self, request, *args, **kwargs):
         return self.gated_update(
             request,
-            lambda team, data: self._move_refusal(request, team, data),
+            lambda team, data: self._update_refusal(request, team, data),
             partial=kwargs.pop("partial", False),
         )
 

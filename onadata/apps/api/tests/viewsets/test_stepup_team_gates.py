@@ -11,8 +11,9 @@ from django.test.utils import CaptureQueriesContext
 from guardian.shortcuts import get_perms
 from oidc.stepup_grants import issue_grant, spend_grant
 
+from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import create_organization_team
-from onadata.apps.api.tools import add_user_to_team
+from onadata.apps.api.tools import add_user_to_team, remove_user_from_team
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.libs.models.share_team_project import ShareTeamProject
 from onadata.libs.permissions import (
@@ -548,3 +549,94 @@ class TestMoveTeamGate(TeamGateTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._team_org(), self.organization.user)
+
+
+@gating("grant-org-admin")
+class TestRenameTeamToOwnersGate(TeamGateTestCase):
+    """An organisation's owners are the members of its team with the Owners
+    name, so a rename to that name appoints them owners."""
+
+    def setUp(self):
+        super().setUp()
+        self.owners_name = self.owner_team.name
+        # Group names are unique, so the name is free only once Owners has
+        # another one.
+        Team.objects.filter(pk=self.owner_team.pk).update(
+            name=f"{self.owners_name} before"
+        )
+        add_user_to_team(self.team, self.alice)
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
+
+    def _rename(self, name, headers=None, organization=None):
+        view = TeamViewSet.as_view({"patch": "partial_update"})
+        data = {"name": name}
+        if organization is not None:
+            data["organization"] = organization
+        request = self.factory.patch(
+            "/",
+            data=json.dumps(data),
+            content_type="application/json",
+            **{**self.extra, **(headers or {})},
+        )
+        return view(request, pk=self.team.pk)
+
+    def _team_name(self):
+        self.team.refresh_from_db()
+        return self.team.name
+
+    def test_renaming_a_team_with_members_to_owners_is_challenged(self):
+        """Without a grant, the rename answers 401 and makes no owner."""
+        response = self._rename("Owners")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.data["audience"], "grant-org-admin")
+        self.assertNotEqual(self._team_name(), self.owners_name)
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
+
+    def test_the_stored_form_of_the_owners_name_is_challenged(self):
+        """Team.save keeps a name that already starts with the organisation's
+        username, so this name is stored as it is."""
+        response = self._rename(self.owners_name)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.data["audience"], "grant-org-admin")
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
+
+    def test_a_grant_lets_the_rename_through(self):
+        """With a grant the team takes the name and its members are owners."""
+        grant = issue_grant(self.user.pk, "grant-org-admin")
+
+        response = self._rename("Owners", {"HTTP_X_STEP_UP_GRANT": grant})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._team_name(), self.owners_name)
+        self.assertTrue(self.organization.is_organization_owner(self.alice))
+        self.assertFalse(spend_grant(self.user.pk, "grant-org-admin", grant))
+
+    def test_renaming_an_empty_team_to_owners_is_not_challenged(self):
+        """Nobody becomes an owner, and joining the team later is gated."""
+        self.assertEqual(self._rename("Owners").status_code, 401)
+        remove_user_from_team(self.team, self.alice)
+        self.assertFalse(self.team.user_set.exists())
+
+        response = self._rename("Owners")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._team_name(), self.owners_name)
+
+    @gating("grant-org-admin", "share-team-admin")
+    def test_a_move_that_also_takes_the_owners_name_is_refused_whole(self):
+        """One grant cannot cover two gated changes."""
+        home = self.organization
+        self._org_create({"org": "otherinc"})
+        self.organization = home
+
+        response = self._rename("Owners", organization="otherinc")
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data["error"], "one_gated_change_per_request")
+        self.assertCountEqual(
+            response.data["audiences"], ["grant-org-admin", "share-team-admin"]
+        )
+        self.team.refresh_from_db()
+        self.assertEqual(self.team.organization, home.user)
