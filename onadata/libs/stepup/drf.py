@@ -10,6 +10,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from onadata.apps.logger.models import Project
+from onadata.libs.models.share_project import lock_project_shares
 from onadata.libs.stepup.challenge import (
     STEP_UP_UNAVAILABLE,
     build_challenge,
@@ -102,6 +103,17 @@ def locked_form_for_gates(xform):
     if gated_actions():
         lock_projects(xform.project_id)
     return locked_for_gates(xform)
+
+
+def lock_project_shares_for_gates(project_pk):
+    """``lock_project_shares`` where the deployment gates any action. Take it
+    first in the gated section of a share.
+
+    A gate waives a share when the target already holds the role. A downgrade
+    or removal that holds the same lock cannot then commit between that check
+    and the share."""
+    if gated_actions():
+        lock_project_shares(project_pk)
 
 
 class RequiresStepUp:

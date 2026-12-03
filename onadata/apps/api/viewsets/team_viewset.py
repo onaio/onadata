@@ -38,7 +38,11 @@ from onadata.libs.serializers.share_team_project_serializer import (
 )
 from onadata.libs.serializers.team_serializer import TeamSerializer
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import gated_section, locked_for_gates
+from onadata.libs.stepup.drf import (
+    gated_section,
+    lock_project_shares_for_gates,
+    locked_for_gates,
+)
 from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
@@ -262,13 +266,15 @@ class TeamViewSet(
         if not serializer.is_valid():
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        refusal = (
-            None
-            if remove
-            else self._share_admin_refusal(request, serializer.validated_data)
-        )
-        if refusal is not None:
-            return refusal
-        serializer.save()
+        with gated_section():
+            lock_project_shares_for_gates(serializer.validated_data["project"].pk)
+            refusal = (
+                None
+                if remove
+                else self._share_admin_refusal(request, serializer.validated_data)
+            )
+            if refusal is not None:
+                return refusal
+            serializer.save()
 
         return Response(status=status.HTTP_204_NO_CONTENT)

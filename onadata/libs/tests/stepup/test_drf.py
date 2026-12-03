@@ -343,6 +343,17 @@ class TestGatedSection(TestCase):
 
         self.assertTrue(this_thread_is_pinned())
 
+    @override_settings(STEP_UP=GATED)
+    def test_an_error_in_the_section_leaves_the_thread_unpinned(self):
+        """Otherwise the next request on the thread reads the primary too.
+        Depends on the ``finally`` in ``gated_section``."""
+        with self.assertRaises(ValueError):
+            with gated_section():
+                self.assertTrue(this_thread_is_pinned())
+                raise ValueError
+
+        self.assertFalse(this_thread_is_pinned())
+
     @override_settings(STEP_UP={"MODE": "local", "ACTIONS": []})
     def test_the_section_pins_nothing_where_nothing_is_gated(self):
         """Without a gate there is no check to read the primary for."""

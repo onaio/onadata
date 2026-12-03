@@ -79,7 +79,12 @@ from onadata.libs.serializers.xform_serializer import (
     XFormVersionListSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import lock_projects, locked_for_gates
+from onadata.libs.stepup.drf import (
+    gated_section,
+    lock_project_shares_for_gates,
+    lock_projects,
+    locked_for_gates,
+)
 from onadata.libs.stepup.policy import (
     GATE_DISABLE_FORM_ENCRYPTION,
     GATE_FORM_REQUIRE_AUTH,
@@ -873,10 +878,12 @@ class XFormViewSet(
         serializer = ShareXFormSerializer(data=data_list, many=True)
 
         if serializer.is_valid():
-            refusal = self._share_admin_refusal(request, serializer.validated_data)
-            if refusal is not None:
-                return refusal
-            serializer.save()
+            with gated_section():
+                lock_project_shares_for_gates(self.object.project_id)
+                refusal = self._share_admin_refusal(request, serializer.validated_data)
+                if refusal is not None:
+                    return refusal
+                serializer.save()
         else:
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 

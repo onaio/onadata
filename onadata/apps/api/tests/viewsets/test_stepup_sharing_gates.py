@@ -53,6 +53,8 @@ from onadata.libs.test_utils.stepup import (
     EDITOR_STAYS_BELOW_ADMIN,
     StepUpGateTestCase,
     gating,
+    project_shares_lock,
+    queries_and_calls,
 )
 from onadata.libs.tests.stepup.test_challenge import FEDERATED_SERVER
 
@@ -616,6 +618,37 @@ class TestShareFormAdminGate(StepUpGateTestCase):
 
         self.assertEqual(response.status_code, 204)
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.xform))
+
+    def test_the_share_locks_the_project_shares_before_its_check(self):
+        """A downgrade holds the same lock, so it cannot commit between the
+        check and the share. Depends on ``lock_project_shares_for_gates`` at
+        the start of the gated section in ``XFormViewSet.share``."""
+        ShareXForm(self.xform, "alice", OwnerRole.name).save()
+        self.assert_challenged(self._share("tom", OwnerRole.name))
+
+        with queries_and_calls(f"{XFORM_VIEWSET}.holds_roles") as (queries, checks):
+            response = self._share("alice", OwnerRole.name)
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(len(checks), 1)
+        lock = project_shares_lock(queries, self.xform.project_id)
+        self.assertIsNotNone(lock)
+        self.assertLess(lock, checks[0])
+
+    def test_a_downgrade_takes_the_project_shares_lock(self):
+        """A check that waits for it then sees the lower role. Depends on
+        ``lock_project_shares_for_gates`` in ``XFormViewSet.share``, which
+        runs whatever the role."""
+        ShareXForm(self.xform, "alice", ManagerRole.name).save()
+        self.assert_challenged(self._share("tom", OwnerRole.name))
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._share("alice", ReadOnlyRole.name)
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.xform))
+        self.assertIsNotNone(project_shares_lock(queries, self.xform.project_id))
 
     def test_an_invalid_share_keeps_the_grant(self):
         """Validation comes first, so an unknown username does not spend it."""

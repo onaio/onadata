@@ -4,14 +4,19 @@ Helpers for tests of the step-up gates.
 """
 
 import re
+from contextlib import contextmanager
+from importlib import import_module
+from unittest.mock import patch
 
-from django.test.utils import override_settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext, override_settings
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.main.models import MetaData
+from onadata.libs.models.share_project import PROJECT_SHARES_LOCK_SPACE
 
 #: ``xform_meta_perms`` values. The first slot replaces an editor's role.
 EDITOR_BECOMES_OWNER = "owner|dataentry-only|readonly"
@@ -45,6 +50,38 @@ def project_and_form_locks(queries):
         if match
         for pk in _locked_pks(match)
     ]
+
+
+def project_shares_lock(queries, project_pk):
+    """The index in ``queries``, a ``CaptureQueriesContext``, of the first
+    query that takes the share lock of project ``project_pk``, or None."""
+    lock = f"pg_advisory_xact_lock({PROJECT_SHARES_LOCK_SPACE}, {project_pk})"
+    return next(
+        (
+            index
+            for index, query in enumerate(queries.captured_queries)
+            if lock in query["sql"]
+        ),
+        None,
+    )
+
+
+@contextmanager
+def queries_and_calls(target):
+    """Capture the queries of the block, and patch ``target``, a dotted path,
+    to record how many had run at each of its calls. Yield
+    ``(queries, calls)``."""
+    module_name, name = target.rsplit(".", 1)
+    original = getattr(import_module(module_name), name)
+    calls = []
+    with CaptureQueriesContext(connection) as queries:
+
+        def recording(*args, **kwargs):
+            calls.append(len(queries.captured_queries))
+            return original(*args, **kwargs)
+
+        with patch(target, new=recording):
+            yield queries, calls
 
 
 def gating(*audiences, **settings):

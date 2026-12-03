@@ -9,6 +9,7 @@ state before it. A request with no grant then tries to undo or exploit it.
 from django.contrib.auth import get_user_model
 
 from django_otp.plugins.otp_totp.models import TOTPDevice
+from guardian.shortcuts import get_perms
 from multidb.pinning import use_master
 from rest_framework.test import APIRequestFactory
 
@@ -32,12 +33,16 @@ from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.apps.logger.models import Project, XForm
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.permissions import OwnerRole
+from onadata.libs.models.share_team_project import ShareTeamProject
+from onadata.libs.models.share_xform import ShareXForm
+from onadata.libs.permissions import ManagerRole, OwnerRole, ReadOnlyRole
 from onadata.libs.stepup.policy import (
     GATE_CHANGE_EMAIL,
     GATE_CHANGE_WEBHOOK,
     GATE_GRANT_ORG_ADMIN,
     GATE_PUBLISH_DATA,
+    GATE_SHARE_FORM_ADMIN,
+    GATE_SHARE_TEAM_ADMIN,
     GATE_TRANSFER_PROJECT,
 )
 from onadata.libs.test_utils.lagging_replica import lagging_replica
@@ -184,6 +189,92 @@ class TestTeamRenameReadsThePrimary(PrimaryReadTestCase):
 
         self.assert_challenged(response, GATE_GRANT_ORG_ADMIN)
         self.assertEqual(Team.objects.get(pk=self.team.pk).name, "denoinc#dreamteam")
+
+
+@gating(GATE_SHARE_FORM_ADMIN)
+class TestFormShareReadsThePrimary(PrimaryReadTestCase):
+    """alice manages bob's form until a test lowers her role on the primary.
+    Sharing the manager role again appoints her, so the check must see the
+    lower role."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        ShareXForm(self.xform, "alice", ManagerRole.name).save()
+        self.assertTrue(self._alice_manages_the_form())
+
+    def _alice_manages_the_form(self):
+        return ManagerRole.user_has_role(self.alice, self.xform)
+
+    def test_a_downgrade_on_the_primary_is_challenged(self):
+        """Depends on the gated section in ``XFormViewSet.share``."""
+        with lagging_replica():
+            with use_master:
+                ShareXForm(self.xform, "alice", ReadOnlyRole.name).save()
+            self.assertTrue(self._alice_manages_the_form())
+            with use_master:
+                self.assertFalse(self._alice_manages_the_form())
+            response = self._send(
+                XFormViewSet,
+                "post",
+                "share",
+                {"username": "alice", "role": ManagerRole.name},
+                pk=self.xform.pk,
+            )
+
+        self.assert_challenged(response, GATE_SHARE_FORM_ADMIN)
+        self.assertFalse(self._alice_manages_the_form())
+
+
+@gating(GATE_SHARE_TEAM_ADMIN)
+class TestTeamShareReadsThePrimary(PrimaryReadTestCase):
+    """A team manages bob's project until a test lowers or removes its role
+    on the primary. Sharing the manager role again appoints its members, so
+    the check must see the change."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.project = self.xform.project
+        organization = self._create_organization_of_bob()
+        self.team = Team.objects.create(
+            organization=organization.user, name="dreamteam", created_by=self.user
+        )
+        ShareTeamProject(self.team, self.project, ManagerRole.name).save()
+        self.assertTrue(self._team_manages_the_project())
+
+    def _team_manages_the_project(self):
+        return ManagerRole.has_role(get_perms(self.team, self.project), self.project)
+
+    def _share_manager_again_after(self, change):
+        with lagging_replica():
+            with use_master:
+                change.save()
+            self.assertTrue(self._team_manages_the_project())
+            with use_master:
+                self.assertFalse(self._team_manages_the_project())
+            response = self._send(
+                TeamViewSet,
+                "post",
+                "share",
+                {"project": self.project.pk, "role": ManagerRole.name},
+                pk=self.team.pk,
+            )
+
+        self.assert_challenged(response, GATE_SHARE_TEAM_ADMIN)
+        self.assertFalse(self._team_manages_the_project())
+
+    def test_a_downgrade_on_the_primary_is_challenged(self):
+        """Depends on the gated section in ``TeamViewSet.share``."""
+        self._share_manager_again_after(
+            ShareTeamProject(self.team, self.project, ReadOnlyRole.name)
+        )
+
+    def test_a_removal_on_the_primary_is_challenged(self):
+        """Depends on the gated section in ``TeamViewSet.share``."""
+        self._share_manager_again_after(
+            ShareTeamProject(self.team, self.project, ManagerRole.name, remove=True)
+        )
 
 
 class TestFormMoveReadsThePrimary(PrimaryReadTestCase):

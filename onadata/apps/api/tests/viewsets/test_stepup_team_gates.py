@@ -27,7 +27,11 @@ from onadata.libs.permissions import (
 from onadata.libs.test_utils.stepup import (
     StepUpGateTestCase,
     gating,
+    project_shares_lock,
+    queries_and_calls,
 )
+
+TEAM_VIEWSET = "onadata.apps.api.viewsets.team_viewset"
 
 
 class TeamGateTestCase(StepUpGateTestCase):
@@ -194,6 +198,37 @@ class TestTeamShareGate(TeamGateTestCase):
 
         self.assertEqual(response.status_code, 204)
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+
+    def test_the_share_locks_the_project_shares_before_its_check(self):
+        """A downgrade or removal holds the same lock, so it cannot commit
+        between the check and the share. Depends on
+        ``lock_project_shares_for_gates`` at the start of the gated section in
+        ``TeamViewSet.share``."""
+        self.assertEqual(self._share("manager").status_code, 401)
+        self._give_the_team("manager")
+
+        with queries_and_calls(f"{TEAM_VIEWSET}.holds_roles") as (queries, checks):
+            response = self._share("manager")
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(len(checks), 1)
+        lock = project_shares_lock(queries, self.project.pk)
+        self.assertIsNotNone(lock)
+        self.assertLess(lock, checks[0])
+
+    def test_removing_the_team_takes_the_project_shares_lock(self):
+        """A check that waits for it then sees the team removed. Depends on
+        ``lock_project_shares_for_gates`` in ``TeamViewSet.share``, which runs
+        for a removal too."""
+        self.assertEqual(self._share("manager").status_code, 401)
+        self._give_the_team("manager")
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._share("manager", remove=True)
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+        self.assertIsNotNone(project_shares_lock(queries, self.project.pk))
 
     def test_an_unknown_project_keeps_the_grant(self):
         """The project is checked first, so a typo does not spend it."""
