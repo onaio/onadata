@@ -550,6 +550,26 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertFalse(self.xform.shared)
         self.assertFalse(self.xform.shared_data)
 
+    def test_a_move_locks_both_projects_before_the_form(self):
+        """The form save writes the destination project's row. The move locks
+        the projects first, as an update does, so the two cannot deadlock."""
+        self._project_create({"name": "closed"})
+        closed = self.project
+        self.assertLess(self.private_project.pk, closed.pk)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._move(closed)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [
+                ("logger_project", self.private_project.pk),
+                ("logger_project", closed.pk),
+                ("logger_xform", self.xform.pk),
+            ],
+        )
+
     def _patch_project(self, project, headers=None):
         url = f"http://testserver/api/v1/projects/{project.pk}"
         return self._patch_form({"project": url}, headers)

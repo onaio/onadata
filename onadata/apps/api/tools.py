@@ -58,7 +58,8 @@ from onadata.libs.permissions import (
     get_team_project_default_permissions,
 )
 from onadata.libs.serializers.project_serializer import ProjectSerializer
-from onadata.libs.stepup.drf import locked_for_gates
+from onadata.libs.stepup.drf import lock_projects, locked_for_gates
+from onadata.libs.stepup.policy import gated_actions
 from onadata.libs.utils.api_export_tools import (
     custom_response_handler,
     get_entity_list_export_response,
@@ -482,8 +483,9 @@ def publish_project_xform(request, project, check_move=None):
 
         msg = "Form with the same id_string already exists in this account"
         with transaction.atomic():
-            # Lock only the form row. lock_project_shares tells why a project
-            # row lock can deadlock.
+            # Lock the projects before the form, as lock_projects explains.
+            if gated_actions():
+                lock_projects(xform.project_id, project.pk)
             xform = locked_for_gates(xform)
             # Without this check, a user can't transfer a form to projects that
             # he/she owns because `id_string_exists_in_account` will always
