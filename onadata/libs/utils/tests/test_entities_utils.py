@@ -817,6 +817,21 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertDictEqual(entity.json, {"year_planted": "2016", "label": "1"})
         self.assertEqual(entity.history.count(), 2)
 
+    def test_instance_deleted_after_load(self):
+        """An Instance deleted after it was loaded does not update the Entity"""
+        xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        Instance.objects.filter(pk=instance.pk).update(deleted_at=timezone.now())
+
+        create_or_update_entity_from_instance(instance)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
+
     def test_entities_updated_from_repeat_with_empty_instance(self):
         """Each Entity is updated from its own repeat instance
 
