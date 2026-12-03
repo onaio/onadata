@@ -246,13 +246,18 @@ def share_project_async(project_id, username, role, remove=False, repeat_only=Fa
 def _repeat_project_share(project, username, role):
     lock_project_shares(project.pk)
     user = User.objects.filter(username=username).first()
-    if user is None or not holds_roles(
-        user, project_admin_roles_granted(project, role)
-    ):
+    if user is None:
         logger.warning(
-            "Skipped a repeat share of project %s: it would give the user an "
-            "owner or manager role that they lack.",
+            "Skipped a repeat share of project %s: the user does not exist.",
             project.pk,
+        )
+        return
+    if not holds_roles(user, project_admin_roles_granted(project, role)):
+        logger.warning(
+            "Skipped a repeat share of project %s: the %s role would give the "
+            "user an owner or manager role that they lack.",
+            project.pk,
+            role,
         )
         return
     ShareProject(project, username, role).save()

@@ -47,6 +47,7 @@ def _complete_servers():
     """A provider whose ``STEP_UP`` block passes ona-oidc's ``oidc.E003``."""
     return {
         "idp": {
+            "AUTHORIZATION_ENDPOINT": "https://idp.test/auth",
             "TOKEN_ENDPOINT": "https://idp.test/token",
             "STEP_UP": {
                 "CLAIM": "acr",

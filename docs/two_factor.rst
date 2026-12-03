@@ -5,9 +5,9 @@ A deployment can let an account protect its sign-in with a second factor. The
 second factor is an authenticator app (TOTP). Single-use recovery codes
 replace the app if the user loses it.
 
-Each endpoint on this page acts on the authenticated caller only. No endpoint
-accepts a username. Thus, no caller can change the second factor of another
-user.
+The ``/api/v1/totp`` and ``/api/v1/stepup`` endpoints act on the
+authenticated caller only. They accept no username. Thus, no caller can change
+the second factor of another user.
 
 The second-factor endpoints are under ``/api/v1/totp``. The step-up
 endpoints are under ``/api/v1/stepup``, and ``/api/v1/user/capabilities``
@@ -605,14 +605,16 @@ second factor on this deployment. Show the organisation setting
 The startup checks report a step-up configuration that will not work as
 intended. A WSGI server does not run the checks. Thus, the WSGI application
 does not load if a step-up check, or the ona-oidc check of the ``STEP_UP``
-block of the provider (``oidc.E003``), reports an error. ``manage.py check``
-shows all results.
+block of the provider (``oidc.E003``), reports an error. uWSGI then answers
+each request with an error. To make the process exit, set ``need-app = true``.
+``manage.py check`` shows all results.
 
 Step-up always uses the authorization code flow. Thus, ``oidc.E003``
 reports a provider that has a ``STEP_UP`` block but no ``TOKEN_ENDPOINT``
 that is an absolute http or https URL, also where login uses the implicit
-flow. Set ``TOKEN_ENDPOINT`` on that
-provider before you upgrade, or the application does not start. A
+flow. ``oidc.E003`` also reports an ``AUTHORIZATION_ENDPOINT`` that is not
+an absolute http or https URL, such as ``/authorize``. Set both endpoints
+on that provider before you upgrade, or the application does not start. A
 ``STEP_UP_POPUP_ORIGIN`` that is set but is not an http or https origin is
 also ``oidc.E003``.
 
