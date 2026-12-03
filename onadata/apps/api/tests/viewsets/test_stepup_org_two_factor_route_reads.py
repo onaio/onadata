@@ -167,6 +167,10 @@ class TestProjectRoutesReadThePrimary(PrimaryReadTestCase):
             self.assertNotEqual(
                 XForm.objects.get(pk=self.xform.pk).project_id, target.pk
             )
+            with use_master:
+                self.assertEqual(
+                    XForm.objects.get(pk=self.xform.pk).project_id, target.pk
+                )
             with patch(
                 "onadata.apps.restservice.views.refuse_page_action",
                 side_effect=counting_refusal,
