@@ -87,6 +87,7 @@ from onadata.libs.stepup.policy import (
     GATE_PUBLISH_DATA,
     GATE_SHARE_FORM_ADMIN,
     GATE_TRANSFER_PROJECT,
+    gated_actions,
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
@@ -885,6 +886,11 @@ class XFormViewSet(
 
         if serializer.is_valid():
             with gated_section():
+                if gated_actions():
+                    # A move may have changed the form's project just now. A
+                    # row lock here would reverse the lock order of
+                    # ShareProject, which writes form permissions.
+                    self.object.refresh_from_db()
                 lock_project_shares_for_gates(self.object.project_id)
                 refusal = self._share_admin_refusal(request, serializer.validated_data)
                 if refusal is not None:

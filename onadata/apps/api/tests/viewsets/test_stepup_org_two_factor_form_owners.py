@@ -26,20 +26,26 @@ from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
     OrgWiringTestCase,
     _url,
 )
+from onadata.apps.api.tests.viewsets.test_stepup_primary_reads import (
+    PrimaryReadTestCase,
+)
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.merged_xform_viewset import (
     MergedXFormViewSet,
     _source_owners,
 )
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet, _publish_owners
-from onadata.apps.api.viewsets.team_viewset import _share_owners
+from onadata.apps.api.viewsets.team_viewset import TeamViewSet, _share_owners
+from onadata.apps.api.viewsets.xform_viewset import XFormViewSet
 from onadata.apps.logger.models import DataView, MergedXForm, Project, XForm
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import EditorRole, ManagerRole, get_role
+from onadata.libs.stepup.owners import form_owners
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
+    GATE_SHARE_FORM_ADMIN,
     GATE_SHARE_PROJECT_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
     GATE_TRANSFER_PROJECT,
@@ -51,6 +57,9 @@ from onadata.libs.test_utils.stepup import (
     gating,
 )
 from onadata.libs.utils.common_tags import XFORM_META_PERMS
+
+TEAM_VIEWSET = "onadata.apps.api.viewsets.team_viewset"
+XFORM_VIEWSET = "onadata.apps.api.viewsets.xform_viewset"
 
 
 @gating(
@@ -601,3 +610,63 @@ class TestShareAndMergeOwnersReadThePrimary(TestBase):
             owners = set(_source_owners(project, [self.xform]))
 
         self.assertIn(dave.pk, owners)
+
+
+@gating(GATE_SHARE_FORM_ADMIN, GATE_SHARE_TEAM_ADMIN)
+class TestShareRoutesReadThePrimary(PrimaryReadTestCase):
+    """The replica still shows the old project or organisation, so each
+    share must count the owners the primary shows."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.dave = self._create_user("dave", "dave")
+
+    def test_a_form_share_counts_the_project_a_form_has_moved_to(self):
+        """Depends on the read of the form in ``XFormViewSet.share``."""
+        target = Project.objects.create(
+            name="target", organization=self.dave, created_by=self.dave
+        )
+
+        with lagging_replica():
+            XForm.objects.filter(pk=self.xform.pk).update(project=target)
+            self.assertNotEqual(
+                XForm.objects.get(pk=self.xform.pk).project_id, target.pk
+            )
+            with patch(f"{XFORM_VIEWSET}.form_owners", wraps=form_owners) as owners:
+                response = self._send(
+                    XFormViewSet,
+                    "post",
+                    "share",
+                    {"username": "alice", "role": ManagerRole.name},
+                    pk=self.xform.pk,
+                )
+
+        self.assert_challenged(response, GATE_SHARE_FORM_ADMIN)
+        self.assertEqual(owners.call_args.args[0].project_id, target.pk)
+
+    def test_a_team_share_counts_the_organisation_a_team_has_moved_to(self):
+        """Depends on the locked team in the check of ``TeamViewSet.share``."""
+        organization = self._create_organization_of_bob()
+        team = Team.objects.create(
+            name="denoinc#dreamteam",
+            organization=organization.user,
+            created_by=self.user,
+        )
+
+        with lagging_replica():
+            Team.objects.filter(pk=team.pk).update(organization=self.dave)
+            self.assertNotEqual(
+                Team.objects.get(pk=team.pk).organization_id, self.dave.pk
+            )
+            with patch(f"{TEAM_VIEWSET}._share_owners", wraps=_share_owners) as owners:
+                response = self._send(
+                    TeamViewSet,
+                    "post",
+                    "share",
+                    {"project": self.xform.project_id, "role": ManagerRole.name},
+                    pk=team.pk,
+                )
+
+        self.assert_challenged(response, GATE_SHARE_TEAM_ADMIN)
+        self.assertEqual(owners.call_args.args[0].organization_id, self.dave.pk)

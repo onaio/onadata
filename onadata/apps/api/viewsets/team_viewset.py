@@ -367,7 +367,9 @@ class TeamViewSet(
             refusal = (
                 self._owner_removal_refusal(request, self.object)
                 if remove
-                else self._share_admin_refusal(request, serializer.validated_data)
+                else self._share_admin_refusal(
+                    request, {**serializer.validated_data, "team": self.object}
+                )
             )
             if refusal is not None:
                 return refusal
