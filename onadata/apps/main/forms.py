@@ -342,10 +342,14 @@ class UserProfileFormRegister(forms.Form):
     """
 
     first_name = forms.CharField(
-        widget=forms.TextInput(), required=True, max_length=255
+        widget=forms.TextInput(attrs={"autocomplete": "given-name"}),
+        required=True,
+        max_length=255,
     )
     last_name = forms.CharField(
-        widget=forms.TextInput(), required=False, max_length=255
+        widget=forms.TextInput(attrs={"autocomplete": "family-name"}),
+        required=False,
+        max_length=255,
     )
     city = forms.CharField(widget=forms.TextInput(), required=False, max_length=255)
     country = forms.ChoiceField(
@@ -384,8 +388,17 @@ class RegistrationFormUserProfile(RegistrationFormUniqueEmail, UserProfileFormRe
     """
 
     RESERVED_USERNAMES = settings.RESERVED_USERNAMES
-    username = forms.CharField(widget=forms.TextInput(), max_length=30)
-    email = forms.EmailField(widget=forms.TextInput())
+    username = forms.CharField(
+        widget=forms.TextInput(
+            attrs={
+                "autocomplete": "username",
+                "autocapitalize": "none",
+                "spellcheck": "false",
+            }
+        ),
+        max_length=30,
+    )
+    email = forms.EmailField(widget=forms.EmailInput(attrs={"autocomplete": "email"}))
     legal_usernames_re = re.compile(USERNAME_VALIDATION_REGEX)
 
     def clean_username(self):
