@@ -163,6 +163,7 @@ class OrganizationProfileViewSet(OrganizationProfileViewSetV1):
             )
             if refusal is not None:
                 return refusal
+            self.lock_member_teams(organization)
             serializer.save()
 
             if serializer.validated_data["remove"]:

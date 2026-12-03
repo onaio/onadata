@@ -3959,7 +3959,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         self.invitation.refresh_from_db()
         self.assertEqual(self.invitation.role, "readonly")
@@ -4102,7 +4103,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 404)
         mock_send_mail.assert_not_called()
 
@@ -4132,7 +4134,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 404)
         alice_invitation.refresh_from_db()
         self.assertEqual(alice_invitation.project, alice_project)

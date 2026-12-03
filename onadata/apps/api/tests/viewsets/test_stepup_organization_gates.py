@@ -7,7 +7,9 @@ manager roles, and its encryption key.
 from unittest.mock import patch
 
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
 from oidc.stepup_grants import issue_grant, spend_grant
 
@@ -192,6 +194,33 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
+
+    def test_a_member_change_locks_both_teams_before_it_writes(self):
+        """A team join locks its team row before it writes. A member change
+        locks the members and Owners teams first too, so the two cannot
+        deadlock."""
+        grant = issue_grant(self.user.pk, "grant-org-admin")
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._add_member("owner", {"HTTP_X_STEP_UP_GRANT": grant})
+
+        self.assertEqual(response.status_code, 201, response.data)
+        sql = [query["sql"] for query in queries.captured_queries]
+        team_lock = [
+            i
+            for i, query in enumerate(sql)
+            if query.startswith("SELECT")
+            and "FOR UPDATE" in query
+            and "denoinc#members" in query
+            and "denoinc#Owners" in query
+        ]
+        first_join = next(
+            i
+            for i, query in enumerate(sql)
+            if query.startswith('INSERT INTO "auth_user_groups"')
+        )
+        self.assertTrue(team_lock, "the member change locked no team row")
+        self.assertLess(team_lock[0], first_join)
 
     def test_other_roles_are_not_challenged(self):
         """A new editor member needs no grant, but a new owner does."""

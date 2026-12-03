@@ -2,6 +2,7 @@
 """
 The /teams API endpoint implementation.
 """
+from contextlib import nullcontext
 from itertools import chain
 
 from django.contrib.auth import get_user_model
@@ -44,6 +45,7 @@ from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
     GATE_SHARE_TEAM_ADMIN,
+    gated_actions,
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
@@ -184,6 +186,22 @@ class TeamViewSet(
 
         return super().destroy(request, *args, **kwargs)
 
+    def _change_membership(self, request, team, user):
+        """Add ``user`` to ``team`` or remove them, or return a refusal.
+
+        Where an action is gated, a rename locks the team row before it checks
+        the members. A join holds the same lock, so it sees the stored name."""
+        with transaction.atomic() if gated_actions() else nullcontext():
+            team = locked_for_gates(team)
+            refusal = self._join_refusal(request, team, user)
+            if refusal is not None:
+                return refusal
+            if request.method == "POST":
+                add_user_to_team(team, user)
+            elif request.method == "DELETE":
+                remove_user_from_team(team, user)
+        return None
+
     @action(methods=["DELETE", "GET", "POST"], detail=True)
     def members(self, request, *args, **kwargs):
         """
@@ -210,17 +228,9 @@ class TeamViewSet(
                     status_code = status.HTTP_400_BAD_REQUEST
                     data["username"] = [_(f"User `{username}` does not exist.")]
                 else:
-                    # A rename locks the team row before it checks the members,
-                    # so a join that holds the same lock sees the stored name.
-                    with transaction.atomic():
-                        team = locked_for_gates(team)
-                        refusal = self._join_refusal(request, team, user)
-                        if refusal is not None:
-                            return refusal
-                        if request.method == "POST":
-                            add_user_to_team(team, user)
-                        elif request.method == "DELETE":
-                            remove_user_from_team(team, user)
+                    refusal = self._change_membership(request, team, user)
+                    if refusal is not None:
+                        return refusal
                     status_code = status.HTTP_201_CREATED
             else:
                 status_code = status.HTTP_400_BAD_REQUEST

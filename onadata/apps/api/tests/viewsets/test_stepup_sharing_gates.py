@@ -489,12 +489,13 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
             self._update(invitation, ManagerRole.name, email="kim@example.com")
         )
 
-        self._assert_refused_before_the_gate(
-            lambda headers: self._update(
-                invitation, ManagerRole.name, headers, email=alice.email
-            ),
-            "User already exists",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self._assert_refused_before_the_gate(
+                lambda headers: self._update(
+                    invitation, ManagerRole.name, headers, email=alice.email
+                ),
+                "User already exists",
+            )
 
         invitation.refresh_from_db()
         self.assertEqual(invitation.email, "jane@example.com")
@@ -510,10 +511,11 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         )
         self.assert_challenged(self._create(OwnerRole.name, email="kim@example.com"))
 
-        self._assert_refused_before_the_gate(
-            lambda headers: self._update(invitation, OwnerRole.name, headers),
-            "Only pending invitations can be updated",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self._assert_refused_before_the_gate(
+                lambda headers: self._update(invitation, OwnerRole.name, headers),
+                "Only pending invitations can be updated",
+            )
 
         invitation.refresh_from_db()
         self.assertEqual(invitation.role, EditorRole.name)
