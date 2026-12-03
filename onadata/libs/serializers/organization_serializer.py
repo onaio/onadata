@@ -31,6 +31,7 @@ from onadata.libs.serializers.user_profile_serializer import (
 from onadata.libs.stepup.capabilities import onadata_manages_second_factor
 from onadata.libs.stepup.policy import (
     ALL_ORG_ACTIONS,
+    ALWAYS_REQUIRED_ORG_ACTIONS,
     ORG_SCOPED_ACTIONS,
     org_two_factor_action_choices,
 )
@@ -109,9 +110,7 @@ class OrganizationSerializer(serializers.HyperlinkedModelSerializer):
         help_text=(
             "The gated actions for which a member needs a second factor on "
             'what the organisation owns, or ["all"]. A list that is not empty '
-            "also covers org-two-factor-policy, remove-org-admin, "
-            "transfer-project, grant-org-admin, share-project-admin, "
-            "share-form-admin, share-team-admin and invite-project-admin, "
+            f"also covers {', '.join(sorted(ALWAYS_REQUIRED_ORG_ACTIONS))}, "
             "though the list does not show them."
         ),
     )
