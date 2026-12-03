@@ -501,12 +501,12 @@ class TestPublishOwnersReadThePrimary(TestBase):
     ``TestBase`` is a TransactionTestCase, as ``lagging_replica`` needs."""
 
     def test_a_form_the_replica_sees_as_public_counts(self):
-        """``bob`` owns a form in a project of ``self.user``."""
+        """``carol`` owns a form in a project of ``self.user``."""
         self._publish_transportation_form()
         project = self.xform.project
-        bob = self._create_user("bob", "bob")
-        XForm.objects.filter(pk=self.xform.pk).update(user=bob, shared=True)
-        self.assertNotEqual(project.organization, bob)
+        carol = self._create_user("carol", "carol")
+        XForm.objects.filter(pk=self.xform.pk).update(user=carol, shared=True)
+        self.assertNotEqual(project.organization, carol)
 
         with lagging_replica():
             XForm.objects.filter(pk=self.xform.pk).update(shared=False)
@@ -514,4 +514,4 @@ class TestPublishOwnersReadThePrimary(TestBase):
 
             owners = set(_publish_owners(project))
 
-        self.assertIn(bob.pk, owners)
+        self.assertIn(carol.pk, owners)
