@@ -331,7 +331,7 @@ oauthlib==4.0.1
     #   -r requirements/base.in
     #   django-oauth-toolkit
     #   requests-oauthlib
-ona-oidc @ git+https://github.com/onaio/ona-oidc.git@34074d3a2868b3c72f905aad63a6101b1603b2c3
+ona-oidc @ git+https://github.com/onaio/ona-oidc.git@0b1c4c8f3f8fe8e65f00fd223f5c053edd7f6270
     # via -r requirements/base.in
 openpyxl==3.1.5
     # via
