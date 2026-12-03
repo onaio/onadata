@@ -246,7 +246,9 @@ def _team_xform_codenames(team, xforms) -> dict:
     return held
 
 
-def team_share_admin_forms(team, xforms, role_name, grants_new_admin) -> list:
+def team_share_admin_forms(
+    team, xforms, role_name, grants_new_admin, using=None
+) -> list:
     """The forms among ``xforms`` of which sharing their project with ``team``
     as ``role_name`` makes someone an owner or manager.
 
@@ -254,9 +256,9 @@ def team_share_admin_forms(team, xforms, role_name, grants_new_admin) -> list:
     not hold yet, counted only when ``grants_new_admin``, or a form whose
     stored meta permissions, applied again, promote one of its users. The
     stored meta permissions and the team's grants are read in one query
-    each."""
+    each. The meta permissions are read from the database ``using`` names."""
     xforms = list(xforms)
-    stored = _stored_meta_perms(xforms)
+    stored = _stored_meta_perms_of([xform.pk for xform in xforms], using=using)
     granted = set()
     if grants_new_admin:
         held = _team_xform_codenames(team, xforms)

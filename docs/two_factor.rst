@@ -498,10 +498,11 @@ cannot see the factors of its users, so it always sends a challenge.
 An organisation can require a second factor for gated actions on the things
 that it owns. The requirement has an effect only with ``skip_gate``. With
 ``deny_prompt_enrol``, the gate refuses a user with no second factor for each
-gated action, and does not read the requirement. To set it, an owner sets ``two_factor_required_actions`` on
-``/api/v1/orgs/{org}`` or ``/api/v2/orgs/{org}``. The value is a list of
-audiences, or ``["all"]``. The value ``["all"]`` selects each audience that can
-touch a thing that an organisation owns, and audiences that are added later.
+gated action, and does not read the requirement. To set it, an owner sets
+``two_factor_required_actions`` on ``/api/v1/orgs/{org}`` or
+``/api/v2/orgs/{org}``. The value is a list of audiences, or ``["all"]``. The
+value ``["all"]`` selects each audience that can touch a thing that an
+organisation owns, and audiences that are added later.
 
 An owner cannot list the account audiences. These are ``privacy-consent``,
 ``regenerate-api-key``, ``regenerate-odk-token``, ``change-email``,
@@ -512,30 +513,31 @@ managers of the organisation get these two fields. Only owners can change
 them.
 
 In local mode with ``skip_gate``, the gate then refuses a user with no second
-factor, with **403** and ``"error": "enrol_required"``. The ``audience`` field names the
-action that the organisation requires, and the ``organization`` field names
-the organisation. This occurs if the action touches a
-project, form, team or setting that such an organisation owns. A transfer
+factor, with **403** and ``"error": "enrol_required"``. The ``audience`` field
+names the action that the organisation requires, and the ``organization``
+field names the organisation. This occurs if the action touches a project,
+form, team or setting that such an organisation owns. A transfer
 counts the account that it leaves and the account that it goes to. A form can
 have an owner that is not the owner of its project. Thus, a project change
 also counts the owner of each form that it moves, makes public, or gives a new
 owner or manager role on. A merged dataset shows the data of its source forms.
 Thus, a change to a merged dataset also counts the owner of each source form,
-and the owner of the project of that form. A dataview in a public project shows its rows to
-all users. A dataview can read a form in a project of a different account.
-Thus, when a project becomes public, the gate also counts the owner of each
-form that a dataview in the project reads, and the owner of the project of
+and the owner of the project of that form. A dataview in a public project shows
+its rows to all users. A dataview can read a form in a project of a different
+account. Thus, when a project becomes public, the gate also counts the owner of
+each form that a dataview in the project reads, and the owner of the project of
 that form. This applies only to a form whose data is not public. A dataview
 over a merged dataset reads the source forms of that dataset, so those forms
 count too. A transfer moves the dataviews and merged datasets of the project.
 Thus, a transfer also counts the owner of each form that they read, and the
-owner of the project of that form, also if its data is public. A team
-change counts the owners of each project and form that the team owns or
-manages. This applies if a user joins a team, if a team moves, or if a team
-gets new members. The roles of the team go with it. A share with a team does
-not count the owner of a form on which the team has the role already. A
-change to an organisation member counts only the teams that the member is not
-in yet.
+owner of the project of that form, also if its data is public. A team change
+counts the owners of each project and form that the team owns or manages. If
+one of those forms is a merged dataset, the change also counts the owner of
+each source form, and the owner of the project of that form. This applies if a
+user joins a team, if a team moves, or if a team gets new members. The roles of
+the team go with it. A share with a team does not count the owner of a form on
+which the team has the role already. A change to an organisation member counts
+only the teams that the member is not in yet.
 
 If a request makes more than one gated change, the gate refuses the request
 if an organisation requires one of them. For each change, the gate counts
@@ -565,12 +567,16 @@ enrolment of a factor needs only the password. Thus, that person can enrol a
 factor and then pass each gate. A requirement does not protect against a
 stolen password.
 
-The requirement applies only if OnaData manages the second factor. That is
-local mode with ``ENABLE_TWO_FACTOR`` on. Then ``GET /api/v1/user/capabilities``
-reports ``"orgTwoFactorRequirement": true``. If it reports ``false``, the
-gate ignores a stored requirement, ``two_factor_action_choices`` is empty,
-and the server refuses a list that is not empty with **400**. An owner can
-still send an empty list to remove an old requirement.
+The requirement applies only if OnaData manages the second factor and
+``NO_FACTOR_POLICY`` is ``skip_gate``. OnaData manages the second factor in
+local mode with ``ENABLE_TWO_FACTOR`` on. Then
+``GET /api/v1/user/capabilities`` reports ``"orgTwoFactorRequirement": true``.
+It also reports ``true`` with ``deny_prompt_enrol``, but there a requirement
+has no effect, because the gate already refuses each user with no factor. If
+it reports ``false``, the gate ignores a stored requirement,
+``two_factor_action_choices`` is empty, and the server refuses a list that is
+not empty with **400**. An owner can still send an empty list to remove an old
+requirement.
 
 .. raw:: html
 

@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from django.db import DEFAULT_DB_ALIAS
 from django.utils.translation import gettext as _
 
+from multidb.pinning import use_master
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -109,7 +110,11 @@ def _share_owners(team, project, role_name, grants_new_admin):
     yield team.organization_id
     yield project.organization_id
     for xform in team_share_admin_forms(
-        team, project.xform_set.using(DEFAULT_DB_ALIAS), role_name, grants_new_admin
+        team,
+        project.xform_set.using(DEFAULT_DB_ALIAS),
+        role_name,
+        grants_new_admin,
+        using=DEFAULT_DB_ALIAS,
     ):
         yield from form_owners(xform)
 
@@ -181,10 +186,14 @@ class TeamViewSet(
             covers=((action, True) for action in gated[1:]),
         )
 
+    @use_master
     def _owner_removal_refusal(self, request, team, user=None):
         """Leaving or deleting the Owners team, or removing it from a
         project, removes organisation owners. ``user`` is the member who
-        leaves, or None when the whole team goes."""
+        leaves, or None when the whole team goes.
+
+        The check reads the primary, where ``_change_membership`` locks the
+        team."""
         leaves = user is None or team.user_set.filter(pk=user.pk).exists()
         if not (leaves and is_organization_owners_team(team)):
             return None

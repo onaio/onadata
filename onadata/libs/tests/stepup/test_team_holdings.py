@@ -2,11 +2,12 @@
 """Tests for which projects and forms a team owns or manages, and so which
 organisations govern joining it."""
 
-from django.db import connection
+from django.db import DEFAULT_DB_ALIAS, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from guardian.shortcuts import get_perms
+from multidb.pinning import use_master
 
 from onadata.apps.api.models import OrganizationProfile, Team
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
@@ -202,6 +203,38 @@ class TestTeamAdminHoldings(TestBase):
 
         self.assertEqual(self._holdings(), (set(), {xform.pk for xform in xforms}))
         self.assertEqual(self._query_counts(), one_form)
+
+    def _meta_perms(self):
+        return list(
+            self.xform.metadata_set.filter(data_type=XFORM_META_PERMS).values_list(
+                "data_value", flat=True
+            )
+        )
+
+    def test_reads_the_primary(self):
+        """The replica lags, so it misses both the team's editor role and the
+        meta permissions that raise it to manager. ``TestBase`` is a
+        TransactionTestCase, as ``lagging_replica`` needs."""
+        with lagging_replica():
+            MetaData.xform_meta_permission(
+                self.xform, data_value=EDITOR_BECOMES_MANAGER
+            )
+            EditorRole.add(self.team, self.xform)
+            self.assertFalse(
+                XFormGroupObjectPermission.objects.filter(group=self.team).exists()
+            )
+            self.assertNotIn(EDITOR_BECOMES_MANAGER, self._meta_perms())
+            with use_master:
+                self.assertEqual(self._team_role_on(self.xform), EditorRole.name)
+                self.assertEqual(self._meta_perms(), [EDITOR_BECOMES_MANAGER])
+
+            projects, xforms = team_admin_objects([self.team], using=DEFAULT_DB_ALIAS)
+            holdings = (
+                set(projects.values_list("pk", flat=True)),
+                set(xforms.values_list("pk", flat=True)),
+            )
+
+        self.assertEqual(holdings, (set(), {self.xform.pk}))
 
 
 class TestTeamHoldingMergedSources(MergedDatasetTestCase):

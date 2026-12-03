@@ -3,9 +3,11 @@
 
 from types import SimpleNamespace
 
-from django.db import connection
+from django.db import DEFAULT_DB_ALIAS, connection
 from django.test import SimpleTestCase
 from django.test.utils import CaptureQueriesContext
+
+from multidb.pinning import use_master
 
 from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import (
@@ -26,7 +28,9 @@ from onadata.libs.stepup.sharing import (
     roles_not_held,
     team_share_admin_forms,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import EDITOR_BECOMES_MANAGER
+from onadata.libs.utils.common_tags import XFORM_META_PERMS
 
 
 class SharingTestCase(TestAbstractViewSet):
@@ -274,3 +278,28 @@ class TestTeamShareAdminForms(TestBase):
 
         self.assertEqual(forms, self.xforms)
         self.assertEqual(len(two.captured_queries), len(one.captured_queries))
+
+    def _meta_perms(self):
+        return list(
+            self.xform.metadata_set.filter(data_type=XFORM_META_PERMS).values_list(
+                "data_value", flat=True
+            )
+        )
+
+    def test_reads_the_primary_meta_permissions(self):
+        """The replica lags, so it misses the meta permissions that turn an
+        editor share into a manager one. ``TestBase`` is a
+        TransactionTestCase, as ``lagging_replica`` needs."""
+        with lagging_replica():
+            MetaData.xform_meta_permission(
+                self.xform, data_value=EDITOR_BECOMES_MANAGER
+            )
+            self.assertNotIn(EDITOR_BECOMES_MANAGER, self._meta_perms())
+            with use_master:
+                self.assertEqual(self._meta_perms(), [EDITOR_BECOMES_MANAGER])
+
+            forms = team_share_admin_forms(
+                self.team, self.xforms, EditorRole.name, True, using=DEFAULT_DB_ALIAS
+            )
+
+        self.assertEqual(forms, [self.xform])

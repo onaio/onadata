@@ -146,23 +146,22 @@ _MEMBER_GATES = (GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN, GATE_REMOVE_ORG_AD
 
 
 class _MemberChange:
-    """A change to the role of member ``username`` of ``organization``.
+    """The member change that ``validated_data`` makes in ``organization``.
 
-    Each row is read once, and only for a gate that needs it. stepup.E003
-    gates remove-org-admin wherever another organisation action is gated, so
-    the member too is read only when needed."""
+    Each row is read once, and only for a gate that needs it."""
 
-    def __init__(self, organization, username, role_name):
+    def __init__(self, organization, validated_data):
         self.organization = organization
-        self.username = username
-        self.role_name = role_name
+        self.validated_data = validated_data
 
-    def member(self):
-        return self._member
+    @property
+    def _role_name(self):
+        return self.validated_data.get("role")
 
     @cached_property
-    def _member(self):
-        return User.objects.get(username=self.username)
+    def member(self):
+        """The user the change names, read when a gate first needs them."""
+        return User.objects.get(username=self.validated_data["username"])
 
     @cached_property
     def _members_team(self):
@@ -171,7 +170,7 @@ class _MemberChange:
     @cached_property
     def _new_teams(self):
         return _teams_joined(
-            self.organization, self._members_team, self.member(), self.role_name
+            self.organization, self._members_team, self.member, self._role_name
         )
 
     @cached_property
@@ -179,34 +178,40 @@ class _MemberChange:
         return member_admin_roles(
             self.organization.user.project_org.all(),
             self._members_team,
-            self.member(),
-            self.role_name,
+            self.member,
+            self._role_name,
         )
 
     def _appoints_org_admin(self):
-        role = admin_role(self.role_name)
+        role = admin_role(self._role_name)
         return role is not None and not role.user_has_role(
-            self.member(), self.organization
+            self.member, self.organization
         )
 
     def _appoints_project_or_form_admin(self):
         return any(
             team_reaches_admin_role(team) for team in self._new_teams
-        ) or not holds_roles(self.member(), self._project_roles)
+        ) or not holds_roles(self.member, self._project_roles)
 
-    def gated_changes(self, validated_data):
+    def removal_change(self):
+        """The ``(action, changed)`` pair for removing an owner or manager."""
+        return _removal_change(
+            self.organization, lambda: self.member, self.validated_data
+        )
+
+    def gated_changes(self):
         """The ``(action, changed)`` pairs of a change that removes nobody."""
         return (
             (GATE_GRANT_ORG_ADMIN, self._appoints_org_admin),
             (GATE_SHARE_TEAM_ADMIN, self._appoints_project_or_form_admin),
-            _removal_change(self.organization, self.member, validated_data),
+            self.removal_change(),
         )
 
     def _project_and_form_owners(self):
         yield self.organization.user_id
         if self._new_teams:
             yield from team_holding_owners(self._new_teams)
-        yield from new_role_owners(self._project_roles, (self.member(),))
+        yield from new_role_owners(self._project_roles, (self.member,))
 
     def owners(self):
         """The owners of what each gated action of the change touches."""
@@ -352,14 +357,12 @@ class OrganizationProfileViewSet(
         username = validated_data.get("username")
         if not username or not any(map(is_gated, _MEMBER_GATES)):
             return None
-        change = _MemberChange(organization, username, validated_data.get("role"))
+        change = _MemberChange(organization, validated_data)
         if validated_data.get("remove"):
             return self.gated_change_refusal(
-                request,
-                (_removal_change(organization, change.member, validated_data),),
-                owners=(organization.user_id,),
+                request, (change.removal_change(),), owners=(organization.user_id,)
             )
-        gated = changed_gated_actions(change.gated_changes(validated_data))
+        gated = changed_gated_actions(change.gated_changes())
         refusal = None
         if gated:
             refusal = self.check_step_up(
