@@ -181,3 +181,22 @@ class TestSubmissionReview(TestBase):
         self.entity.refresh_from_db()
         self.assertEqual(self.entity.json["circumference_cm"], 30)
         self.assertEqual(self.entity.history.count(), 1)
+
+    def test_approving_deleted_submission(self):
+        """Approving a submission deleted after it was loaded keeps it deleted"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        Instance.objects.filter(pk=instance.pk).update(deleted_at=timezone.now())
+
+        SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.APPROVED
+        )
+
+        self.assertIsNotNone(Instance.objects.get(pk=instance.pk).deleted_at)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
