@@ -153,9 +153,6 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
     :param instance: Instance to create/update Entity from
     """
-    if instance.deleted_at is not None:
-        return
-
     registration_form_qs = RegistrationForm.objects.filter(
         xform=instance.xform, is_active=True
     )
@@ -167,9 +164,15 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     mutation_success_checks = ["1", "true"]
 
     # Concurrent saves of the same Instance must not both apply its update
-    Instance.objects.select_for_update().filter(pk=instance.pk).values_list(
-        "pk", flat=True
-    ).get()
+    deleted_at = (
+        Instance.objects.select_for_update()
+        .filter(pk=instance.pk)
+        .values_list("deleted_at", flat=True)
+        .get()
+    )
+
+    if deleted_at is not None:
+        return
 
     applied_entity_ids = set(
         EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
