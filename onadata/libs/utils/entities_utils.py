@@ -166,6 +166,11 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
     mutation_success_checks = ["1", "true"]
 
+    # Concurrent saves of the same Instance must not both apply its update
+    Instance.objects.select_for_update().filter(pk=instance.pk).values_list(
+        "pk", flat=True
+    ).get()
+
     applied_entity_ids = set(
         EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
             "entity_id", flat=True
