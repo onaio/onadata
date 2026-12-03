@@ -672,3 +672,37 @@ class TestShareRoutesReadThePrimary(PrimaryReadTestCase):
 
         self.assert_challenged(response, GATE_SHARE_TEAM_ADMIN)
         self.assertEqual(owners.call_args.args[0].organization_id, self.dave.pk)
+
+    def test_a_team_share_counts_the_account_a_project_has_moved_to(self):
+        """Depends on the read of the project in
+        ``TeamViewSet._share_admin_refusal``. Without it, the forms read
+        through the project also take the old project as theirs."""
+        organization = self._create_organization_of_bob()
+        team = Team.objects.create(
+            name="denoinc#dreamteam",
+            organization=organization.user,
+            created_by=self.user,
+        )
+        project = self.xform.project
+
+        with lagging_replica():
+            Project.objects.filter(pk=project.pk).update(organization=self.dave)
+            self.assertEqual(
+                Project.objects.get(pk=project.pk).organization_id, self.user.pk
+            )
+            with use_master:
+                self.assertEqual(
+                    Project.objects.get(pk=project.pk).organization_id, self.dave.pk
+                )
+            with patch(f"{TEAM_VIEWSET}._share_owners", wraps=_share_owners) as owners:
+                response = self._send(
+                    TeamViewSet,
+                    "post",
+                    "share",
+                    {"project": project.pk, "role": ManagerRole.name},
+                    pk=team.pk,
+                )
+
+        self.assert_challenged(response, GATE_SHARE_TEAM_ADMIN)
+        self.assertEqual(owners.call_args.args[1].organization_id, self.dave.pk)
+        self.assertIn(self.dave.pk, set(_share_owners(*owners.call_args.args)))

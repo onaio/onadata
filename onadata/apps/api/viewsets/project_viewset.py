@@ -59,7 +59,7 @@ from onadata.libs.serializers.xform_serializer import (
     XFormSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import locked
+from onadata.libs.stepup.drf import gated_section, locked
 from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
 from onadata.libs.stepup.owners import (
     form_owners,
@@ -364,9 +364,13 @@ class ProjectViewSet(
 
         A share that grants no admin role is marked too. The task reads the
         meta permissions again, and drops the share if they now make it
-        appoint an admin."""
+        appoint an admin.
+
+        Call it in a gated section."""
         if not is_gated(GATE_SHARE_PROJECT_ADMIN):
             return None
+        # A transfer can have changed the owner just now.
+        self.object.refresh_from_db()
         granted = project_admin_roles_granted(self.object, validated_data["role"])
         if not granted:
             validated_data["repeat_only"] = True
@@ -404,7 +408,10 @@ class ProjectViewSet(
             serializer = ShareProjectSerializer(data=data)
         if serializer.is_valid():
             if not remove:
-                refusal = self._share_admin_refusal(request, serializer.validated_data)
+                with gated_section(atomic=False):
+                    refusal = self._share_admin_refusal(
+                        request, serializer.validated_data
+                    )
                 if refusal is not None:
                     return refusal
             serializer.save()
@@ -466,11 +473,14 @@ class ProjectViewSet(
         included, so inviting an owner or manager needs the same factor as
         sharing with one. Pointing an admin invitation at another email invites
         someone new. The person invited has no account yet, so each admin role
-        on a form is new and its owner counts."""
+        on a form is new and its owner counts.
+
+        Call it in a gated section."""
         if not is_gated(GATE_INVITE_PROJECT_ADMIN):
             return None
         role = validated_data["role"]
         project = validated_data["project"]
+        project.refresh_from_db()
         if not grants_admin_role(project.xform_set.all(), role):
             return None
         if (
@@ -515,7 +525,8 @@ class ProjectViewSet(
             serializer = self.get_serializer(data=data)
             serializer.is_valid(raise_exception=True)
             serializer.check_can_save()
-            refusal = self._invite_admin_refusal(request, serializer.validated_data)
+            with gated_section(atomic=False):
+                refusal = self._invite_admin_refusal(request, serializer.validated_data)
             if refusal is not None:
                 return refusal
             serializer.save()
@@ -545,9 +556,10 @@ class ProjectViewSet(
             serializer = self.get_serializer(invitation, data=data)
             serializer.is_valid(raise_exception=True)
             serializer.check_can_save()
-            refusal = self._invite_admin_refusal(
-                request, serializer.validated_data, invitation
-            )
+            with gated_section(atomic=False):
+                refusal = self._invite_admin_refusal(
+                    request, serializer.validated_data, invitation
+                )
             if refusal is not None:
                 return refusal
             serializer.save()

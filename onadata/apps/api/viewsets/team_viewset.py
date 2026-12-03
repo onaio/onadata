@@ -205,11 +205,14 @@ class TeamViewSet(
         """Refuse giving a team an owner or manager role without a grant.
 
         The role may be named outright or reached on a form through its meta
-        permissions."""
+        permissions. Call it in a gated section."""
         if not is_gated(GATE_SHARE_TEAM_ADMIN):
             return None
         role_name = validated_data["role"]
         team, project = validated_data["team"], validated_data["project"]
+        # A transfer can have changed the owner just now. Each form read
+        # through the project takes this instance as its project.
+        project.refresh_from_db()
         xforms = project.xform_set.all()
         grants_new_admin = grants_admin_role(
             xforms, role_name
