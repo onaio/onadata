@@ -159,23 +159,23 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     registration_form_qs = RegistrationForm.objects.filter(
         xform=instance.xform, is_active=True
     )
+
+    if not registration_form_qs.exists():
+        return
+
+    # Concurrent saves of the same Instance must not both apply its update,
+    # and the caller's copy may be older than the stored row
+    instance = Instance.objects.select_for_update().get(pk=instance.pk)
+
+    if instance.deleted_at is not None:
+        return
+
     entity_nodes = get_entity_nodes_from_xml(instance.xml)
 
-    if not registration_form_qs.exists() or not entity_nodes:
+    if not entity_nodes:
         return
 
     mutation_success_checks = ["1", "true"]
-
-    # Concurrent saves of the same Instance must not both apply its update
-    deleted_at = (
-        Instance.objects.select_for_update()
-        .filter(pk=instance.pk)
-        .values_list("deleted_at", flat=True)
-        .get()
-    )
-
-    if deleted_at is not None:
-        return
 
     applied_entity_ids = set(
         EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
