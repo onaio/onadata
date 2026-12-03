@@ -93,7 +93,7 @@ class TestOrganizationRequirement(OrgHarness):
         self.assertEqual(found, DENOINC_PUBLISH)
         sql = captured.captured_queries[-1]["sql"]
         # Django orders by position when the column is in the SELECT list.
-        self.assertRegex(sql, r'^SELECT "main_userprofile"\."user_id",')
+        self.assertRegex(sql, r'^SELECT "main_userprofile"\."user_id"( AS "user_id")?,')
         self.assertRegex(sql, r'ORDER BY (1|"\w+"\."user_id") ASC')
 
     def test_no_query_for_an_account_action_or_no_owners(self):

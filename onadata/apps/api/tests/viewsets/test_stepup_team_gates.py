@@ -348,7 +348,7 @@ class TestOwnerRemovalReadsThePrimary(PrimaryReadTestCase):
     def test_the_team_leave_check_reads_the_primary(self):
         """Depends on the gated section in ``TeamViewSet._change_membership``."""
         with lagging_replica():
-            add_user_to_team(self.owners_team, self.alice)
+            self.owners_team.user_set.add(self.alice)
             self.assertFalse(self._alice_is_in_owners())
             with use_master:
                 self.assertTrue(self._alice_is_in_owners())
