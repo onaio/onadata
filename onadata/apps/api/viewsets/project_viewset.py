@@ -130,7 +130,9 @@ def _transfer_owners(project, validated_data):
     project's."""
     yield from project_owners(project)
     yield validated_data["organization"]
-    yield from form_user_ids(project.xform_set.filter(deleted_at__isnull=True))
+    yield from form_user_ids(
+        project.xform_set.using(DEFAULT_DB_ALIAS).filter(deleted_at__isnull=True)
+    )
     yield from source_form_owners(project)
 
 

@@ -7,6 +7,7 @@ from django.db import transaction
 
 from multidb.pinning import pin_this_thread, this_thread_is_pinned, unpin_this_thread
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from onadata.apps.logger.models import Project
@@ -184,6 +185,26 @@ class RequiresStepUp:
         """``instance`` as ``locked_for_gates`` returns it. ``gated_update``
         calls it in its gated section. An override can first lock other rows
         that the update writes."""
+        return locked_for_gates(instance)
+
+    def _project_named_in(self, request):
+        """The pk of the project that ``request`` moves the object to, or None
+        when it names none or an invalid one, which validation refuses."""
+        data = request.data if isinstance(request.data, dict) else {}
+        if "project" not in data:
+            return None
+        # pylint: disable=no-member
+        field = self.get_serializer().fields["project"]
+        try:
+            return field.to_internal_value(data["project"]).pk
+        except ValidationError:
+            return None
+
+    def _locked_after_its_projects(self, request, instance):
+        """``instance``, locked after its project and the project that
+        ``request`` moves it to, in the order of ``lock_projects``."""
+        if gated_actions():
+            lock_projects(instance.project_id, self._project_named_in(request))
         return locked_for_gates(instance)
 
     def gated_create(self, request, refusal_for):

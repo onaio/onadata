@@ -377,6 +377,49 @@ class TestOwnersTeamRemoval(AdminRemovalTestCase):
         self.assertFalse(Team.objects.filter(pk=self.other_team.pk).exists())
 
 
+@gating(GATE_GRANT_ORG_ADMIN, GATE_REMOVE_ORG_ADMIN)
+class TestTeamTakesTheOwnersName(AdminRemovalTestCase):
+    """The canonical Owners team was renamed away, so its name is free. A team
+    that takes it makes its members owners of the organisation."""
+
+    def setUp(self):
+        super().setUp()
+        owners_team = get_or_create_organization_owners_team(self.organization)
+        Team.objects.filter(pk=owners_team.pk).update(
+            name=f"{self.organization.user.username}#former"
+        )
+        self.dream_team = Team.objects.create(
+            name=f"{self.organization.user.username}#dreamteam",
+            organization=self.organization.user,
+        )
+        add_user_to_team(self.dream_team, self.alice)
+
+    def _rename_to_owners(self):
+        view = TeamViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch(
+            "/", data={"name": Team.OWNER_TEAM_NAME}, format="json", **self.extra
+        )
+        return view(request, pk=self.dream_team.pk)
+
+    def _team_name(self):
+        self.dream_team.refresh_from_db()
+        return self.dream_team.name
+
+    def test_it_is_refused_when_the_org_requires_anything(self):
+        """The organisation's requirement covers ``grant-org-admin``."""
+        self._require(UNRELATED)
+
+        self.assert_enrol_required(self._rename_to_owners())
+        self.assertTrue(self._team_name().endswith("#dreamteam"))
+
+    def test_it_goes_through_when_not_required(self):
+        """The same rename, once the organisation requires nothing."""
+        self._require([])
+
+        self.assertEqual(self._rename_to_owners().status_code, 200)
+        self.assertTrue(self._team_name().endswith(f"#{Team.OWNER_TEAM_NAME}"))
+
+
 class OwnersTeamProjectRemovalTestCase(AdminRemovalTestCase):
     """The Owners team and another team of ``denoinc`` each own
     ``self.org_project``."""
