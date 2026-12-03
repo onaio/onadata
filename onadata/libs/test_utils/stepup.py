@@ -19,21 +19,31 @@ EDITOR_BECOMES_MANAGER = "manager|dataentry-only|readonly"
 EDITOR_STAYS_BELOW_ADMIN = "editor-minor|dataentry-only|readonly"
 
 _PROJECT_OR_FORM_LOCK = re.compile(
-    r'FROM "(logger_project|logger_xform)" WHERE "\1"\."id" = (\d+) .*FOR UPDATE',
+    r'FROM "(logger_project|logger_xform)" WHERE "\1"\."id" '
+    r'(?:= (\d+) |IN \(([\d, ]+)\) ORDER BY "\1"\."id" ASC ).*FOR UPDATE',
     re.S,
 )
 
 
+def _locked_pks(match):
+    if match[2]:
+        return [int(match[2])]
+    return sorted(int(pk) for pk in match[3].split(", "))
+
+
 def project_and_form_locks(queries):
     """``(table, pk)`` for each project or form row that ``queries``, a
-    ``CaptureQueriesContext``, locked ``FOR UPDATE``, in order."""
+    ``CaptureQueriesContext``, locked ``FOR UPDATE``, in order.
+
+    A lock of several rows counts only if it orders them by primary key."""
     return [
-        (match[1], int(match[2]))
+        (match[1], pk)
         for match in (
             _PROJECT_OR_FORM_LOCK.search(query["sql"])
             for query in queries.captured_queries
         )
         if match
+        for pk in _locked_pks(match)
     ]
 
 

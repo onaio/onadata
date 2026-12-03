@@ -9,13 +9,16 @@ from unittest.mock import patch
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from django_otp.plugins.otp_totp.models import TOTPDevice
 from guardian.shortcuts import get_perms
+from multidb.pinning import use_master
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import create_organization_team
 from onadata.apps.api.tools import add_user_to_team, remove_user_from_team
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
+from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.models.share_team_project import ShareTeamProject
 from onadata.libs.permissions import (
     ROLES,
@@ -24,6 +27,7 @@ from onadata.libs.permissions import (
     OwnerRole,
     ReadOnlyRole,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
     StepUpGateTestCase,
     gating,
@@ -229,6 +233,46 @@ class TestJoinCheckCost(TeamGateTestCase):
 
         self.assertIsNone(refusal)
         self.assertGreater(queries, 0)
+
+
+@gating("grant-org-admin")
+class TestJoinCheckReadsThePrimary(TestBase):
+    """The join check runs after the team row is locked on the primary, so it
+    reads the primary too. A TransactionTestCase, as ``lagging_replica``
+    needs."""
+
+    def setUp(self):
+        super().setUp()
+        TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
+        organization = self._create_organization("denoinc", "Dennis", self.user)
+        self.owners_team = Team.objects.get(
+            organization=organization.user,
+            name=f"denoinc#{Team.OWNER_TEAM_NAME}",
+        )
+        self.alice = self._create_user("alice", "alice", create_profile=True)
+        self._add_user_to_organization(organization, self.alice, OwnerRole.name)
+        self.assertTrue(self._alice_is_an_owner())
+
+    def _alice_is_an_owner(self):
+        return self.owners_team.user_set.filter(pk=self.alice.pk).exists()
+
+    def test_an_owner_removed_on_the_primary_is_challenged(self):
+        """The replica still shows alice in Owners. Adding her back makes her
+        an owner again, so the check must see her removed."""
+        request = self.factory.post("/")
+        request.user = self.user
+
+        with lagging_replica():
+            remove_user_from_team(self.owners_team, self.alice)
+            self.assertTrue(self._alice_is_an_owner())
+            with use_master:
+                self.assertFalse(self._alice_is_an_owner())
+            # pylint: disable=protected-access
+            refusal = TeamViewSet()._join_refusal(request, self.owners_team, self.alice)
+
+        self.assertIsNotNone(refusal)
+        self.assertEqual(refusal.status_code, 401)
+        self.assertEqual(refusal.data["audience"], "grant-org-admin")
 
 
 @gating("share-team-admin")

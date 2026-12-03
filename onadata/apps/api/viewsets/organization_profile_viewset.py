@@ -11,6 +11,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils.module_loading import import_string
 
+from multidb.pinning import use_master
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -162,13 +163,15 @@ class OrganizationProfileViewSet(
         """Lock the members and Owners teams of ``organization`` where an action
         is gated. Call it in a transaction, before the member check.
 
-        A team join locks its team row before it checks and writes too. The
-        check then reads the stored members, and the two cannot deadlock."""
+        A team join locks its team row before it checks and writes too, so the
+        two cannot deadlock. After the lock, the check reads the members that a
+        concurrent change committed."""
         if gated_actions():
             username = organization.user.username
             names = (f"{username}#{MEMBERS}", f"{username}#{Team.OWNER_TEAM_NAME}")
             lock_rows(Team, name__in=names)
 
+    @use_master
     def member_role_refusal(self, request, organization, validated_data):
         """Refuse a member change that appoints an admin without a grant.
 
@@ -180,7 +183,10 @@ class OrganizationProfileViewSet(
 
         A member who already holds every role the shares grant needs no
         grant. The shares are then marked ``repeat_only`` in
-        ``validated_data``, as for a project share."""
+        ``validated_data``, as for a project share.
+
+        The check reads the primary. A replica can lag behind a change that
+        ``_lock_member_teams`` waited for."""
         username = validated_data.get("username")
         if validated_data.get("remove") or not username:
             return None

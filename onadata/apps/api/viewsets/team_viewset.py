@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils.translation import gettext as _
 
+from multidb.pinning import use_master
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -112,6 +113,7 @@ class TeamViewSet(
                 _("You must be an owner or manager of the organization.")
             )
 
+    @use_master
     def _join_refusal(self, request, team, user):
         """Joining a team hands the new member every role the team holds.
         Joining the Owners team makes someone an organisation owner. Joining
@@ -119,7 +121,10 @@ class TeamViewSet(
         of it.
 
         The Owners team is both, and one grant covers it, under the first
-        audience the deployment gates."""
+        audience the deployment gates.
+
+        The check reads the primary, where ``_change_membership`` locks the
+        team."""
         join_audiences = (GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN)
         if request.method != "POST" or not any(map(is_gated, join_audiences)):
             return None

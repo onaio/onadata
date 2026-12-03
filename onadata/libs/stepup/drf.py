@@ -68,8 +68,7 @@ def lock_projects(*project_pks):
     A form save updates its project's row, and a project update writes the
     rows of its forms. Lock a form's project before the form, so that two such
     writes cannot deadlock."""
-    for pk in sorted(set(project_pks) - {None}):
-        lock_row(Project, pk)
+    lock_rows(Project, pk__in=set(project_pks) - {None})
 
 
 def locked_form_for_gates(xform):

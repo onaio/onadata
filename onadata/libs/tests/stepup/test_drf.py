@@ -296,10 +296,12 @@ class TestLockProjects(TestCase):
     """Tests for ``lock_projects``."""
 
     def test_locks_each_project_once_in_primary_key_order(self):
-        """None is skipped, and a primary key given twice is locked once."""
+        """One query locks them all. None is skipped, and a primary key given
+        twice is locked once."""
         with transaction.atomic(), CaptureQueriesContext(connection) as queries:
             lock_projects(5, None, 2, 5)
 
+        self.assertEqual(len(queries), 1)
         self.assertEqual(
             project_and_form_locks(queries),
             [("logger_project", 2), ("logger_project", 5)],
