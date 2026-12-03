@@ -4,7 +4,6 @@ restservice views.
 """
 
 from django.contrib.auth.decorators import login_required
-from django.db import DEFAULT_DB_ALIAS
 from django.db.utils import IntegrityError
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -13,21 +12,12 @@ from django.template.context import Context
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 
-from onadata.apps.logger.models import XForm
 from onadata.apps.restservice.forms import RestServiceForm
 from onadata.apps.restservice.models import RestService
-from onadata.libs.stepup.owners import form_owners
+from onadata.libs.stepup.owners import primary_form_owners
 from onadata.libs.stepup.pages import refuse_page_action
 from onadata.libs.stepup.policy import GATE_CHANGE_WEBHOOK
 from onadata.libs.utils.viewer_tools import get_form
-
-
-def _primary_form_owners(xform):
-    """:func:`form_owners` of ``xform`` as the primary shows it. A move can
-    have changed its project just now."""
-    yield from form_owners(
-        XForm.objects.using(DEFAULT_DB_ALIAS).select_related("project").get(pk=xform.pk)
-    )
 
 
 def _save_service(service):
@@ -75,7 +65,7 @@ def add_service(request, username, id_string):
                 status, message = "fail", _("Service already defined.")
             else:
                 refusal = refuse_page_action(
-                    request, GATE_CHANGE_WEBHOOK, owners=_primary_form_owners(xform)
+                    request, GATE_CHANGE_WEBHOOK, owners=primary_form_owners(xform)
                 )
                 if refusal is not None:
                     return refusal

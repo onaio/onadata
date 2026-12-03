@@ -35,6 +35,14 @@ def form_owners(xform):
         yield from _merged_source_owners((xform.pk,))
 
 
+def primary_form_owners(xform):
+    """:func:`form_owners` of ``xform`` as the primary shows it. A move can
+    have changed its project, or a transfer its project's owner, just now."""
+    yield from form_owners(
+        XForm.objects.using(DEFAULT_DB_ALIAS).select_related("project").get(pk=xform.pk)
+    )
+
+
 def _merged_source_owners(merged_pks):
     """The accounts owning each source form, and its project, of the merged
     datasets with primary keys ``merged_pks``, deleted ones too. Reads the
