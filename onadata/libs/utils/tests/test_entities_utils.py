@@ -22,6 +22,7 @@ from onadata.apps.logger.models import (
 from onadata.apps.logger.models.instance import create_or_update_entity
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import CSVImportError
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
     adjust_elist_num_entities,
     commit_cached_elist_num_entities,
@@ -831,6 +832,20 @@ class CreateUpdateEntityTestCase(TestBase):
         self.entity.refresh_from_db()
         self.assertEqual(self.entity.json["circumference_cm"], 300)
         self.assertEqual(self.entity.history.count(), 0)
+
+    def test_instance_processed_twice_with_lagging_replica(self):
+        """The Entity is updated once when the replica hasn't replayed the update"""
+        xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        with lagging_replica():
+            create_or_update_entity_from_instance(instance)
+            create_or_update_entity_from_instance(instance)
+
+        self.assertEqual(self.entity.history.count(), 1)
 
     def test_entities_updated_from_repeat_with_empty_instance(self):
         """Each Entity is updated from its own repeat instance
