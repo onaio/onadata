@@ -20,7 +20,7 @@ EDITOR_STAYS_BELOW_ADMIN = "editor-minor|dataentry-only|readonly"
 
 _PROJECT_OR_FORM_LOCK = re.compile(
     r'FROM "(logger_project|logger_xform)" WHERE "\1"\."id" '
-    r'(?:= (\d+) |IN \(([\d, ]+)\) ORDER BY "\1"\."id" ASC ).*FOR UPDATE',
+    r'(?:= (\d+) |IN \(([\d, ]+)\) ORDER BY (?:1|"\1"\."id") ASC ).*FOR UPDATE',
     re.S,
 )
 
