@@ -158,12 +158,12 @@ class OrganizationProfileViewSet(OrganizationProfileViewSetV1):
         if request.method != "GET":
             serializer = self.get_serializer(data=request.data, context=context)
             serializer.is_valid(raise_exception=True)
+            self._lock_member_teams(organization)
             refusal = self.member_role_refusal(
                 request, organization, serializer.validated_data
             )
             if refusal is not None:
                 return refusal
-            self.lock_member_teams(organization)
             serializer.save()
 
             if serializer.validated_data["remove"]:

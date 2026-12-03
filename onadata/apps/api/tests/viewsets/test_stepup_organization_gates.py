@@ -195,22 +195,46 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertTrue(OwnerRole.user_has_role(self.alice, self.organization))
 
-    def test_a_member_change_locks_both_teams_before_it_writes(self):
-        """A team join locks its team row before it writes. A member change
-        locks the members and Owners teams first too, so the two cannot
-        deadlock."""
+    def test_a_member_change_locks_both_teams_before_it_checks(self):
+        """A member change locks the members and Owners teams before the member
+        check, and so before it writes. A removal that runs at the same time
+        then commits before the check reads the members."""
+        jane = self._create_user("jane", "jane", create_profile=True)
+        for username, viewset in (
+            ("alice", OrganizationProfileViewSet),
+            (jane.username, OrganizationProfileViewSetV2),
+        ):
+            with self.subTest(viewset=viewset.__module__):
+                self._assert_teams_locked_before_the_check(username, viewset)
+
+    def _assert_teams_locked_before_the_check(self, username, viewset):
         grant = issue_grant(self.user.pk, "grant-org-admin")
+        check = viewset.member_role_refusal
+        queries_at_check = []
 
         with CaptureQueriesContext(connection) as queries:
-            response = self._add_member("owner", {"HTTP_X_STEP_UP_GRANT": grant})
+
+            def record(view, *args):
+                queries_at_check.append(len(queries.captured_queries))
+                return check(view, *args)
+
+            with patch.object(
+                viewset, "member_role_refusal", autospec=True, side_effect=record
+            ):
+                response = self._member_request(
+                    "post",
+                    "owner",
+                    {"HTTP_X_STEP_UP_GRANT": grant},
+                    username=username,
+                    viewset=viewset,
+                )
 
         self.assertEqual(response.status_code, 201, response.data)
         sql = [query["sql"] for query in queries.captured_queries]
         team_lock = [
             i
             for i, query in enumerate(sql)
-            if query.startswith("SELECT")
-            and "FOR UPDATE" in query
+            if "FOR UPDATE" in query
             and "denoinc#members" in query
             and "denoinc#Owners" in query
         ]
@@ -220,6 +244,8 @@ class TestOrganisationAdminRoleGate(StepUpGateTestCase):
             if query.startswith('INSERT INTO "auth_user_groups"')
         )
         self.assertTrue(team_lock, "the member change locked no team row")
+        self.assertEqual(len(queries_at_check), 1)
+        self.assertLess(team_lock[0], queries_at_check[0])
         self.assertLess(team_lock[0], first_join)
 
     def test_other_roles_are_not_challenged(self):

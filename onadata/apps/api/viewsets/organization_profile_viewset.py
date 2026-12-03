@@ -48,6 +48,7 @@ from onadata.libs.serializers.organization_serializer import (
     RotateOrganizationKeySerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import lock_rows
 from onadata.libs.stepup.gate import changed_gated_actions
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
@@ -157,20 +158,16 @@ class OrganizationProfileViewSet(
         return self.check_step_up(request, GATE_REQUIRE_AUTH)
 
     @staticmethod
-    def lock_member_teams(organization):
-        """Lock the rows of the members and Owners teams of ``organization``, in
-        primary key order, before a member change writes to them. A team join
-        locks its team row before it writes too, so the two cannot deadlock."""
-        if not gated_actions():
-            return
-        username = organization.user.username
-        names = (f"{username}#{MEMBERS}", f"{username}#{Team.OWNER_TEAM_NAME}")
-        list(
-            Team.objects.select_for_update()
-            .filter(name__in=names)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
+    def _lock_member_teams(organization):
+        """Lock the members and Owners teams of ``organization`` where an action
+        is gated. Call it in a transaction, before the member check.
+
+        A team join locks its team row before it checks and writes too. The
+        check then reads the stored members, and the two cannot deadlock."""
+        if gated_actions():
+            username = organization.user.username
+            names = (f"{username}#{MEMBERS}", f"{username}#{Team.OWNER_TEAM_NAME}")
+            lock_rows(Team, name__in=names)
 
     def member_role_refusal(self, request, organization, validated_data):
         """Refuse a member change that appoints an admin without a grant.
@@ -274,12 +271,12 @@ class OrganizationProfileViewSet(
         if not serializer.is_valid():
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+        self._lock_member_teams(organization)
         refusal = self.member_role_refusal(
             request, organization, serializer.validated_data
         )
         if refusal is not None:
             return refusal
-        self.lock_member_teams(organization)
         serializer.save()
 
         data = self.serializer_class(organization, context={"request": request}).data

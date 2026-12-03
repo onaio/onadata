@@ -46,10 +46,17 @@ def locked_for_gates(instance):
 def lock_row(model, pk):
     """Lock the row of ``model`` with primary key ``pk`` until the transaction
     ends. Read no columns of it."""
+    lock_rows(model, pk=pk)
+
+
+def lock_rows(model, **lookups):
+    """Lock the rows of ``model`` that match ``lookups``, in primary key order,
+    until the transaction ends. Read no columns of them."""
     # pylint: disable=protected-access
     list(
         model._base_manager.select_for_update()
-        .filter(pk=pk)
+        .filter(**lookups)
+        .order_by("pk")
         .values_list("pk", flat=True)
     )
 

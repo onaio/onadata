@@ -4090,7 +4090,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
                 content_type="application/json",
                 **self.extra,
             )
-            response = self.view(request, pk=self.project.pk)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.view(request, pk=self.project.pk)
             self.assertEqual(response.status_code, 404)
         # 1e999 cannot be produced by json.dumps; as a raw JSON literal it
         # parses to float infinity rather than failing JSON validation
