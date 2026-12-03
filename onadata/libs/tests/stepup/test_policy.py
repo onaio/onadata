@@ -4,10 +4,12 @@
 from django.test import TestCase, override_settings
 
 from onadata.libs.stepup.policy import (
+    ORG_SCOPED_ACTIONS,
     eu_consent_path,
     is_gated,
     mode,
     no_factor_policy,
+    org_two_factor_action_choices,
 )
 
 
@@ -54,3 +56,24 @@ class TestPolicy(TestCase):
         """An unhashable entry would otherwise crash every gate."""
         self.assertTrue(is_gated("change-email"))
         self.assertFalse(is_gated("publish-data"))
+
+
+class TestOrgTwoFactorActionChoices(TestCase):
+    """The actions an organisation can require are those it can require that
+    the deployment gates."""
+
+    @override_settings(
+        STEP_UP={"ACTIONS": ["transfer-project", "change-email", "publish-data"]}
+    )
+    def test_lists_the_gated_org_actions_sorted(self):
+        """``change-email`` is an account action, so it is left out."""
+        self.assertNotIn("change-email", ORG_SCOPED_ACTIONS)
+
+        self.assertEqual(
+            org_two_factor_action_choices(), ["publish-data", "transfer-project"]
+        )
+
+    @override_settings(STEP_UP={"ACTIONS": ["change-email"]})
+    def test_is_empty_when_no_org_action_is_gated(self):
+        """A requirement could cover nothing here."""
+        self.assertEqual(org_two_factor_action_choices(), [])

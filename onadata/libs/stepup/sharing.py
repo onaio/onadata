@@ -5,11 +5,20 @@ form move or a meta permissions write hands out, and to whom."""
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist
+from django.db.models import Count, Q
 
-from guardian.shortcuts import get_objects_for_group, get_perms, get_user_perms
+from guardian.shortcuts import get_perms, get_user_perms
 from guardian.utils import get_group_obj_perms_model, get_user_obj_perms_model
 
 from onadata.apps.logger.models import Project, XForm
+from onadata.apps.logger.models.project import (
+    ProjectGroupObjectPermission,
+    ProjectUserObjectPermission,
+)
+from onadata.apps.logger.models.xform import (
+    XFormGroupObjectPermission,
+    XFormUserObjectPermission,
+)
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import (
     ROLES,
@@ -32,10 +41,14 @@ from onadata.libs.utils.xform_utils import (
 def _stored_meta_perms(xforms):
     """Each of ``xforms``' stored meta permissions values, keyed by form pk,
     read in one query."""
+    return _stored_meta_perms_of([xform.pk for xform in xforms])
+
+
+def _stored_meta_perms_of(xform_pks):
     stored = {}
     for object_id, value in MetaData.objects.filter(
         content_type=ContentType.objects.get_for_model(XForm),
-        object_id__in=[xform.pk for xform in xforms],
+        object_id__in=xform_pks,
         data_type=XFORM_META_PERMS,
     ).values_list("object_id", "data_value"):
         stored.setdefault(object_id, []).append(value)
@@ -130,6 +143,54 @@ def holds_roles(holder, granted):
     )
 
 
+#: The direct user permission model of each model a share grants a role on.
+_USER_PERMISSION_MODELS = {
+    Project: ProjectUserObjectPermission,
+    XForm: XFormUserObjectPermission,
+}
+
+
+def _direct_codenames(users, objects) -> dict:
+    """The codenames each of ``users`` holds on each of ``objects``, Projects
+    and XForms, by a direct grant, keyed by ``(user pk, model, object pk)``.
+    One query per model."""
+    pks_by_model = {}
+    for obj in objects:
+        pks_by_model.setdefault(type(obj), set()).add(obj.pk)
+    held = {}
+    for model, pks in pks_by_model.items():
+        for user_pk, object_pk, codename in (
+            _USER_PERMISSION_MODELS[model]
+            .objects.filter(user__in=users, content_object_id__in=pks)
+            .values_list("user_id", "content_object_id", "permission__codename")
+        ):
+            held.setdefault((user_pk, model, object_pk), set()).add(codename)
+    return held
+
+
+def roles_not_held(granted, users) -> list:
+    """The ``(obj, role)`` pairs in ``granted`` that one of ``users`` does
+    not hold yet by a direct grant, as :func:`holds_roles` counts it.
+
+    Reads the grants on Projects and XForms in one query per model, whatever
+    the number of objects and users."""
+    granted, users = list(granted), list(users)
+    held = _direct_codenames(
+        users, [obj for obj, _role in granted if type(obj) in _USER_PERMISSION_MODELS]
+    )
+
+    def holds(user, obj, role):
+        if type(obj) not in _USER_PERMISSION_MODELS:
+            return holds_roles(user, ((obj, role),))
+        return role.has_role(held.get((user.pk, type(obj), obj.pk), ()), obj)
+
+    return [
+        (obj, role)
+        for obj, role in granted
+        if not all(holds(user, obj, role) for user in users)
+    ]
+
+
 def appoints_admins(xform, meta_perms):
     """Whether applying ``meta_perms`` to ``xform`` makes one of its current
     users an owner or manager they are not yet by a direct grant.
@@ -167,40 +228,123 @@ def reapplying_appoints_admins(xforms):
     )
 
 
-def team_reaches_admin_role(team):
-    """Whether joining ``team`` leads to owning or managing a project or form
-    that is not deleted.
+def _team_xform_codenames(team, xforms) -> dict:
+    """The codenames ``team`` holds on each of ``xforms``, keyed by form pk,
+    read in one query."""
+    held = {}
+    for xform_pk, codename in XFormGroupObjectPermission.objects.filter(
+        group=team, content_object_id__in=[xform.pk for xform in xforms]
+    ).values_list("content_object_id", "permission__codename"):
+        held.setdefault(xform_pk, set()).add(codename)
+    return held
 
-    The team may hold that role outright, or hold one that a form's meta
-    permissions turn into owner or manager. A manager's permissions are a
-    subset of an owner's, so matching them finds both."""
-    holds_outright = any(
-        get_objects_for_group(
-            team,
-            ManagerRole.class_to_permissions[model],
-            klass=model,
-            accept_global_perms=False,
-        )
-        .filter(deleted_at__isnull=True)
-        .exists()
-        for model in (Project, XForm)
-    )
-    if holds_outright:
-        return True
-    xforms = list(
-        XForm.objects.filter(
-            xformgroupobjectpermission__group=team, deleted_at__isnull=True
-        )
-        .only("pk")
-        .distinct()
-    )
+
+def team_share_admin_forms(team, xforms, role_name, grants_new_admin) -> list:
+    """The forms among ``xforms`` of which sharing their project with ``team``
+    as ``role_name`` makes someone an owner or manager.
+
+    That is a form on which the share grants the team an admin role it does
+    not hold yet, counted only when ``grants_new_admin``, or a form whose
+    stored meta permissions, applied again, promote one of its users. The
+    stored meta permissions and the team's grants are read in one query
+    each."""
+    xforms = list(xforms)
     stored = _stored_meta_perms(xforms)
+    granted = set()
+    if grants_new_admin:
+        held = _team_xform_codenames(team, xforms)
+        granted = {
+            xform.pk
+            for xform, role in admin_roles_granted(xforms, role_name, stored=stored)
+            if not role.has_role(held.get(xform.pk, ()), xform)
+        }
+    return [
+        xform
+        for xform in xforms
+        if xform.pk in granted
+        or any(appoints_admins(xform, value) for value in stored.get(xform.pk, ()))
+    ]
+
+
+def _admin_object_pks(permission_model, model, teams):
+    """A query of the pks of the ``model`` objects, not deleted, that one of
+    ``teams`` owns or manages outright.
+
+    A manager's permissions are a subset of an owner's, so holding every one
+    of them finds both."""
+    codenames = set(ManagerRole.class_to_permissions[model])
+    return (
+        permission_model.objects.filter(
+            group__in=teams,
+            content_object__deleted_at__isnull=True,
+            permission__codename__in=codenames,
+        )
+        .order_by()
+        .values("group_id", "content_object_id")
+        .annotate(held=Count("permission__codename", distinct=True))
+        .filter(held=len(codenames))
+        .values_list("content_object_id", flat=True)
+    )
+
+
+def _reaches_admin(codenames, model, stored=()):
+    """Whether holding ``codenames`` on a ``model`` object, whose stored meta
+    permissions are ``stored``, makes the holder an owner or manager."""
     return any(
         name in ADMIN_ROLE_NAMES
-        for xform in xforms
-        for name in roles_under_meta_perms(
-            stored.get(xform.pk, ()), get_role(get_perms(team, xform), xform)
-        )
+        for name in roles_under_meta_perms(stored, get_role(codenames, model))
+    )
+
+
+def _raised_xform_pks(teams):
+    """The pks of the forms, not deleted, whose meta permissions turn a role
+    one of ``teams`` holds into owner or manager."""
+    with_meta_perms = MetaData.objects.filter(
+        content_type=ContentType.objects.get_for_model(XForm),
+        data_type=XFORM_META_PERMS,
+    ).values("object_id")
+    held = {}
+    for team_pk, xform_pk, codename in XFormGroupObjectPermission.objects.filter(
+        group__in=teams,
+        content_object__deleted_at__isnull=True,
+        content_object_id__in=with_meta_perms,
+    ).values_list("group_id", "content_object_id", "permission__codename"):
+        held.setdefault((team_pk, xform_pk), set()).add(codename)
+    if not held:
+        return set()
+    stored = _stored_meta_perms_of({xform_pk for _team, xform_pk in held})
+    return {
+        xform_pk
+        for (_team, xform_pk), codenames in held.items()
+        if _reaches_admin(codenames, XForm, stored.get(xform_pk, ()))
+    }
+
+
+def team_admin_objects(teams):
+    """Querysets of the projects and the forms, not deleted, that ``teams``
+    own or manage, and so that joining one of them makes someone an admin of.
+
+    A team may hold that role outright, or hold one that a form's meta
+    permissions turn into owner or manager."""
+    teams = list(teams)
+    projects = Project.objects.filter(
+        pk__in=_admin_object_pks(ProjectGroupObjectPermission, Project, teams)
+    )
+    xforms = XForm.objects.filter(
+        Q(pk__in=_admin_object_pks(XFormGroupObjectPermission, XForm, teams))
+        | Q(pk__in=_raised_xform_pks(teams))
+    )
+    return projects, xforms
+
+
+def team_reaches_admin_role(team):
+    """Whether joining ``team`` leads to owning or managing a project or form
+    that is not deleted."""
+    teams = (team,)
+    return (
+        _admin_object_pks(ProjectGroupObjectPermission, Project, teams).exists()
+        or _admin_object_pks(XFormGroupObjectPermission, XForm, teams).exists()
+        or bool(_raised_xform_pks(teams))
     )
 
 

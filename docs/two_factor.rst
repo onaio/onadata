@@ -56,10 +56,16 @@ Do not put the grant in the query string. The server does not read a grant
 from the query string. A grant that is not valid gets the same **401**.
 
 The request that presents a grant spends it. A spent grant also covers a
-second gate on the same action in the same request. A new team or
-organisation member is a special case. If both ``grant-org-admin`` and
-``share-team-admin`` gate the change, one grant for the first gated audience
-covers it.
+second gate on the same action in the same request. For these changes, one
+grant for the first gated audience covers all the gates of the change:
+
+- a new member of a team or an organisation, or a change to the role of an
+  organisation member: ``grant-org-admin``, ``share-team-admin`` and
+  ``remove-org-admin``;
+- a move of the Owners team to another organisation: ``remove-org-admin``
+  and ``share-team-admin``;
+- a change to the ``username`` of an organisation on
+  ``/api/v1/profiles/{org}``: ``change-username`` and ``remove-org-admin``.
 
 This example changes the email address in local mode. An email change also
 needs the current ``password``. First, send the change with no grant::
@@ -94,8 +100,13 @@ can gate.
 A gated request can also get these answers:
 
 - **403** with ``"error": "enrol_required"``. The user has no second factor,
-  and the deployment does not let such users through. Tell the user to enrol
-  an authenticator.
+  and the deployment or the organisation does not let such users through.
+  The ``audience`` field names the refused action. If an organisation
+  refused it, the ``organization`` field gives the username of that
+  organisation. Tell the user to enrol an authenticator::
+
+      {"error": "enrol_required", "audience": "publish-data", "organization": "demo-org"}
+
 - **503** with ``"error": "step_up_unavailable"``. The deployment is in
   federated mode, but no provider is configured, or the provider has no
   endpoints. ``GET /api/v1/stepup/start`` gives the same answer. Start and
@@ -103,8 +114,9 @@ A gated request can also get these answers:
   step-up state or the grant. Try again later.
 - **400** with ``"error": "one_gated_change_per_request"`` and an
   ``audiences`` list. The request makes more than one gated change, and one
-  grant cannot cover two gates. Change the values one at a time. The server
-  refuses the request before it spends the grant.
+  grant does not cover them. For example, one update of a project or form
+  both transfers it and publishes its data. Change the values one at a time.
+  The server refuses the request before it spends the grant.
 - **400** for a request that is not valid. The server validates the request
   before it spends the grant, so the grant stays valid. Correct the request
   and send it again with the same grant.
@@ -384,6 +396,23 @@ Audience                       Action
                                ``enable_kms_encryption`` on ``/api/v1/forms/{pk}``.
                                A replacement of an encrypted form with an XML
                                form that has no public key gets **400**.
+``org-two-factor-policy``      a change to ``two_factor_required_actions`` on
+                               ``/api/v1/orgs/{org}`` or ``/api/v2/orgs/{org}``
+``remove-org-admin``           the removal of an organisation owner or manager, or
+                               a move to a lower role, on ``/api/v1/orgs/{org}/members``
+                               or ``/api/v2/orgs/{org}/members``, also when the
+                               member removes themselves; the removal of a member
+                               from the Owners team on
+                               ``/api/v1/teams/{pk}/members``; a rename, a move to
+                               another organisation or the deletion of the Owners
+                               team on ``/api/v1/teams/{pk}``; the removal of the
+                               Owners team from a project through
+                               ``/api/v1/teams/{pk}/share``; a change to the
+                               ``username`` of an organisation on
+                               ``/api/v1/profiles/{org}``; the deletion of the
+                               organisation on ``/api/v1/orgs/{org}``,
+                               ``/api/v2/orgs/{org}`` or
+                               ``/api/v1/profiles/{org}``
 =============================  ====================================================
 
 The meta permissions of a form can turn an editor, data-entry or read-only
@@ -463,6 +492,78 @@ In local mode, the gate lets a user with no second factor through by default
 the gate refuses such a user with ``enrol_required``. A federated deployment
 cannot see the factors of its users, so it always sends a challenge.
 
+An organisation can require a second factor for gated actions on the things
+that it owns. This requirement applies whatever ``NO_FACTOR_POLICY`` says. To
+set it, an owner sets ``two_factor_required_actions`` on
+``/api/v1/orgs/{org}`` or ``/api/v2/orgs/{org}``. The value is a list of
+audiences, or ``["all"]``. The value ``["all"]`` selects each audience that can
+touch a thing that an organisation owns, and audiences that are added later.
+
+An owner cannot list the account audiences. These are ``privacy-consent``,
+``regenerate-api-key``, ``regenerate-odk-token``, ``change-email``,
+``change-password``, ``change-username`` and ``authorize-oauth-app``. The
+read-only field ``two_factor_action_choices`` lists the audiences that this
+deployment gates and that an organisation can require. Only the owners and
+managers of the organisation get these two fields. Only owners can change
+them.
+
+In local mode, the gate then refuses a user with no second factor, with
+**403** and ``"error": "enrol_required"``. The ``audience`` field names the
+action that the organisation requires, and the ``organization`` field names
+the organisation. This occurs if the action touches a
+project, form, team or setting that such an organisation owns. A transfer
+counts the account that it leaves and the account that it goes to. A form can
+have an owner that is not the owner of its project. Thus, a project change
+also counts the owner of each form that it moves, makes public, or gives a new
+owner or manager role on. A merged dataset shows the data of its source forms.
+Thus, a change to a merged dataset also counts the owner of each source form,
+and the owner of the project of that form. A dataview in a public project shows its rows to
+all users. A dataview can read a form in a project of a different account.
+Thus, when a project becomes public, the gate also counts the owner of each
+form that a dataview in the project reads, and the owner of the project of
+that form. This applies only to a form whose data is not public. A team
+change counts the owners of each project and form that the team owns or
+manages. This applies if a user joins a team, if a team moves, or if a team
+gets new members. The roles of the team go with it. A share with a team does
+not count the owner of a form on which the team has the role already. A
+change to an organisation member counts only the teams that the member is not
+in yet.
+
+If a request makes more than one gated change, the gate refuses the request
+if an organisation requires one of them. For each change, the gate counts
+only the owners of the things that the change touches. For example, a user
+who joins the Owners team becomes an owner of its organisation, and a manager
+of each project that the team manages. Only the organisation of the team
+counts for ``grant-org-admin``. The organisation of the team and the owners
+of those projects count for ``share-team-admin``. Each requirement that is
+not empty also covers ``org-two-factor-policy``, ``remove-org-admin``,
+``transfer-project``, ``grant-org-admin``, ``share-project-admin``,
+``share-form-admin``, ``share-team-admin`` and ``invite-project-admin``. The
+stored ``two_factor_required_actions`` does not show these audiences. Thus,
+without a factor, the members that a requirement binds cannot remove it or
+remove the owners who have a factor. They also cannot move a project or form
+into or out of the organisation, or merge forms into a dataset in one of its
+projects. They also cannot make another account an owner or manager. That
+account could use its own factor to pass each gate. The requirement applies
+only to actions that the deployment gates. A user with a factor gets the usual
+challenge. Federated mode does not change.
+
+The requirement does not cover the deletion of projects, forms or data. It
+also does not cover the removal of a role from one project or one form.
+
+The requirement stops a person who has only a token or a session of a member.
+It does not stop a person who has the password of a member. The first
+enrolment of a factor needs only the password. Thus, that person can enrol a
+factor and then pass each gate. A requirement does not protect against a
+stolen password.
+
+The requirement applies only if OnaData manages the second factor. That is
+local mode with ``ENABLE_TWO_FACTOR`` on. Then ``GET /api/v1/user/capabilities``
+reports ``"orgTwoFactorRequirement": true``. If it reports ``false``, the
+gate ignores a stored requirement, ``two_factor_action_choices`` is empty,
+and the server refuses a list that is not empty with **400**. An owner can
+still send an empty list to remove an old requirement.
+
 .. raw:: html
 
 	<pre class="prettyprint">GET /api/v1/user/capabilities</pre>
@@ -479,8 +580,13 @@ then hide the controls that do not apply::
             "recoveryCodes": true,
             "verify": true
         },
-        "identityProvider": ""
+        "identityProvider": "",
+        "orgTwoFactorRequirement": true
     }
+
+``orgTwoFactorRequirement`` is ``true`` if an organisation can require a
+second factor on this deployment. Show the organisation setting
+``two_factor_required_actions`` only if it is ``true``.
 
 The startup checks report a step-up configuration that will not work as
 intended. A WSGI server does not run the checks. Thus, the WSGI application
@@ -501,6 +607,16 @@ also ``oidc.E003``.
 -  ``stepup.E002`` (error). ``STEP_UP["ACTIONS"]`` names an action that no
    gate checks, in either mode. A misspelt action leaves the intended action
    ungated.
+-  ``stepup.E003`` (error). In local mode with ``ENABLE_TWO_FACTOR`` on and
+   ``skip_gate``, organisation actions are gated, but an audience that each
+   requirement covers is not. These audiences are ``org-two-factor-policy``,
+   ``remove-org-admin``, ``transfer-project``, ``grant-org-admin``,
+   ``share-project-admin``, ``share-form-admin``, ``share-team-admin`` and
+   ``invite-project-admin``. Thus, a user without a second factor can clear
+   the two-factor requirement of an organisation, remove its owners, or move
+   its projects and forms to an account that requires nothing. The user can
+   also make another account an owner or manager, and that account can pass
+   each gate with its own factor.
 -  ``stepup.E004`` (error). Federated actions are gated, but no server in
    ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block. Each gated action
    then answers **503**.

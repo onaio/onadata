@@ -17,13 +17,16 @@ from oidc.stepup import (
     subject_binding,
 )
 
+from onadata.libs.stepup.capabilities import onadata_manages_second_factor
 from onadata.libs.stepup.policy import (
+    ALWAYS_REQUIRED_ORG_ACTIONS,
     GATE_AUTHORIZE_OAUTH_APP,
     GATE_CHANGE_EMAIL,
     GATE_CHANGE_USERNAME,
     KNOWN_ACTIONS,
     KNOWN_MODES,
     KNOWN_NO_FACTOR_POLICIES,
+    ORG_SCOPED_ACTIONS,
     POLICY_DENY_PROMPT_ENROL,
     POLICY_SKIP_GATE,
     gated_actions,
@@ -346,5 +349,37 @@ def check_oauth_approval_can_step_up(app_configs=None, **kwargs):
             hint=f"Remove {GATE_AUTHORIZE_OAUTH_APP!r} from STEP_UP['ACTIONS'] "
             "unless those refusals are intended.",
             id="stepup.W009",
+        )
+    ]
+
+
+def check_org_two_factor_requirement_is_guarded(app_configs=None, **kwargs):
+    # pylint: disable=unused-argument
+    """Fail when a gated organisation action leaves one of
+    ``ALWAYS_REQUIRED_ORG_ACTIONS`` ungated, since a member with no factor
+    could then bypass the requirement.
+
+    Organisation requirements only apply under ``skip_gate`` where OnaData
+    manages the second factor."""
+    gated = gated_actions()
+    missing = sorted(ALWAYS_REQUIRED_ORG_ACTIONS - gated)
+    if (
+        not onadata_manages_second_factor()
+        or no_factor_policy() != POLICY_SKIP_GATE
+        or not missing
+        or not gated & ORG_SCOPED_ACTIONS
+    ):
+        return []
+    return [
+        CheckError(
+            "Organisation actions are gated, but not every action that an "
+            "organisation's two-factor requirement always covers: changing "
+            "it, removing its owners, transferring its projects, and making "
+            "someone an owner or manager. A member it binds can then clear "
+            "it, remove the owners it protects, move what it protects away, "
+            "or appoint an account that passes each gate with its own factor, "
+            "without a second factor.",
+            hint=f"Add {', '.join(map(repr, missing))} to STEP_UP['ACTIONS'].",
+            id="stepup.E003",
         )
     ]

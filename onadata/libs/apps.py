@@ -30,5 +30,6 @@ class LibsConfig(AppConfig):
             checks.check_federated_step_up_has_a_server,
             checks.check_federated_step_up_has_a_popup_origin,
             checks.check_oauth_approval_can_step_up,
+            checks.check_org_two_factor_requirement_is_guarded,
         ):
             register(check, checks.STEP_UP_CHECK_TAG)

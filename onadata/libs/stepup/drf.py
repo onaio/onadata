@@ -73,20 +73,42 @@ def locked_form_for_gates(xform):
     return locked_for_gates(xform)
 
 
+def _enrol_required_body(reason, audiences) -> dict:
+    """The 403 body for ``reason``, an ``EnrolRequired``. It names the
+    audience refused and, when an organisation's requirement refused it, the
+    organisation."""
+    body = {
+        "error": ENROL_REQUIRED,
+        "audience": getattr(reason, "audience", audiences[0]),
+    }
+    organization = getattr(reason, "organization", None)
+    if organization:
+        body["organization"] = organization
+    return body
+
+
 class RequiresStepUp:
     """Refuse a gated action unless the request carries a single-use grant.
 
     The server decides which actions are gated.
     """
 
-    def check_step_up(self, request, action: str):
-        """``None`` to proceed, or a Response to return instead."""
-        return self.step_up_refusal(request, refusal_reason(request, action), (action,))
+    def check_step_up(self, request, action: str, owners=(), covers=()):
+        """``None`` to proceed, or a Response to return instead.
 
-    def gated_change_refusal(self, request, changes):
+        ``owners`` and ``covers`` are as for ``refusal_reason``."""
+        return self.step_up_refusal(
+            request, refusal_reason(request, action, owners, covers), (action,)
+        )
+
+    def gated_change_refusal(self, request, changes, owners=(), covers=()):
         """Refuse the gated change among ``changes``, ``(action, changed)``
-        pairs, or None to proceed."""
-        return self.step_up_refusal(request, *change_refusal(request, changes))
+        pairs, to what ``owners`` own, or None to proceed.
+
+        ``covers`` are as for ``refusal_reason``."""
+        return self.step_up_refusal(
+            request, *change_refusal(request, changes, owners, covers)
+        )
 
     def step_up_refusal(self, request, reason, audiences):
         """The Response refusing ``audiences`` for ``reason``, or None when
@@ -100,7 +122,7 @@ class RequiresStepUp:
             )
         if reason == ENROL_REQUIRED:
             return Response(
-                {"error": ENROL_REQUIRED},
+                _enrol_required_body(reason, audiences),
                 status=status.HTTP_403_FORBIDDEN,
             )
         challenge = build_challenge(audiences[0], request.user)

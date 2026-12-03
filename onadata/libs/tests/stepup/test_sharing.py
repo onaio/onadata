@@ -3,22 +3,30 @@
 
 from types import SimpleNamespace
 
+from django.db import connection
 from django.test import SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 
+from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import (
     create_organization_team,
     get_organization_members_team,
 )
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
-from onadata.apps.logger.models import EntityList
+from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
+from onadata.apps.logger.models import EntityList, XForm
 from onadata.apps.main.models import MetaData
+from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.sharing import (
     holds_roles,
     member_admin_roles,
     moves_form_to_another_account,
     reapplying_appoints_admins,
+    roles_not_held,
+    team_share_admin_forms,
 )
+from onadata.libs.test_utils.stepup import EDITOR_BECOMES_MANAGER
 
 
 class SharingTestCase(TestAbstractViewSet):
@@ -157,3 +165,112 @@ class TestMovesFormToAnotherAccount(SimpleTestCase):
         self.assertTrue(
             moves_form_to_another_account(self._form(1, 1), self._project(2))
         )
+
+
+class TestRolesNotHeld(TestBase):
+    """``alice`` and ``carol`` manage ``self.xform`` and its project by a
+    direct grant. ``dave`` holds nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.alice = self._create_user("alice", "alice")
+        self.carol = self._create_user("carol", "carol")
+        self.dave = self._create_user("dave", "dave")
+        for user in (self.alice, self.carol):
+            for obj in (self.xform.project, self.xform):
+                ManagerRole.add(user, obj)
+
+    def _granted(self):
+        xform = XForm.objects.select_related("project").get(pk=self.xform.pk)
+        return [(xform.project, ManagerRole), (xform, ManagerRole)]
+
+    def test_a_role_every_user_holds_is_left_out(self):
+        """Only a role one of the users lacks is returned."""
+        granted = self._granted()
+        self.assertTrue(holds_roles(self.alice, granted))
+        self.assertFalse(holds_roles(self.dave, granted))
+
+        self.assertEqual(roles_not_held(granted, (self.alice, self.carol)), [])
+        self.assertEqual(
+            roles_not_held(granted, (self.alice, self.dave)), self._granted()
+        )
+
+    def test_a_lesser_role_is_not_the_role_granted(self):
+        """An editor does not hold the manager role."""
+        EditorRole.add(self.dave, self.xform)
+        granted = self._granted()
+
+        self.assertEqual(roles_not_held(granted, (self.dave,)), granted)
+
+    def test_the_queries_do_not_grow_with_the_users(self):
+        """One query per model reads the grants of every user."""
+        with CaptureQueriesContext(connection) as one:
+            roles_not_held(self._granted(), (self.alice,))
+        with CaptureQueriesContext(connection) as three:
+            not_held = roles_not_held(
+                self._granted(), (self.alice, self.carol, self.dave)
+            )
+
+        self.assertEqual(len(not_held), 2)
+        self.assertEqual(len(three.captured_queries), len(one.captured_queries))
+
+
+class TestTeamShareAdminForms(TestBase):
+    """``self.project`` holds two forms. The team starts with no role on
+    either, and neither has meta permissions."""
+
+    def setUp(self):
+        super().setUp()
+        organization = self._create_organization("denoinc", "Dennis", self.user)
+        # Creating a team assigns its permissions to the organisation's
+        # created_by, which _create_organization leaves unset.
+        organization.created_by = self.user
+        organization.save(update_fields=["created_by"])
+        self.team = Team.objects.create(
+            name="denoinc#dreamteam",
+            organization=organization.user,
+            created_by=self.user,
+        )
+        self._publish_transportation_form()
+        self.project = self.xform.project
+        self.other_xform = self._publish_markdown(
+            MD, self.user, project=self.project, id_string="b"
+        )
+        self.xforms = [self.xform, self.other_xform]
+
+    def _forms(self, xforms=None, grants_new_admin=True):
+        return team_share_admin_forms(
+            self.team, xforms or self.xforms, ManagerRole.name, grants_new_admin
+        )
+
+    def test_a_new_admin_role_counts_each_form(self):
+        """The share makes the team's members managers of both forms."""
+        self.assertEqual(self._forms(), self.xforms)
+
+    def test_a_form_the_team_manages_already_is_left_out(self):
+        """The share hands out nothing new on it."""
+        ManagerRole.add(self.team, self.xform)
+
+        self.assertEqual(self._forms(), [self.other_xform])
+
+    def test_a_form_whose_meta_permissions_promote_a_user_counts(self):
+        """Counted even when the share grants the team no new admin role."""
+        self.assertEqual(self._forms(grants_new_admin=False), [])
+        MetaData.xform_meta_permission(self.xform, data_value=EDITOR_BECOMES_MANAGER)
+        alice = self._create_user("alice", "alice")
+        EditorRole.add(alice, self.xform)
+        self.assertFalse(ManagerRole.user_has_role(alice, self.xform))
+
+        self.assertEqual(self._forms(grants_new_admin=False), [self.xform])
+
+    def test_the_queries_do_not_grow_with_the_forms(self):
+        """The meta permissions and the team's grants are read once each."""
+        self._forms()
+        with CaptureQueriesContext(connection) as one:
+            self._forms([self.xform])
+        with CaptureQueriesContext(connection) as two:
+            forms = self._forms()
+
+        self.assertEqual(forms, self.xforms)
+        self.assertEqual(len(two.captured_queries), len(one.captured_queries))
