@@ -14,6 +14,7 @@ import json
 from unittest.mock import patch
 
 from guardian.shortcuts import get_perms
+from multidb.pinning import use_master
 
 from onadata.apps.api.models import Team
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
@@ -49,6 +50,7 @@ from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_OWNER,
     gating,
 )
+from onadata.libs.utils.common_tags import XFORM_META_PERMS
 
 
 @gating(
@@ -538,15 +540,25 @@ class TestShareAndMergeOwnersReadThePrimary(TestBase):
         self.xform.refresh_from_db()
         self.assertNotEqual(self.xform.project.organization, self.carol)
 
-    def test_a_team_share_counts_a_form_the_replica_sees_elsewhere(self):
-        """The form has just moved into the shared project."""
+    def _dreamteam(self):
         organization = self._create_organization("denoinc", "Dennis", self.user)
         # Creating a team grants its organisation's created_by permissions on it.
         organization.created_by = self.user
         organization.save(update_fields=["created_by"])
-        team = Team.objects.create(
+        return Team.objects.create(
             name="dreamteam", organization=organization.user, created_by=self.user
         )
+
+    def _meta_perms(self):
+        return list(
+            self.xform.metadata_set.filter(data_type=XFORM_META_PERMS).values_list(
+                "data_value", flat=True
+            )
+        )
+
+    def test_a_team_share_counts_a_form_the_replica_sees_elsewhere(self):
+        """The form has just moved into the shared project."""
+        team = self._dreamteam()
         project = Project.objects.create(
             name="shared", organization=self.user, created_by=self.user
         )
@@ -556,6 +568,21 @@ class TestShareAndMergeOwnersReadThePrimary(TestBase):
             self.assertFalse(project.xform_set.exists())
 
             owners = set(_share_owners(team, project, ManagerRole.name, True))
+
+        self.assertIn(self.carol.pk, owners)
+
+    def test_a_team_share_counts_a_form_whose_new_meta_perms_raise_an_editor(self):
+        """The form's meta permissions have just made an editor an owner, so
+        an editor share makes the team an owner of it."""
+        team = self._dreamteam()
+
+        with lagging_replica():
+            MetaData.xform_meta_permission(self.xform, data_value=EDITOR_BECOMES_OWNER)
+            self.assertNotIn(EDITOR_BECOMES_OWNER, self._meta_perms())
+            with use_master:
+                self.assertEqual(self._meta_perms(), [EDITOR_BECOMES_OWNER])
+
+            owners = set(_share_owners(team, self.xform.project, EditorRole.name, True))
 
         self.assertIn(self.carol.pk, owners)
 

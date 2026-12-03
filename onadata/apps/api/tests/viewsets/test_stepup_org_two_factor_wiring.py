@@ -12,6 +12,7 @@ request goes through because the organisation does not require the action.
 import json
 import os
 import re
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.db import connection
@@ -55,6 +56,7 @@ from onadata.libs.stepup.policy import (
 )
 from onadata.libs.test_utils.stepup import (
     gating,
+    project_and_form_locks,
 )
 from onadata.libs.utils.user_auth import get_user_default_project
 
@@ -275,16 +277,25 @@ class TestDataViewWriteLocksTheProject(DataViewWriteTestCase):
         self.assertEqual(dataview.project, self.public_project)
         update = 'UPDATE "logger_dataview"'
         self._assert_read_locked_before(statements, self.public_project, update)
-        old = self._project_locks(statements, self.org_project)
-        new = self._project_locks(statements, self.public_project)
         dataview_locks = [
             index
             for index, sql in enumerate(statements)
             if sql.endswith("FOR UPDATE") and 'FROM "logger_dataview"' in sql
         ]
-        self.assertTrue(old and new and dataview_locks, statements)
-        self.assertLess(old[0], new[0])
-        self.assertLess(new[0], dataview_locks[0])
+        updates = [i for i, sql in enumerate(statements) if sql.startswith(update)]
+        self.assertTrue(dataview_locks and updates, statements)
+        self.assertLess(dataview_locks[0], updates[0])
+        before_dataview = SimpleNamespace(
+            captured_queries=[{"sql": sql} for sql in statements[: dataview_locks[0]]]
+        )
+        self.assertEqual(
+            project_and_form_locks(before_dataview),
+            [
+                ("logger_project", self.org_project.pk),
+                ("logger_project", self.public_project.pk),
+            ],
+            statements,
+        )
 
 
 @gating(GATE_TRANSFER_PROJECT)

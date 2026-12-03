@@ -9,7 +9,7 @@ from django.utils import timezone
 from guardian.shortcuts import get_perms
 from multidb.pinning import use_master
 
-from onadata.apps.api.models import OrganizationProfile, Team
+from onadata.apps.api.models import Team
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.logger.models import Project, XForm
 from onadata.apps.logger.models.xform import XFormGroupObjectPermission
@@ -244,9 +244,10 @@ class TestTeamHoldingMergedSources(MergedDatasetTestCase):
     def setUp(self):
         super().setUp()
         # Creating a team grants its organisation's created_by permissions on it.
-        OrganizationProfile.objects.filter(user=self.org_user).update(
-            created_by=self.user
-        )
+        # The team signal reads the profile that ``self.org_user`` caches.
+        profile = self.org_user.profile
+        profile.created_by = self.user
+        profile.save(update_fields=["created_by"])
         self.team = Team.objects.create(
             name="dreamteam", organization=self.org_user, created_by=self.user
         )

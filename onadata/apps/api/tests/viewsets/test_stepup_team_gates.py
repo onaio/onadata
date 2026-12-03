@@ -9,16 +9,17 @@ from unittest.mock import patch
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from django_otp.plugins.otp_totp.models import TOTPDevice
 from guardian.shortcuts import get_perms
 from multidb.pinning import use_master
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import create_organization_team
+from onadata.apps.api.tests.viewsets.test_stepup_primary_reads import (
+    PrimaryReadTestCase,
+)
 from onadata.apps.api.tools import add_user_to_team, remove_user_from_team
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
-from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.models.share_team_project import ShareTeamProject
 from onadata.libs.permissions import (
     ROLES,
@@ -270,45 +271,67 @@ class TestJoinCheckCost(TeamGateTestCase):
         self.assertGreater(queries, 0)
 
 
+class TestOwnerRemovalCheckCost(TeamGateTestCase):
+    """The owner removal check reads the team only where a deployment gates
+    the removal of an owner. alice is not a member, so no check refuses her."""
+
+    def _removal_check(self):
+        request = self.factory.delete("/", **self.extra)
+        with CaptureQueriesContext(connection) as queries:
+            # pylint: disable=protected-access
+            refusal = TeamViewSet()._owner_removal_refusal(
+                request, self.owner_team, self.alice
+            )
+        return refusal, len(queries)
+
+    @gating()
+    def test_a_removal_runs_no_query_when_nothing_is_gated(self):
+        """With no gated action, the check reads nothing."""
+        self.assertEqual(self._removal_check(), (None, 0))
+
+    @gating("remove-org-admin")
+    def test_a_removal_reads_the_members_when_removal_is_gated(self):
+        """With removal gated, the check reads the team's members."""
+        refusal, queries = self._removal_check()
+
+        self.assertIsNone(refusal)
+        self.assertGreater(queries, 0)
+
+
 @gating("remove-org-admin")
-class TestOwnerRemovalCheckReadsThePrimary(TestBase):
-    """The owner removal check runs after the team row is locked on the
-    primary, so it reads the primary too. A TransactionTestCase, as
-    ``lagging_replica`` needs."""
+class TestOwnerRemovalReadsThePrimary(PrimaryReadTestCase):
+    """alice joins Owners on the primary while the replica still shows her
+    outside it. Removing her removes an owner, so the check must see her."""
 
     def setUp(self):
         super().setUp()
-        TOTPDevice.objects.create(user=self.user, name="default", confirmed=True)
-        organization = self._create_organization("denoinc", "Dennis", self.user)
+        organization = self._create_organization_of_bob()
         self.owners_team = Team.objects.get(
             organization=organization.user,
             name=f"denoinc#{Team.OWNER_TEAM_NAME}",
         )
-        self.alice = self._create_user("alice", "alice", create_profile=True)
-        self.assertFalse(self._alice_is_an_owner())
+        self.assertFalse(self._alice_is_in_owners())
 
-    def _alice_is_an_owner(self):
+    def _alice_is_in_owners(self):
         return self.owners_team.user_set.filter(pk=self.alice.pk).exists()
 
-    def test_an_owner_added_on_the_primary_is_challenged(self):
-        """The replica does not show alice in Owners yet. Removing her removes
-        an owner, so the check must see her added."""
-        request = self.factory.delete("/")
-        request.user = self.user
-
+    def test_the_team_leave_check_reads_the_primary(self):
+        """Depends on the gated section in ``TeamViewSet._change_membership``."""
         with lagging_replica():
             add_user_to_team(self.owners_team, self.alice)
-            self.assertFalse(self._alice_is_an_owner())
+            self.assertFalse(self._alice_is_in_owners())
             with use_master:
-                self.assertTrue(self._alice_is_an_owner())
-            # pylint: disable=protected-access
-            refusal = TeamViewSet()._owner_removal_refusal(
-                request, self.owners_team, self.alice
+                self.assertTrue(self._alice_is_in_owners())
+            response = self._send(
+                TeamViewSet,
+                "delete",
+                "members",
+                {"username": "alice"},
+                pk=self.owners_team.pk,
             )
 
-        self.assertIsNotNone(refusal)
-        self.assertEqual(refusal.status_code, 401)
-        self.assertEqual(refusal.data["audience"], "remove-org-admin")
+        self.assert_challenged(response, "remove-org-admin")
+        self.assertTrue(self._alice_is_in_owners())
 
 
 @gating("share-team-admin")

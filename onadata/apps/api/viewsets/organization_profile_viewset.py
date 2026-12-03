@@ -102,31 +102,6 @@ def _org_admin_rank(user, organization) -> int:
     return 0
 
 
-def _removes_org_admin(organization, member, validated_data) -> bool:
-    """Whether the member change removes the member that ``member()`` returns
-    from an owner or manager role, or moves them to a lower one. Adding a
-    member with no role leaves their organisation role as it is, so the
-    member is not read."""
-    removes = bool(validated_data.get("remove"))
-    role_name = validated_data.get("role")
-    if not removes and role_name is None:
-        return False
-    current = _org_admin_rank(member(), organization)
-    if not current:
-        return False
-    return removes or _ORG_ADMIN_RANKS.get(role_name, 0) < current
-
-
-def _removal_change(organization, member, validated_data):
-    """The ``(action, changed)`` pair for removing an owner or manager.
-    ``member`` returns the member, and is called only when the action is
-    gated."""
-    return (
-        GATE_REMOVE_ORG_ADMIN,
-        lambda: _removes_org_admin(organization, member, validated_data),
-    )
-
-
 def _teams_joined(organization, members_team, user, role_name):
     """The teams that adding ``user`` as ``role_name`` puts them in and that
     they are not in yet."""
@@ -193,11 +168,22 @@ class _MemberChange:
             team_reaches_admin_role(team) for team in self._new_teams
         ) or not holds_roles(self.member, self._project_roles)
 
+    def _removes_org_admin(self) -> bool:
+        """Whether the change removes the member from an owner or manager
+        role, or moves them to a lower one. Adding a member with no role
+        leaves their organisation role as it is, so the member is not read."""
+        removes = bool(self.validated_data.get("remove"))
+        if not removes and self._role_name is None:
+            return False
+        current = _org_admin_rank(self.member, self.organization)
+        if not current:
+            return False
+        return removes or _ORG_ADMIN_RANKS.get(self._role_name, 0) < current
+
     def removal_change(self):
-        """The ``(action, changed)`` pair for removing an owner or manager."""
-        return _removal_change(
-            self.organization, lambda: self.member, self.validated_data
-        )
+        """The ``(action, changed)`` pair for removing an owner or manager.
+        The member is read only when the action is gated."""
+        return (GATE_REMOVE_ORG_ADMIN, self._removes_org_admin)
 
     def gated_changes(self):
         """The ``(action, changed)`` pairs of a change that removes nobody."""
@@ -360,7 +346,7 @@ class OrganizationProfileViewSet(
         change = _MemberChange(organization, validated_data)
         if validated_data.get("remove"):
             return self.gated_change_refusal(
-                request, (change.removal_change(),), owners=(organization.user_id,)
+                request, (change.removal_change(),), owners=change.owners()
             )
         gated = changed_gated_actions(change.gated_changes())
         refusal = None
