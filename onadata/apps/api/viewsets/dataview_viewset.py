@@ -34,7 +34,13 @@ from onadata.libs.serializers.dataview_serializer import DataViewSerializer
 from onadata.libs.serializers.geojson_serializer import GeoJsonSerializer
 from onadata.libs.serializers.xform_serializer import XFormSerializer
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import lock_projects, lock_rows, locked_for_gates
+from onadata.libs.stepup.drf import (
+    MovedConcurrently,
+    lock_projects,
+    lock_rows,
+    locked_for_gates,
+)
+from onadata.libs.stepup.owners import form_owners, project_owners
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, gated_actions
 from onadata.libs.utils import common_tags
 from onadata.libs.utils.api_export_tools import (
@@ -79,6 +85,17 @@ def get_dataview_instances(dataview):
     return apply_filters(
         dataview.xform.instances.filter(deleted_at__isnull=True), dataview.query
     ).order_by("pk")
+
+
+def _dataview_owners(dataview, validated_data):
+    """The owners of the project the dataview is in and of the form it
+    reads, once the write is applied."""
+    yield from project_owners(
+        validated_data.get("project", getattr(dataview, "project", None))
+    )
+    yield from form_owners(
+        validated_data.get("xform", getattr(dataview, "xform", None))
+    )
 
 
 def _publishes_data(dataview, validated_data):
@@ -185,7 +202,11 @@ class DataViewViewSet(
 
     def _publish_refusal(self, request, dataview, validated_data):
         if _publishes_data(dataview, validated_data):
-            return self.check_step_up(request, GATE_PUBLISH_DATA)
+            return self.check_step_up(
+                request,
+                GATE_PUBLISH_DATA,
+                owners=_dataview_owners(dataview, validated_data),
+            )
         return None
 
     def create(self, request, *args, **kwargs):
@@ -221,13 +242,19 @@ class DataViewViewSet(
         """The data view, locked after the projects and forms whose visibility
         the gate reads: those it has and those the request names. Validation
         and the gate then read them on the locked rows."""
-        if gated_actions():
-            project = self._named_in(request, "project")
-            _lock_projects_and_forms(
-                [instance.project_id, getattr(project, "pk", None)],
-                [instance.xform, self._named_in(request, "xform")],
-            )
-        return locked_for_gates(instance)
+        if not gated_actions():
+            return locked_for_gates(instance)
+        project = self._named_in(request, "project")
+        project_pks = {instance.project_id, getattr(project, "pk", None)}
+        _lock_projects_and_forms(
+            project_pks, [instance.xform, self._named_in(request, "xform")]
+        )
+        instance = locked_for_gates(instance)
+        # A move that committed before the lock left it in a project this
+        # request did not lock. Locking that one now could deadlock.
+        if instance.project_id not in project_pks:
+            raise MovedConcurrently()
+        return instance
 
     def update(self, request, *args, **kwargs):
         return self.gated_update(

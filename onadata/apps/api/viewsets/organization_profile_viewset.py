@@ -6,9 +6,11 @@ List, Retrieve, Update, Create/Register Organizations.
 """
 
 import json
+from functools import cached_property
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils.module_loading import import_string
 
 from rest_framework import status
@@ -18,11 +20,11 @@ from rest_framework.viewsets import ModelViewSet
 from reversion.views import RevisionMixin
 
 from onadata.apps.api import permissions
-from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import (
     OrganizationProfile,
     get_organization_members_team,
 )
+from onadata.apps.api.models.team import Team
 from onadata.apps.api.tools import (
     get_baseviewset_class,
     get_org_profile_cache_key,
@@ -38,6 +40,7 @@ from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixi
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
 from onadata.libs.mixins.object_lookup_mixin import ObjectLookupMixin
+from onadata.libs.permissions import ManagerRole, OwnerRole
 from onadata.libs.serializers.organization_member_serializer import (
     OrganizationMemberListSerializer,
     OrganizationMemberSerializer,
@@ -48,10 +51,13 @@ from onadata.libs.serializers.organization_serializer import (
     RotateOrganizationKeySerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import gated_section, lock_rows
+from onadata.libs.stepup.drf import gated_section, lock_rows, locked
 from onadata.libs.stepup.gate import changed_gated_actions
+from onadata.libs.stepup.owners import new_role_owners, team_holding_owners
 from onadata.libs.stepup.policy import (
     GATE_GRANT_ORG_ADMIN,
+    GATE_ORG_TWO_FACTOR_POLICY,
+    GATE_REMOVE_ORG_ADMIN,
     GATE_REQUIRE_AUTH,
     GATE_ROTATE_ORG_KEY,
     GATE_SHARE_TEAM_ADMIN,
@@ -74,6 +80,132 @@ from onadata.libs.utils.common_tools import merge_dicts
 
 BaseViewset = get_baseviewset_class()
 User = get_user_model()
+
+
+def _changes(organization, validated_data, field):
+    current = getattr(organization, field)
+    return validated_data.get(field, current) != current
+
+
+#: Organisation roles that control it, highest first.
+_ORG_ADMIN_RANKS = {OwnerRole.name: 2, ManagerRole.name: 1}
+
+
+def _org_admin_rank(user, organization) -> int:
+    """How much control ``user`` holds over ``organization``, 0 for none."""
+    if organization.is_organization_owner(user) or OwnerRole.user_has_role(
+        user, organization
+    ):
+        return _ORG_ADMIN_RANKS[OwnerRole.name]
+    if ManagerRole.user_has_role(user, organization):
+        return _ORG_ADMIN_RANKS[ManagerRole.name]
+    return 0
+
+
+def _teams_joined(organization, members_team, user, role_name):
+    """The teams that adding ``user`` as ``role_name`` puts them in and that
+    they are not in yet."""
+    teams = [members_team]
+    if role_name == OwnerRole.name:
+        teams.extend(
+            Team.objects.filter(
+                organization=organization.user,
+                name=f"{organization.user.username}#{Team.OWNER_TEAM_NAME}",
+            )
+        )
+    return [team for team in teams if not team.user_set.filter(pk=user.pk).exists()]
+
+
+#: The actions a member change can make.
+_MEMBER_GATES = (GATE_GRANT_ORG_ADMIN, GATE_SHARE_TEAM_ADMIN, GATE_REMOVE_ORG_ADMIN)
+
+
+class _MemberChange:
+    """The member change that ``validated_data`` makes in ``organization``.
+
+    Each row is read once, and only for a gate that needs it."""
+
+    def __init__(self, organization, validated_data):
+        self.organization = organization
+        self.validated_data = validated_data
+
+    @property
+    def _role_name(self):
+        return self.validated_data.get("role")
+
+    @cached_property
+    def member(self):
+        """The user the change names, read when a gate first needs them."""
+        return User.objects.get(username=self.validated_data["username"])
+
+    @cached_property
+    def _members_team(self):
+        return get_organization_members_team(self.organization)
+
+    @cached_property
+    def _new_teams(self):
+        return _teams_joined(
+            self.organization, self._members_team, self.member, self._role_name
+        )
+
+    @cached_property
+    def _project_roles(self):
+        return member_admin_roles(
+            self.organization.user.project_org.all(),
+            self._members_team,
+            self.member,
+            self._role_name,
+        )
+
+    def _appoints_org_admin(self):
+        role = admin_role(self._role_name)
+        return role is not None and not role.user_has_role(
+            self.member, self.organization
+        )
+
+    def _appoints_project_or_form_admin(self):
+        return any(
+            team_reaches_admin_role(team) for team in self._new_teams
+        ) or not holds_roles(self.member, self._project_roles)
+
+    def _removes_org_admin(self) -> bool:
+        """Whether the change removes the member from an owner or manager
+        role, or moves them to a lower one. Adding a member with no role
+        leaves their organisation role as it is, so the member is not read."""
+        removes = bool(self.validated_data.get("remove"))
+        if not removes and self._role_name is None:
+            return False
+        current = _org_admin_rank(self.member, self.organization)
+        if not current:
+            return False
+        return removes or _ORG_ADMIN_RANKS.get(self._role_name, 0) < current
+
+    def removal_change(self):
+        """The ``(action, changed)`` pair for removing an owner or manager.
+        The member is read only when the action is gated."""
+        return (GATE_REMOVE_ORG_ADMIN, self._removes_org_admin)
+
+    def gated_changes(self):
+        """The ``(action, changed)`` pairs of a change that removes nobody."""
+        return (
+            (GATE_GRANT_ORG_ADMIN, self._appoints_org_admin),
+            (GATE_SHARE_TEAM_ADMIN, self._appoints_project_or_form_admin),
+            self.removal_change(),
+        )
+
+    def _project_and_form_owners(self):
+        yield self.organization.user_id
+        if self._new_teams:
+            yield from team_holding_owners(self._new_teams)
+        yield from new_role_owners(self._project_roles, (self.member,))
+
+    def owners(self):
+        """The owners of what each gated action of the change touches."""
+        return {
+            GATE_GRANT_ORG_ADMIN: (self.organization.user_id,),
+            GATE_SHARE_TEAM_ADMIN: self._project_and_form_owners(),
+            GATE_REMOVE_ORG_ADMIN: (self.organization.user_id,),
+        }
 
 
 def serializer_from_settings():
@@ -142,20 +274,40 @@ class OrganizationProfileViewSet(
 
     def destroy(self, request, *args, **kwargs):
         """Clear cache and destroy organization"""
+        organization = self.get_object()
+        refusal = self.check_step_up(
+            request, GATE_REMOVE_ORG_ADMIN, owners=(organization.user_id,)
+        )
+        if refusal is not None:
+            return refusal
         cache_key = get_org_profile_cache_key(
-            request.user, self.get_object(), self.api_version
+            request.user, organization, self.api_version
         )
         safe_cache_delete(cache_key)
         return super().destroy(request, *args, **kwargs)
 
-    def _require_auth_refusal(self, request, organization, validated_data):
-        """An organisation's profile is a UserProfile, so toggling its
+    def _settings_refusal(self, request, organization, validated_data):
+        """Refuse a gated change to the organisation's settings, or None.
+
+        An organisation's profile is a UserProfile, so toggling its
         require_auth needs the same proof as on a personal profile.
         """
-        current = organization.require_auth
-        if validated_data.get("require_auth", current) == current:
-            return None
-        return self.check_step_up(request, GATE_REQUIRE_AUTH)
+        return self.gated_change_refusal(
+            request,
+            (
+                (
+                    GATE_REQUIRE_AUTH,
+                    _changes(organization, validated_data, "require_auth"),
+                ),
+                (
+                    GATE_ORG_TWO_FACTOR_POLICY,
+                    _changes(
+                        organization, validated_data, "two_factor_required_actions"
+                    ),
+                ),
+            ),
+            owners=(organization.user_id,),
+        )
 
     @staticmethod
     def _lock_member_teams(organization):
@@ -176,57 +328,60 @@ class OrganizationProfileViewSet(
         An organisation owner or manager can change every gated setting with
         their own factor. Adding a member, even one already added, also shares
         every organisation project with them and puts them in the members
-        team. That can make them an owner or manager of a project or form. One
-        grant covers both, under the first audience the deployment gates.
+        team, and an owner in the Owners team. That can make them an owner or
+        manager of a project or form. One grant covers both, under the first
+        audience the deployment gates.
 
         A member who already holds every role the shares grant needs no
-        grant. The shares are then marked ``repeat_only`` in
-        ``validated_data``, as for a project share.
+        grant. Where ``share-team-admin`` is gated, those shares are then
+        marked ``repeat_only`` in ``validated_data``, as for a project share,
+        also when a grant covers another change of the request.
+
+        Removing or demoting an owner or manager is gated too.
 
         Call it in a gated section, after ``_lock_member_teams``."""
         username = validated_data.get("username")
-        if validated_data.get("remove") or not username:
+        if not username or not any(map(is_gated, _MEMBER_GATES)):
             return None
-        if not (is_gated(GATE_GRANT_ORG_ADMIN) or is_gated(GATE_SHARE_TEAM_ADMIN)):
-            return None
-        user = User.objects.get(username=username)
-        role_name = validated_data.get("role")
-        role = admin_role(role_name)
-        members_team = get_organization_members_team(organization)
-
-        def appoints_org_admin():
-            return role is not None and not role.user_has_role(user, organization)
-
-        def appoints_project_or_form_admin():
-            joins = not members_team.user_set.filter(pk=user.pk).exists()
-            if joins and team_reaches_admin_role(members_team):
-                return True
-            shared = member_admin_roles(
-                organization.user.project_org.all(), members_team, user, role_name
+        change = _MemberChange(organization, validated_data)
+        if validated_data.get("remove"):
+            return self.gated_change_refusal(
+                request, (change.removal_change(),), owners=change.owners()
             )
-            return not holds_roles(user, shared)
-
-        gated = changed_gated_actions(
-            (
-                (GATE_GRANT_ORG_ADMIN, appoints_org_admin),
-                (GATE_SHARE_TEAM_ADMIN, appoints_project_or_form_admin),
-            )
-        )
+        gated = changed_gated_actions(change.gated_changes())
+        refusal = None
         if gated:
-            return self.check_step_up(request, gated[0])
-        if is_gated(GATE_SHARE_TEAM_ADMIN):
+            refusal = self.check_step_up(
+                request,
+                gated[0],
+                owners=change.owners(),
+                covers=((action, True) for action in gated[1:]),
+            )
+        if (
+            refusal is None
+            and is_gated(GATE_SHARE_TEAM_ADMIN)
+            and GATE_SHARE_TEAM_ADMIN not in gated
+        ):
             validated_data["repeat_only"] = True
-        return None
+        return refusal
+
+    def _locked_for_update(self, request, instance):
+        # A requirement set while nothing is gated takes effect once gating
+        # starts, so a concurrent save must not write an old one back.
+        # ``gated_update`` opens a transaction only where an action is gated,
+        # so ``update`` opens it.
+        return locked(instance)
 
     def update(self, request, *args, **kwargs):  # pylint: disable=unused-argument
         """Update org in cache and db"""
-        response = self.gated_update(
-            request,
-            lambda organization, data: self._require_auth_refusal(
-                request, organization, data
-            ),
-            partial=kwargs.get("partial", False),
-        )
+        with transaction.atomic():
+            response = self.gated_update(
+                request,
+                lambda organization, data: self._settings_refusal(
+                    request, organization, data
+                ),
+                partial=kwargs.get("partial", False),
+            )
         if not status.is_success(response.status_code):
             return response
         organization = self.get_object()
@@ -302,7 +457,9 @@ class OrganizationProfileViewSet(
             context={**self.get_serializer_context(), "organization": organization},
         )
         serializer.is_valid(raise_exception=True)
-        refusal = self.check_step_up(request, GATE_ROTATE_ORG_KEY)
+        refusal = self.check_step_up(
+            request, GATE_ROTATE_ORG_KEY, owners=(organization.user_id,)
+        )
         if refusal is not None:
             return refusal
         old_key = serializer.validated_data["id"]

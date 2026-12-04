@@ -10,10 +10,14 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from guardian.shortcuts import get_perms
+from multidb.pinning import use_master
 from oidc.stepup_grants import issue_grant, spend_grant
 
 from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import create_organization_team
+from onadata.apps.api.tests.viewsets.test_stepup_primary_reads import (
+    PrimaryReadTestCase,
+)
 from onadata.apps.api.tools import add_user_to_team, remove_user_from_team
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.libs.models.share_team_project import ShareTeamProject
@@ -23,7 +27,9 @@ from onadata.libs.permissions import (
     ManagerRole,
     OwnerRole,
     ReadOnlyRole,
+    is_organization_admin,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
     StepUpGateTestCase,
     gating,
@@ -216,6 +222,31 @@ class TestTeamShareGate(TeamGateTestCase):
         self.assertIsNotNone(lock)
         self.assertLess(lock, checks[0])
 
+    def test_the_share_locks_the_team_before_the_project_shares(self):
+        """A removal locks the team row, then waits for the project shares
+        lock. A share that took them in the other order could deadlock with
+        it. Depends on ``locked_for_gates`` before
+        ``lock_project_shares_for_gates`` in ``TeamViewSet.share``."""
+        self.assertEqual(self._share("manager").status_code, 401)
+        self._give_the_team("manager")
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._share("manager")
+
+        self.assertEqual(response.status_code, 204)
+        team_lock = next(
+            (
+                index
+                for index, query in enumerate(queries.captured_queries)
+                if 'FROM "api_team"' in query["sql"] and "FOR UPDATE" in query["sql"]
+            ),
+            None,
+        )
+        shares_lock = project_shares_lock(queries, self.project.pk)
+        self.assertIsNotNone(team_lock)
+        self.assertIsNotNone(shares_lock)
+        self.assertLess(team_lock, shares_lock)
+
     def test_removing_the_team_takes_the_project_shares_lock(self):
         """A check that waits for it then sees the team removed. Depends on
         ``lock_project_shares_for_gates`` in ``TeamViewSet.share``, which runs
@@ -264,6 +295,123 @@ class TestJoinCheckCost(TeamGateTestCase):
 
         self.assertIsNone(refusal)
         self.assertGreater(queries, 0)
+
+
+class TestOwnerRemovalCheckCost(TeamGateTestCase):
+    """The owner removal check reads the team only where a deployment gates
+    the removal of an owner. alice is not a member, so no check refuses her."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertFalse(self._in_team(self.owner_team, self.alice))
+
+    def _removal_check(self):
+        request = self.factory.delete("/", **self.extra)
+        with CaptureQueriesContext(connection) as queries:
+            # pylint: disable=protected-access
+            refusal = TeamViewSet()._owner_removal_refusal(
+                request, self.owner_team, self.alice
+            )
+        return refusal, len(queries)
+
+    @gating()
+    def test_a_removal_runs_no_query_when_nothing_is_gated(self):
+        """With no gated action, the check reads nothing."""
+        self.assertEqual(self._removal_check(), (None, 0))
+
+    @gating("remove-org-admin")
+    def test_a_removal_reads_the_members_when_removal_is_gated(self):
+        """With removal gated, the check reads the team's members."""
+        refusal, queries = self._removal_check()
+
+        self.assertIsNone(refusal)
+        self.assertGreater(queries, 0)
+
+
+@gating("remove-org-admin")
+class TestOwnerRemovalReadsThePrimary(PrimaryReadTestCase):
+    """alice joins Owners on the primary while the replica still shows her
+    outside it. Removing her removes an owner, so the check must see her."""
+
+    def setUp(self):
+        super().setUp()
+        organization = self._create_organization_of_bob()
+        self.owners_team = Team.objects.get(
+            organization=organization.user,
+            name=f"denoinc#{Team.OWNER_TEAM_NAME}",
+        )
+        self.assertFalse(self._alice_is_in_owners())
+
+    def _alice_is_in_owners(self):
+        return self.owners_team.user_set.filter(pk=self.alice.pk).exists()
+
+    def test_the_team_leave_check_reads_the_primary(self):
+        """Depends on the gated section in ``TeamViewSet._change_membership``."""
+        with lagging_replica():
+            self.owners_team.user_set.add(self.alice)
+            self.assertFalse(self._alice_is_in_owners())
+            with use_master:
+                self.assertTrue(self._alice_is_in_owners())
+            response = self._send(
+                TeamViewSet,
+                "delete",
+                "members",
+                {"username": "alice"},
+                pk=self.owners_team.pk,
+            )
+
+        self.assert_challenged(response, "remove-org-admin")
+        self.assertTrue(self._alice_is_in_owners())
+
+
+@gating("remove-org-admin")
+class TestOwnersNameReadsThePrimary(PrimaryReadTestCase):
+    """A team takes the Owners name on the primary while the replica still
+    shows its old name. Deleting the team, or removing it from a project,
+    then removes organisation owners, so the check must see the new name."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.project = self.xform.project
+        self.organization = self._create_organization_of_bob()
+        OwnerRole.add(self.user, self.organization)
+        self.owners_name = f"denoinc#{Team.OWNER_TEAM_NAME}"
+        self.team = Team.objects.get(name=self.owners_name)
+        Team.objects.filter(pk=self.team.pk).update(name="denoinc#former")
+        ShareTeamProject(self.team, self.project, ManagerRole.name).save()
+        self.assertTrue(is_organization_admin(self.user, self.organization))
+
+    def _team_name(self):
+        return Team.objects.get(pk=self.team.pk).name
+
+    def _send_after_the_rename(self, method, action, data):
+        with lagging_replica():
+            Team.objects.filter(pk=self.team.pk).update(name=self.owners_name)
+            self.assertEqual(self._team_name(), "denoinc#former")
+            with use_master:
+                self.assertEqual(self._team_name(), self.owners_name)
+            return self._send(TeamViewSet, method, action, data, pk=self.team.pk)
+
+    def test_a_delete_reads_the_locked_team(self):
+        """Depends on the gated section in ``TeamViewSet.destroy``."""
+        response = self._send_after_the_rename("delete", "destroy", {})
+
+        self.assert_challenged(response, "remove-org-admin")
+        self.assertTrue(Team.objects.filter(pk=self.team.pk).exists())
+
+    def test_a_project_removal_reads_the_locked_team(self):
+        """Depends on ``locked_for_gates`` in ``TeamViewSet.share``."""
+        response = self._send_after_the_rename(
+            "post",
+            "share",
+            {"project": self.project.pk, "role": ManagerRole.name, "remove": True},
+        )
+
+        self.assert_challenged(response, "remove-org-admin")
+        self.assertTrue(
+            ManagerRole.has_role(get_perms(self.team, self.project), self.project)
+        )
 
 
 @gating("share-team-admin")
@@ -677,18 +825,16 @@ class TestRenameTeamToOwnersGate(TeamGateTestCase):
         self.assertEqual(self._team_name(), self.owners_name)
 
     @gating("grant-org-admin", "share-team-admin")
-    def test_a_move_that_also_takes_the_owners_name_is_refused_whole(self):
-        """One grant cannot cover two gated changes."""
+    def test_a_move_that_also_takes_the_owners_name_is_challenged_once(self):
+        """One grant covers every change of a team update, under the first
+        audience the deployment gates."""
         home = self.organization
         self._org_create({"org": "otherinc"})
         self.organization = home
 
         response = self._rename("Owners", organization="otherinc")
 
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(response.data["error"], "one_gated_change_per_request")
-        self.assertCountEqual(
-            response.data["audiences"], ["grant-org-admin", "share-team-admin"]
-        )
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(response.data["audience"], "grant-org-admin")
         self.team.refresh_from_db()
         self.assertEqual(self.team.organization, home.user)

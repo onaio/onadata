@@ -42,9 +42,10 @@ def _forbidden(reason):
     )
 
 
-def refuse_page_action(request, action: str):
-    """``None`` to proceed, or a 403 refusing ``action``."""
-    return _forbidden(refusal_reason(request, action))
+def refuse_page_action(request, action: str, owners=()):
+    """``None`` to proceed, or a 403 refusing ``action`` on what ``owners``
+    own."""
+    return _forbidden(refusal_reason(request, action, owners))
 
 
 def gated_profile_values(require_auth, email, metadata) -> dict:

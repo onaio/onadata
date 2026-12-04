@@ -4,10 +4,11 @@ The /projects API endpoint implementation.
 """
 
 import logging
+from itertools import chain
 
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext as _
@@ -58,8 +59,18 @@ from onadata.libs.serializers.xform_serializer import (
     XFormSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import locked
+from onadata.libs.stepup.drf import gated_section, locked
 from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
+from onadata.libs.stepup.owners import (
+    form_owners,
+    form_user_ids,
+    granted_owners,
+    new_role_owners,
+    private_dataview_owners,
+    private_merged_source_owners,
+    project_owners,
+    source_form_owners,
+)
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
     GATE_PUBLISH_DATA,
@@ -69,6 +80,7 @@ from onadata.libs.stepup.policy import (
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
+    admin_roles_granted,
     grants_admin_role,
     holds_roles,
     move_appoints_admins,
@@ -109,6 +121,40 @@ def _publishes_data(project, validated_data):
 def _transfers(project, validated_data):
     new_owner = validated_data.get("organization", project.organization)
     return new_owner != project.organization
+
+
+def _transfer_owners(project, validated_data):
+    """The project's owner, the account a transfer moves it to, the owners of
+    the forms it moves, and the owners of the forms that its dataviews and
+    merged datasets read. A form can have an owner other than its
+    project's."""
+    yield from project_owners(project)
+    yield validated_data["organization"]
+    yield from form_user_ids(
+        project.xform_set.using(DEFAULT_DB_ALIAS).filter(deleted_at__isnull=True)
+    )
+    yield from source_form_owners(project)
+
+
+def _publish_owners(project):
+    """The project's owner and the owners of the data that saving it public
+    publishes: its private forms, the private forms its dataviews read, and
+    the private sources of its merged datasets. A dataview or merged dataset
+    in the project can read a form in another account's project.
+
+    Each lookup reads the primary, where the save makes the forms public."""
+    yield from project_owners(project)
+    yield from form_user_ids(
+        project.xform_set.using(DEFAULT_DB_ALIAS).filter(shared=False)
+    )
+    yield from private_merged_source_owners(project)
+    if not project.shared:
+        yield from private_dataview_owners(project)
+
+
+def _form_move_owners(xform, project):
+    yield from form_owners(xform)
+    yield from project_owners(project)
 
 
 # pylint: disable=too-many-ancestors
@@ -180,6 +226,10 @@ class ProjectViewSet(
                 (GATE_TRANSFER_PROJECT, lambda: _transfers(project, validated_data)),
                 (GATE_PUBLISH_DATA, lambda: _publishes_data(project, validated_data)),
             ),
+            owners={
+                GATE_TRANSFER_PROJECT: _transfer_owners(project, validated_data),
+                GATE_PUBLISH_DATA: _publish_owners(project),
+            },
         )
 
     @staticmethod
@@ -192,7 +242,9 @@ class ProjectViewSet(
         data takes on a public project's visibility. The form's meta
         permissions, re-applied after the move, can make the new project's
         users its owners or managers. Where transfers are gated, the transfer
-        grant covers that."""
+        grant covers that. Any organisation requirement covers both actions,
+        for the same owners, so the transfer alone decides for a user with no
+        factor too."""
         transfers = moves_form_to_another_account(xform, project)
 
         def appoints_admins_not_covered_by_a_transfer():
@@ -210,6 +262,7 @@ class ProjectViewSet(
                     project.shared and not (xform.shared or xform.shared_data),
                 ),
             ),
+            owners=_form_move_owners(xform, project),
         )
 
     def update(self, request, *args, **kwargs):
@@ -311,20 +364,30 @@ class ProjectViewSet(
 
         A share that grants no admin role is marked too. The task reads the
         meta permissions again, and drops the share if they now make it
-        appoint an admin."""
+        appoint an admin.
+
+        Call it in a gated section."""
         if not is_gated(GATE_SHARE_PROJECT_ADMIN):
             return None
+        # A transfer can have changed the owner just now.
+        self.object.refresh_from_db()
         granted = project_admin_roles_granted(self.object, validated_data["role"])
         if not granted:
             validated_data["repeat_only"] = True
             return None
-        targets = User.objects.filter(
-            username__in=validated_data["username"].split(",")
+        targets = list(
+            User.objects.filter(username__in=validated_data["username"].split(","))
         )
         if all(holds_roles(user, granted) for user in targets):
             validated_data["repeat_only"] = True
             return None
-        return self.check_step_up(request, GATE_SHARE_PROJECT_ADMIN)
+        return self.check_step_up(
+            request,
+            GATE_SHARE_PROJECT_ADMIN,
+            owners=chain(
+                project_owners(self.object), new_role_owners(granted, targets)
+            ),
+        )
 
     @action(methods=["PUT"], detail=True)
     def share(self, request, *args, **kwargs):
@@ -345,7 +408,10 @@ class ProjectViewSet(
             serializer = ShareProjectSerializer(data=data)
         if serializer.is_valid():
             if not remove:
-                refusal = self._share_admin_refusal(request, serializer.validated_data)
+                with gated_section(atomic=False):
+                    refusal = self._share_admin_refusal(
+                        request, serializer.validated_data
+                    )
                 if refusal is not None:
                     return refusal
             serializer.save()
@@ -406,11 +472,16 @@ class ProjectViewSet(
         """An accepted invitation confers its role, meta permissions
         included, so inviting an owner or manager needs the same factor as
         sharing with one. Pointing an admin invitation at another email invites
-        someone new."""
+        someone new. The person invited has no account yet, so each admin role
+        on a form is new and its owner counts.
+
+        Call it in a gated section."""
         if not is_gated(GATE_INVITE_PROJECT_ADMIN):
             return None
         role = validated_data["role"]
-        if not grants_admin_role(validated_data["project"].xform_set.all(), role):
+        project = validated_data["project"]
+        project.refresh_from_db()
+        if not grants_admin_role(project.xform_set.all(), role):
             return None
         if (
             invitation is not None
@@ -418,7 +489,14 @@ class ProjectViewSet(
             and invitation.email == validated_data["email"]
         ):
             return None
-        return self.check_step_up(request, GATE_INVITE_PROJECT_ADMIN)
+        return self.check_step_up(
+            request,
+            GATE_INVITE_PROJECT_ADMIN,
+            owners=chain(
+                project_owners(project),
+                granted_owners(admin_roles_granted(project.xform_set.all(), role)),
+            ),
+        )
 
     @action(
         detail=True,
@@ -447,7 +525,8 @@ class ProjectViewSet(
             serializer = self.get_serializer(data=data)
             serializer.is_valid(raise_exception=True)
             serializer.check_can_save()
-            refusal = self._invite_admin_refusal(request, serializer.validated_data)
+            with gated_section(atomic=False):
+                refusal = self._invite_admin_refusal(request, serializer.validated_data)
             if refusal is not None:
                 return refusal
             serializer.save()
@@ -477,9 +556,10 @@ class ProjectViewSet(
             serializer = self.get_serializer(invitation, data=data)
             serializer.is_valid(raise_exception=True)
             serializer.check_can_save()
-            refusal = self._invite_admin_refusal(
-                request, serializer.validated_data, invitation
-            )
+            with gated_section(atomic=False):
+                refusal = self._invite_admin_refusal(
+                    request, serializer.validated_data, invitation
+                )
             if refusal is not None:
                 return refusal
             serializer.save()

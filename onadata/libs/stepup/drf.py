@@ -4,9 +4,11 @@
 from contextlib import contextmanager, nullcontext
 
 from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 
 from multidb.pinning import pin_this_thread, this_thread_is_pinned, unpin_this_thread
 from rest_framework import status
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.response import Response
 
 from onadata.apps.logger.models import Project
@@ -107,7 +109,7 @@ def locked_form_for_gates(xform):
 
 def lock_project_shares_for_gates(project_pk):
     """``lock_project_shares`` where the deployment gates any action. Take it
-    first in the gated section of a share.
+    first in the gated section of a share, after the team row in a team share.
 
     A gate waives a share when the target already holds the role. A downgrade
     or removal that holds the same lock cannot then commit between that check
@@ -116,20 +118,52 @@ def lock_project_shares_for_gates(project_pk):
         lock_project_shares(project_pk)
 
 
+class MovedConcurrently(APIException):
+    """The object moved to another project after the request read it."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = _(
+        "It moved to another project during this request. Send the request again."
+    )
+    default_code = "moved_concurrently"
+
+
+def _enrol_required_body(reason, audiences) -> dict:
+    """The 403 body for ``reason``, an ``EnrolRequired``. It names the
+    audience refused and, when an organisation's requirement refused it, the
+    organisation."""
+    body = {
+        "error": ENROL_REQUIRED,
+        "audience": getattr(reason, "audience", audiences[0]),
+    }
+    organization = getattr(reason, "organization", None)
+    if organization:
+        body["organization"] = organization
+    return body
+
+
 class RequiresStepUp:
     """Refuse a gated action unless the request carries a single-use grant.
 
     The server decides which actions are gated.
     """
 
-    def check_step_up(self, request, action: str):
-        """``None`` to proceed, or a Response to return instead."""
-        return self.step_up_refusal(request, refusal_reason(request, action), (action,))
+    def check_step_up(self, request, action: str, owners=(), covers=()):
+        """``None`` to proceed, or a Response to return instead.
 
-    def gated_change_refusal(self, request, changes):
+        ``owners`` and ``covers`` are as for ``refusal_reason``."""
+        return self.step_up_refusal(
+            request, refusal_reason(request, action, owners, covers), (action,)
+        )
+
+    def gated_change_refusal(self, request, changes, owners=(), covers=()):
         """Refuse the gated change among ``changes``, ``(action, changed)``
-        pairs, or None to proceed."""
-        return self.step_up_refusal(request, *change_refusal(request, changes))
+        pairs, to what ``owners`` own, or None to proceed.
+
+        ``covers`` are as for ``refusal_reason``."""
+        return self.step_up_refusal(
+            request, *change_refusal(request, changes, owners, covers)
+        )
 
     def step_up_refusal(self, request, reason, audiences):
         """The Response refusing ``audiences`` for ``reason``, or None when
@@ -143,7 +177,7 @@ class RequiresStepUp:
             )
         if reason == ENROL_REQUIRED:
             return Response(
-                {"error": ENROL_REQUIRED},
+                _enrol_required_body(reason, audiences),
                 status=status.HTTP_403_FORBIDDEN,
             )
         challenge = build_challenge(audiences[0], request.user)
@@ -163,6 +197,35 @@ class RequiresStepUp:
         calls it in its gated section. An override can first lock other rows
         that the update writes."""
         return locked_for_gates(instance)
+
+    def _project_named_in(self, request):
+        """The pk of the project that ``request`` moves the object to, or None
+        when it names none or an invalid one, which validation refuses."""
+        data = request.data if isinstance(request.data, dict) else {}
+        if "project" not in data:
+            return None
+        # pylint: disable=no-member
+        field = self.get_serializer().fields["project"]
+        try:
+            return field.to_internal_value(data["project"]).pk
+        except ValidationError:
+            return None
+
+    def _locked_after_its_projects(self, request, instance):
+        """``instance``, locked after its project and the project that
+        ``request`` moves it to, in the order of ``lock_projects``.
+
+        Raise ``MovedConcurrently`` if a move committed before the lock left
+        it in another project. Locking that project after ``instance`` could
+        deadlock with a request that holds it and waits for ``instance``."""
+        if not gated_actions():
+            return instance
+        projects = {instance.project_id, self._project_named_in(request)}
+        lock_projects(*projects)
+        instance = locked(instance)
+        if instance.project_id not in projects:
+            raise MovedConcurrently()
+        return instance
 
     def gated_create(self, request, refusal_for):
         """DRF's create with a gate between validating and writing.

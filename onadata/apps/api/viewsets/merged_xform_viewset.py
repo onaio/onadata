@@ -6,6 +6,7 @@ MergedXFormViewSet: API endpoint for /api/merged-datasets
 import json
 from contextlib import suppress
 
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import Max, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpResponseBadRequest
@@ -27,6 +28,8 @@ from onadata.libs.serializers.merged_xform_serializer import (
     MergedXFormSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import locked_for_gates
+from onadata.libs.stepup.owners import project_owners
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, GATE_TRANSFER_PROJECT
 from onadata.libs.utils.bbox_tools import compute_instance_bbox
 from onadata.libs.utils.cache_tools import (
@@ -48,6 +51,29 @@ def _transfers_data(project, xforms):
         .exclude(organization_id=account)
         .exists()
     )
+
+
+def _source_owners(project, xforms):
+    """The accounts owning ``project``, each of ``xforms`` and its project.
+    Reads the primary, as the requirement lookup does."""
+    yield from project_owners(project)
+    for xform in xforms:
+        yield xform.user_id
+    yield from Project.objects.using(DEFAULT_DB_ALIAS).filter(
+        pk__in={xform.project_id for xform in xforms}
+    ).values_list("organization_id", flat=True)
+
+
+def _create_owners(project, xforms):
+    """The owners of what each gated action of a merge touches. A transfer
+    hands every source to the project's account. A public merge publishes
+    only the sources whose data is not public yet."""
+    return {
+        GATE_TRANSFER_PROJECT: _source_owners(project, xforms),
+        GATE_PUBLISH_DATA: _source_owners(
+            project, [xform for xform in xforms if not xform.shared_data]
+        ),
+    }
 
 
 def _publishes_data(project, xforms):
@@ -85,12 +111,16 @@ class MergedXFormViewSet(
     ]
 
     def create(self, request, *args, **kwargs):
-        return self.gated_create(
-            request, lambda data: self._create_refusal(request, data)
-        )
+        with transaction.atomic():
+            return self.gated_create(
+                request, lambda data: self._create_refusal(request, data)
+            )
 
     def _create_refusal(self, request, validated_data):
-        project = validated_data["project"]
+        # A concurrent update can make the project public, and the merge's
+        # post-commit permissions then publish it. The lock, held to the
+        # save, lets the gate see the current value.
+        project = locked_for_gates(validated_data["project"])
         xforms = validated_data["xforms"]
         return self.gated_change_refusal(
             request,
@@ -98,6 +128,7 @@ class MergedXFormViewSet(
                 (GATE_TRANSFER_PROJECT, lambda: _transfers_data(project, xforms)),
                 (GATE_PUBLISH_DATA, lambda: _publishes_data(project, xforms)),
             ),
+            owners=_create_owners(project, xforms),
         )
 
     def get_queryset(self):

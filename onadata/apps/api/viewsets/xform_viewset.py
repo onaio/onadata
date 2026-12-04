@@ -79,12 +79,8 @@ from onadata.libs.serializers.xform_serializer import (
     XFormVersionListSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import (
-    gated_section,
-    lock_project_shares_for_gates,
-    lock_projects,
-    locked_for_gates,
-)
+from onadata.libs.stepup.drf import gated_section, lock_project_shares_for_gates
+from onadata.libs.stepup.owners import form_owners
 from onadata.libs.stepup.policy import (
     GATE_DISABLE_FORM_ENCRYPTION,
     GATE_FORM_REQUIRE_AUTH,
@@ -482,6 +478,15 @@ def _moves_to_another_account(xform, validated_data):
     )
 
 
+def _update_owners(xform, validated_data):
+    """The form's owners and, for a move, the accounts it moves to."""
+    yield from form_owners(xform)
+    yield validated_data.get("user")
+    project = validated_data.get("project")
+    if project is not None:
+        yield project.organization_id
+
+
 def _drops_require_auth(xform, validated_data):
     return xform.require_auth and not validated_data.get(
         "require_auth", xform.require_auth
@@ -854,7 +859,9 @@ class XFormViewSet(
                 continue
             target = User.objects.get(username=share["username"])
             if not holds_roles(target, granted):
-                return self.check_step_up(request, GATE_SHARE_FORM_ADMIN)
+                return self.check_step_up(
+                    request, GATE_SHARE_FORM_ADMIN, owners=form_owners(self.object)
+                )
         return None
 
     @action(methods=["POST"], detail=True)
@@ -879,6 +886,11 @@ class XFormViewSet(
 
         if serializer.is_valid():
             with gated_section():
+                if gated_actions():
+                    # A move may have changed the form's project just now. A
+                    # row lock here would reverse the lock order of
+                    # ShareProject, which writes form permissions.
+                    self.object.refresh_from_db()
                 lock_project_shares_for_gates(self.object.project_id)
                 refusal = self._share_admin_refusal(request, serializer.validated_data)
                 if refusal is not None:
@@ -1117,25 +1129,11 @@ class XFormViewSet(
                     lambda: _changes_creator(xform, validated_data),
                 ),
             ),
+            owners=_update_owners(xform, validated_data),
         )
 
-    def _project_named_in(self, request):
-        """The pk of the project that ``request`` moves the form to, or None
-        when it names none or an invalid one, which validation refuses."""
-        data = request.data if isinstance(request.data, dict) else {}
-        if "project" not in data:
-            return None
-        field = self.get_serializer().fields["project"]
-        try:
-            return field.to_internal_value(data["project"]).pk
-        except exceptions.ValidationError:
-            return None
-
     def _locked_for_update(self, request, instance):
-        """The form, locked after its project and the project it moves to."""
-        if gated_actions():
-            lock_projects(instance.project_id, self._project_named_in(request))
-        return locked_for_gates(instance)
+        return self._locked_after_its_projects(request, instance)
 
     def update(self, request, *args, **kwargs):
         """Update a form's properties, the target of PUT and PATCH alike."""

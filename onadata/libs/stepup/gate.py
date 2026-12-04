@@ -7,6 +7,7 @@ from django.utils.translation import gettext as _
 
 from oidc.stepup_grants import spend_grant
 
+from onadata.libs.stepup.organizations import organization_requirement
 from onadata.libs.stepup.policy import (
     POLICY_SKIP_GATE,
     is_gated,
@@ -28,6 +29,18 @@ ONE_GATED_CHANGE_PER_REQUEST = "one_gated_change_per_request"
 #: Do not accept a query parameter instead. A grant is a bearer credential, and
 #: query strings are written to access logs, browser history and Referer.
 GRANT_HEADER = "X-Step-Up-Grant"
+
+
+class EnrolRequired(str):
+    """``ENROL_REQUIRED``, naming the ``audience`` refused and the username of
+    the ``organization`` whose requirement refused it, or None when the
+    deployment's policy did."""
+
+    def __new__(cls, audience: str, organization=None):
+        reason = super().__new__(cls, ENROL_REQUIRED)
+        reason.audience = audience
+        reason.organization = organization
+        return reason
 
 
 class StepUpRefused(Exception):
@@ -101,9 +114,19 @@ def changed_gated_actions(changes) -> list:
     ]
 
 
-def refusal_reason(request, action: str):
+def refusal_reason(request, action: str, owners=(), covers=()):
     """``None`` to proceed, or why ``action`` is refused. Spends the grant the
-    request presents."""
+    request presents.
+
+    ``owners`` are the accounts, or their primary keys, owning what the action
+    touches. An organisation among them can require a second factor for it.
+    ``covers`` are ``(action, changed)`` pairs for further changes the same
+    grant covers. An organisation requiring any of them refuses too.
+
+    When the changes touch different things, make ``owners`` a mapping from
+    each action to the owners of what that action touches. An organisation
+    then counts only for the actions that touch what it owns.
+    """
     if not is_gated(action):
         return None
     if not request.user.is_authenticated:
@@ -122,18 +145,30 @@ def refusal_reason(request, action: str):
     # user, and skip_gate would open the gate everywhere. Challenge instead,
     # and let the IdP decide what a user with no factor may do.
     if is_local_mode() and not has_second_factor(request.user):
-        # Only an exact skip_gate opens the gate, so a misspelt policy refuses.
-        if no_factor_policy() != POLICY_SKIP_GATE:
-            _audit(
-                request,
-                Actions.STEP_UP_ENROL_REQUIRED,
-                _("Step-up refused: no second factor enrolled."),
-                action,
-                logging.WARNING,
-            )
-            return ENROL_REQUIRED
-        return None
+        return _no_factor_refusal(request, action, owners, covers)
     return _spend_presented_grant(request, action, spent)
+
+
+def _no_factor_refusal(request, action: str, owners, covers):
+    """``None``, or an ``EnrolRequired`` when the policy or an organisation
+    in ``owners`` refuses a user with no second factor."""
+    audience, organization = action, None
+    # Only an exact skip_gate opens the gate, so a misspelt policy refuses.
+    if no_factor_policy() != POLICY_SKIP_GATE:
+        message = _("Step-up refused: no second factor enrolled.")
+    else:
+        requirement = organization_requirement(
+            owners, (action, *changed_gated_actions(covers))
+        )
+        if requirement is None:
+            return None
+        organization, audience = requirement
+        message = _(
+            "Step-up refused: organisation %(organization)s requires a second "
+            "factor for %(action)s."
+        ) % {"organization": organization, "action": audience}
+    _audit(request, Actions.STEP_UP_ENROL_REQUIRED, message, audience, logging.WARNING)
+    return EnrolRequired(audience, organization)
 
 
 def _spend_presented_grant(request, action: str, spent: set):
@@ -165,8 +200,8 @@ def _decided_without_a_grant(request) -> bool:
     """Whether the user's lack of a factor decides every gate of this request.
 
     In local mode a user with no factor is let through or refused by
-    ``NO_FACTOR_POLICY``, the same way for each action, and a grant changes
-    nothing."""
+    ``NO_FACTOR_POLICY`` and the organisations that require a factor, and a
+    grant changes nothing."""
     return (
         request.user.is_authenticated
         and is_local_mode()
@@ -174,9 +209,10 @@ def _decided_without_a_grant(request) -> bool:
     )
 
 
-def change_refusal(request, changes) -> tuple:
+def change_refusal(request, changes, owners=(), covers=()) -> tuple:
     """``(reason, audiences)`` for the gated change among ``changes``,
-    ``(action, changed)`` pairs. ``reason`` is ``None`` to proceed.
+    ``(action, changed)`` pairs, to what ``owners`` own. ``reason`` is
+    ``None`` to proceed.
 
     Spends the grant the request presents. A request with more than one gated
     change is refused with ``ONE_GATED_CHANGE_PER_REQUEST``, unless no grant
@@ -187,12 +223,15 @@ def change_refusal(request, changes) -> tuple:
         return ONE_GATED_CHANGE_PER_REQUEST, gated
     if not gated:
         return None, gated
-    return refusal_reason(request, gated[0]), gated
+    # The rest are checked as covers, so an organisation requiring any of them
+    # refuses a user with no factor.
+    rest = [(action, True) for action in gated[1:]]
+    return refusal_reason(request, gated[0], owners, (*covers, *rest)), gated
 
 
-def require_gated_change(request, changes):
+def require_gated_change(request, changes, owners=(), covers=()):
     """Raise ``StepUpRefused`` unless the gated change among ``changes``,
-    ``(action, changed)`` pairs, may proceed."""
-    reason, audiences = change_refusal(request, changes)
+    ``(action, changed)`` pairs, to what ``owners`` own may proceed."""
+    reason, audiences = change_refusal(request, changes, owners, covers)
     if reason is not None:
         raise StepUpRefused(reason, audiences)

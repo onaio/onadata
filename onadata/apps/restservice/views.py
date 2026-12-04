@@ -14,6 +14,7 @@ from django.utils.translation import gettext as _
 
 from onadata.apps.restservice.forms import RestServiceForm
 from onadata.apps.restservice.models import RestService
+from onadata.libs.stepup.owners import primary_form_owners
 from onadata.libs.stepup.pages import refuse_page_action
 from onadata.libs.stepup.policy import GATE_CHANGE_WEBHOOK
 from onadata.libs.utils.viewer_tools import get_form
@@ -63,7 +64,9 @@ def add_service(request, username, id_string):
             ).exists():
                 status, message = "fail", _("Service already defined.")
             else:
-                refusal = refuse_page_action(request, GATE_CHANGE_WEBHOOK)
+                refusal = refuse_page_action(
+                    request, GATE_CHANGE_WEBHOOK, owners=primary_form_owners(xform)
+                )
                 if refusal is not None:
                     return refusal
                 status, message, restservice = _save_service(service)
