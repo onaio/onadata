@@ -41,6 +41,7 @@ from onadata.libs.test_utils.stepup import (
     EDITOR_STAYS_BELOW_ADMIN,
     gating,
     project_and_form_locks,
+    project_shares_lock,
 )
 from onadata.libs.utils.common_tags import TEXTIT, XFORM_META_PERMS
 
@@ -251,6 +252,29 @@ class TestMetaPermsGate(MetaDataGateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
         self.assert_spent(grant)
+
+    def test_a_write_takes_the_share_lock_before_the_project(self):
+        """A repeat share checks the meta permissions under the share lock of
+        the project and applies them later. A write of them waits for that
+        lock, so it cannot change them in between. It takes the lock before
+        the project row, as a share does."""
+        metadata = self._meta_perms()
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._update(
+                metadata,
+                {"data_type": XFORM_META_PERMS, "data_value": DEFAULT_META_PERMS},
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        share_lock = project_shares_lock(queries, self.xform.project_id)
+        self.assertIsNotNone(share_lock, "The share lock is not taken.")
+        project_lock = next(
+            index
+            for index, query in enumerate(queries.captured_queries)
+            if 'FROM "logger_project"' in query["sql"] and "FOR UPDATE" in query["sql"]
+        )
+        self.assertLess(share_lock, project_lock)
 
     def test_a_slot_role_held_only_through_a_team_is_challenged(self):
         """Applying meta permissions writes a direct grant, which stays after

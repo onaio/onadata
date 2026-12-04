@@ -22,6 +22,7 @@ from onadata.libs.serializers.metadata_serializer import (
     MetaDataSerializer,
 )
 from onadata.libs import filters
+from onadata.libs.models.share_project import lock_project_shares
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
@@ -117,13 +118,19 @@ def _lock_parent(content_object, *data_types):
 
     Such writes then run one at a time, from the gate decision to the end of
     the write. Each one sees the rows that the one before it left. Only a
-    gate reads those rows, so a deployment that gates nothing takes no lock."""
+    gate reads those rows, so a deployment that gates nothing takes no lock.
+
+    A write of meta permissions takes the share lock of the project first. A
+    repeat share checks them under that lock and then applies them, so they
+    cannot change in between."""
     if (
         content_object is not None
         and FIRST_ROW_TYPES.intersection(data_types)
         and gated_actions()
     ):
         if isinstance(content_object, XForm):
+            if XFORM_META_PERMS in data_types:
+                lock_project_shares(content_object.project_id)
             lock_projects(content_object.project_id)
         lock_row(type(content_object), content_object.pk)
 
