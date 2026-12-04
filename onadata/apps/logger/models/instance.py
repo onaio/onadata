@@ -1130,7 +1130,9 @@ def create_or_update_entity(sender, instance, created=False, **kwargs):
     else:
         if not created:
             is_review_approved = SubmissionReview.objects.filter(
-                instance_id=instance.id, status=SubmissionReview.APPROVED
+                instance_id=instance.id,
+                status=SubmissionReview.APPROVED,
+                deleted_at__isnull=True,
             ).exists()
             should_create_or_update = is_review_approved
 

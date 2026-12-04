@@ -31,7 +31,7 @@ def create_or_update_entity(sender, instance, created=False, **kwargs):
 
     submission_instance = instance.instance
 
-    if instance.status == SubmissionReview.APPROVED:
+    if instance.status == SubmissionReview.APPROVED and instance.deleted_at is None:
         module.create_or_update_entity_from_instance(submission_instance)
 
 
