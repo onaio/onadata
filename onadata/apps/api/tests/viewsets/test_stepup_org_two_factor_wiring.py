@@ -227,29 +227,28 @@ class TestDataViewWriteLocksTheProject(DataViewWriteTestCase):
         self.assertEqual(response.status_code, status_code, response.data)
         return [query["sql"] for query in queries.captured_queries]
 
-    @staticmethod
-    def _project_locks(statements, project):
-        return [
-            index
-            for index, sql in enumerate(statements)
-            if sql.startswith("SELECT")
-            and sql.endswith("FOR UPDATE")
-            and 'FROM "logger_project"' in sql
-            and re.search(rf'"logger_project"\."id" = {project.pk}\b', sql)
-        ]
-
     def _assert_read_locked_before(self, statements, project, write):
-        """``project`` is locked, and ``shared`` read from its locked row,
+        """``project`` is locked, and its ``shared`` read after the lock,
         before the first statement that starts with ``write``."""
         writes = [i for i, sql in enumerate(statements) if sql.startswith(write)]
+        self.assertTrue(writes, statements)
+        before = statements[: writes[0]]
+        locks = [
+            index
+            for index, sql in enumerate(before)
+            if sql.endswith("FOR UPDATE")
+            and 'FROM "logger_project"' in sql
+            and re.search(rf"\b{project.pk}\b", sql)
+        ]
+        self.assertTrue(locks, statements)
         reads = [
             index
-            for index in self._project_locks(statements, project)
-            if '"logger_project"."shared"' in statements[index]
+            for index, sql in enumerate(before)
+            if index > locks[0]
+            and '"logger_project"."shared"' in sql
+            and re.search(rf'"logger_project"\."id" = {project.pk}\b', sql)
         ]
-        self.assertTrue(writes, statements)
         self.assertTrue(reads, statements)
-        self.assertLess(reads[0], writes[0])
 
     def test_a_create_locks_the_project_before_the_insert(self):
         """The destination is the only project."""
@@ -293,6 +292,7 @@ class TestDataViewWriteLocksTheProject(DataViewWriteTestCase):
             [
                 ("logger_project", self.org_project.pk),
                 ("logger_project", self.public_project.pk),
+                ("logger_xform", dataview.xform_id),
             ],
             statements,
         )

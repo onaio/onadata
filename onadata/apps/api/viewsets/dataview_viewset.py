@@ -98,19 +98,6 @@ def _dataview_owners(dataview, validated_data):
     )
 
 
-def _with_locked_project(dataview, validated_data):
-    """``validated_data`` with the project that the dataview is in once the
-    write is applied, read again from its locked row where the deployment
-    gates any action. Call it in a transaction.
-
-    A concurrent project update can make that project public. The lock makes
-    the two writes run one at a time, so the gate sees the current value."""
-    project = validated_data.get("project", getattr(dataview, "project", None))
-    if project is None:
-        return validated_data
-    return {**validated_data, "project": locked_for_gates(project)}
-
-
 def _publishes_data(dataview, validated_data):
     """Whether the write publishes rows of a form whose data is not public.
 
@@ -214,7 +201,6 @@ class DataViewViewSet(
         return context
 
     def _publish_refusal(self, request, dataview, validated_data):
-        validated_data = _with_locked_project(dataview, validated_data)
         if _publishes_data(dataview, validated_data):
             return self.check_step_up(
                 request,
