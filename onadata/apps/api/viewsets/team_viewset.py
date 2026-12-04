@@ -118,6 +118,22 @@ def _share_owners(team, project, role_name, grants_new_admin):
         yield from form_owners(xform)
 
 
+def _owned_organizations(team):
+    """The organisations whose owners the members of ``team`` are.
+
+    Ownership follows the group name alone. ``Team.save`` keeps the name of a
+    team moved to an organisation whose username starts that name. So a moved
+    Owners team can make its members owners of the organisation it left."""
+    username, _sep, name = team.name.rpartition("#")
+    if name != Team.OWNER_TEAM_NAME:
+        return []
+    return list(
+        OrganizationProfile.objects.filter(user__username=username).values_list(
+            "user_id", flat=True
+        )
+    )
+
+
 def _renames_or_moves(team, validated_data) -> bool:
     """Whether the update changes the stored name of ``team``."""
     return _stored_name(team, validated_data) != team.name
@@ -167,9 +183,10 @@ class TeamViewSet(
             return None
         if team.user_set.filter(pk=user.pk).exists():
             return None
+        owned = _owned_organizations(team) if is_gated(GATE_GRANT_ORG_ADMIN) else []
         gated = changed_gated_actions(
             (
-                (GATE_GRANT_ORG_ADMIN, lambda: is_organization_owners_team(team)),
+                (GATE_GRANT_ORG_ADMIN, bool(owned)),
                 (GATE_SHARE_TEAM_ADMIN, lambda: team_reaches_admin_role(team)),
             )
         )
@@ -179,7 +196,7 @@ class TeamViewSet(
             request,
             gated[0],
             owners={
-                GATE_GRANT_ORG_ADMIN: (team.organization_id,),
+                GATE_GRANT_ORG_ADMIN: owned,
                 GATE_SHARE_TEAM_ADMIN: team_owners(team),
             },
             covers=((action, True) for action in gated[1:]),
@@ -194,11 +211,10 @@ class TeamViewSet(
         if not is_gated(GATE_REMOVE_ORG_ADMIN):
             return None
         leaves = user is None or team.user_set.filter(pk=user.pk).exists()
-        if not (leaves and is_organization_owners_team(team)):
+        owned = _owned_organizations(team) if leaves else []
+        if not owned:
             return None
-        return self.check_step_up(
-            request, GATE_REMOVE_ORG_ADMIN, owners=(team.organization_id,)
-        )
+        return self.check_step_up(request, GATE_REMOVE_ORG_ADMIN, owners=owned)
 
     def _share_admin_refusal(self, request, validated_data):
         """Refuse giving a team an owner or manager role without a grant.

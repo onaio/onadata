@@ -550,7 +550,11 @@ only the owners of the things that the change touches. For example, a user
 who joins the Owners team becomes an owner of its organisation, and a manager
 of each project that the team manages. Only the organisation of the team
 counts for ``grant-org-admin``. The organisation of the team and the owners
-of those projects count for ``share-team-admin``. Each requirement that is
+of those projects count for ``share-team-admin``. The name of the team, not
+its organisation, makes its members owners. A team that moves to an
+organisation whose username starts that name keeps the name. Thus, a join or
+a removal counts the organisation that the name gives for
+``grant-org-admin`` and ``remove-org-admin``. Each requirement that is
 not empty also covers ``org-two-factor-policy``, ``remove-org-admin``,
 ``transfer-project``, ``grant-org-admin``, ``share-project-admin``,
 ``share-form-admin``, ``share-team-admin`` and ``invite-project-admin``. The
