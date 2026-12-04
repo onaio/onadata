@@ -91,6 +91,7 @@ from onadata.libs.utils.user_auth import (
 from onadata.libs.utils.xform_utils import (
     set_project_perms_to_xform,
     set_project_perms_to_xform_async,
+    set_project_visibility_to_xform,
 )
 
 DECIMAL_PRECISION = 2
@@ -505,14 +506,19 @@ def publish_project_xform(request, project, check_move=None):
                     xform.save(update_fields=["user", "project"])
             except IntegrityError as e:
                 raise exceptions.ParseError(_(msg)) from e
+            # Under the locks, so an unpublish cannot come between the gate
+            # and this change.
+            set_project_visibility_to_xform(xform, project)
         # First assign permissions to the person who uploaded the form
         OwnerRole.add(request.user, xform)
         try:
             # Next run async task to apply all other perms
-            set_project_perms_to_xform_async.delay(xform.pk, project.pk)
+            set_project_perms_to_xform_async.delay(
+                xform.pk, project.pk, set_visibility=False
+            )
         except OperationalError:
             # Apply permissions synchrounously
-            set_project_perms_to_xform(xform, project)
+            set_project_perms_to_xform(xform, project, set_visibility=False)
     else:
         xform = publish_form(set_form)
 
