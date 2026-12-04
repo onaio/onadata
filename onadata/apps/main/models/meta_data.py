@@ -25,7 +25,7 @@ from django.utils import timezone
 
 import requests
 
-from onadata.apps.logger.models import EntityList, XForm
+from onadata.apps.logger.models import EntityList, Project, XForm
 from onadata.apps.logger.models.data_view import DataView
 from onadata.libs.utils.cache_tools import (
     ENKETO_PREVIEW_URL_CACHE,
@@ -662,13 +662,13 @@ def update_attached_object(sender, instance=None, created=False, **kwargs):
     """
     Save the content_object attached to a MetaData instance.
 
-    A form is saved with its ``date_modified`` only. The copy attached to the
-    row can be older than a concurrent change, such as an unpublish, and a
-    full save would write its old values back.
+    A form or project is saved with its ``date_modified`` only. The copy
+    attached to the row can be older than a concurrent change, such as an
+    unpublish, and a full save would write its old values back.
     """
     if instance:
         content_object = instance.content_object
-        if isinstance(content_object, XForm):
+        if isinstance(content_object, (XForm, Project)):
             content_object.save(update_fields=["date_modified"])
         else:
             content_object.save()
