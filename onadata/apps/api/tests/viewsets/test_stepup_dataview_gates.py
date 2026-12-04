@@ -7,6 +7,8 @@ in a public project.
 import os
 
 from django.conf import settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
@@ -15,7 +17,7 @@ from onadata.apps.api.viewsets.dataview_viewset import DataViewViewSet
 from onadata.apps.logger.models import DataView, Project, XForm
 from onadata.libs.permissions import ManagerRole
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA
-from onadata.libs.test_utils.stepup import gating
+from onadata.libs.test_utils.stepup import gating, project_and_form_locks
 
 COLUMNS = '["name", "age"]'
 
@@ -185,3 +187,59 @@ class TestPublishDataViewGate(GateTestCase):
         dataview.refresh_from_db()
         self.assertEqual(dataview.name, "renamed")
         self.assertEqual(dataview.columns, ["name"])
+
+    @staticmethod
+    def _first_index(queries, *fragments):
+        return next(
+            index
+            for index, query in enumerate(queries.captured_queries)
+            if all(fragment in query["sql"] for fragment in fragments)
+        )
+
+    def test_a_create_locks_the_project_and_the_form_before_the_insert(self):
+        """The gate reads the visibility of the destination project and the
+        source form. The create locks both rows, project first, and holds them
+        through the insert, so an unpublish cannot come between."""
+        with CaptureQueriesContext(connection) as queries:
+            response = self._create(self.private_project)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [
+                ("logger_project", self.private_project.pk),
+                ("logger_xform", self.xform.pk),
+            ],
+        )
+        self.assertLess(
+            self._first_index(queries, 'FROM "logger_xform"', "FOR UPDATE"),
+            self._first_index(queries, 'INSERT INTO "logger_dataview"'),
+        )
+
+    def test_an_update_locks_the_projects_and_the_form_before_the_dataview(self):
+        """A move reads the destination project, which the request names, and
+        the source form. The update locks the projects, then the form, then
+        the dataview, as a form save writes the form and then its project."""
+        dataview = self._dataview(self.private_project)
+        self.assertLess(self.private_project.pk, self.public_project.pk)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._patch(
+                dataview,
+                {"project": self._url("projects", self.public_project.pk)},
+                self._with_grant(self._grant()),
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            project_and_form_locks(queries),
+            [
+                ("logger_project", self.private_project.pk),
+                ("logger_project", self.public_project.pk),
+                ("logger_xform", self.xform.pk),
+            ],
+        )
+        self.assertLess(
+            self._first_index(queries, 'FROM "logger_xform"', "FOR UPDATE"),
+            self._first_index(queries, 'FROM "logger_dataview"', "FOR UPDATE"),
+        )

@@ -19,11 +19,11 @@ from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
     OrgWiringTestCase,
     _url,
 )
+from onadata.apps.api.viewsets import dataview_viewset
 from onadata.apps.api.viewsets.dataview_viewset import DataViewViewSet
 from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
 from onadata.apps.logger.models import DataView, MergedXForm, Project
 from onadata.libs.serializers.merged_xform_serializer import MergedXFormSerializer
-from onadata.libs.stepup import drf
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, gated_actions
 from onadata.libs.test_utils.stepup import gating, project_and_form_locks
 from onadata.libs.utils.user_auth import get_user_default_project
@@ -127,7 +127,7 @@ class TestDataViewMovedConcurrently(DataViewWriteTestCase):
     def test_a_dataview_moved_before_its_lock_answers_conflict(self):
         """The move is simulated after the project lock and before the
         dataview lock. No lock is taken on the new project."""
-        lock_projects = drf.lock_projects
+        lock_projects = dataview_viewset.lock_projects
 
         def move_then_lock(*pks):
             lock_projects(*pks)
@@ -136,7 +136,7 @@ class TestDataViewMovedConcurrently(DataViewWriteTestCase):
             )
 
         with patch.object(
-            drf, "lock_projects", side_effect=move_then_lock
+            dataview_viewset, "lock_projects", side_effect=move_then_lock
         ) as locked, CaptureQueriesContext(connection) as queries:
             response = self._rename()
 

@@ -68,18 +68,28 @@ def get_team_members(org_username):
     return members
 
 
-def set_project_perms_to_xform(xform, project):
-    """
-    Apply project permissions to a form, this usually happens when a new form
-    is being published or it is being moved to a new project.
-    """
+def set_project_visibility_to_xform(xform, project):
+    """Make a form that is not shared as public as ``project``."""
     # allows us to still use xform.shared and xform.shared_data as before
     # only switch if xform.shared is False
     xform_is_shared = xform.shared or xform.shared_data
     if not xform_is_shared and project.shared != xform.shared:
         xform.shared = project.shared
         xform.shared_data = project.shared
-        xform.save()
+        xform.save(update_fields=["shared", "shared_data"])
+
+
+def set_project_perms_to_xform(xform, project, set_visibility=True):
+    """
+    Apply project permissions to a form, this usually happens when a new form
+    is being published or it is being moved to a new project.
+
+    A move sets the visibility under its own locks and passes
+    ``set_visibility=False``. Done later, the change could undo an unpublish
+    that committed in between.
+    """
+    if set_visibility:
+        set_project_visibility_to_xform(xform, project)
 
     # clear existing permissions
     for perm in get_object_users_with_permissions(xform, with_group_users=True):
@@ -235,7 +245,7 @@ def roles_under_meta_perms(values, role_name):
 
 # pylint: disable=invalid-name
 @app.task(bind=True, max_retries=3)
-def set_project_perms_to_xform_async(self, xform_id, project_id):
+def set_project_perms_to_xform_async(self, xform_id, project_id, set_visibility=True):
     """
     Apply project permissions for ``project_id`` to a form ``xform_id`` task.
     """
@@ -258,13 +268,13 @@ def set_project_perms_to_xform_async(self, xform_id, project_id):
                 report_exception(msg, e, sys.exc_info())
             self.retry(countdown=60 * self.request.retries, exc=e)
         else:
-            set_project_perms_to_xform(xform, project)
+            set_project_perms_to_xform(xform, project, set_visibility)
 
             update_role_by_meta_xform_perms(xform)
 
             # Set MergedXForm permissions if XForm is also a MergedXForm
             if hasattr(xform, "mergedxform"):
-                set_project_perms_to_xform(xform.mergedxform, project)
+                set_project_perms_to_xform(xform.mergedxform, project, set_visibility)
 
     try:
         if getattr(settings, "SLAVE_DATABASES", []):

@@ -43,6 +43,7 @@ from onadata.apps.api.models.organization_profile import (
 from onadata.apps.api.models.team import Team
 from onadata.apps.logger.models import DataView, EntityList, Instance, Project, XForm
 from onadata.apps.main.forms import QuickConverter
+from onadata.apps.main.models.meta_data import LINKED_DATASET_MODELS, linked_dataset_tag
 from onadata.apps.viewer.models.parsed_instance import datetime_from_str
 from onadata.libs.baseviewset import DefaultBaseViewset
 from onadata.libs.exceptions import NoRecordsPermission
@@ -90,6 +91,7 @@ from onadata.libs.utils.user_auth import (
 from onadata.libs.utils.xform_utils import (
     set_project_perms_to_xform,
     set_project_perms_to_xform_async,
+    set_project_visibility_to_xform,
 )
 
 DECIMAL_PRECISION = 2
@@ -504,14 +506,19 @@ def publish_project_xform(request, project, check_move=None):
                     xform.save(update_fields=["user", "project"])
             except IntegrityError as e:
                 raise exceptions.ParseError(_(msg)) from e
+            # Under the locks, so an unpublish cannot come between the gate
+            # and this change.
+            set_project_visibility_to_xform(xform, project)
         # First assign permissions to the person who uploaded the form
         OwnerRole.add(request.user, xform)
         try:
             # Next run async task to apply all other perms
-            set_project_perms_to_xform_async.delay(xform.pk, project.pk)
+            set_project_perms_to_xform_async.delay(
+                xform.pk, project.pk, set_visibility=False
+            )
         except OperationalError:
             # Apply permissions synchrounously
-            set_project_perms_to_xform(xform, project)
+            set_project_perms_to_xform(xform, project, set_visibility=False)
     else:
         xform = publish_form(set_form)
 
@@ -616,13 +623,7 @@ def get_media_file_response(metadata, request=None):
 
         Looks for 'dataview 123 fruits.csv' or 'xform 345 fruits.csv'.
         """
-        model = None
-        if value.startswith("dataview"):
-            model = DataView
-        elif value.startswith("xform"):
-            model = XForm
-        elif value.startswith("entity_list"):
-            model = EntityList
+        model = LINKED_DATASET_MODELS.get(linked_dataset_tag(value))
 
         if model:
             parts = value.split()

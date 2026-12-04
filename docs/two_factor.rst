@@ -374,9 +374,9 @@ Audience                       Action
                                ``/api/v1/metadata`` that turns on the
                                ``public_link`` of a form; a new or changed
                                ``media`` row on ``/api/v1/metadata`` that links to
-                               a form or dataview, because a user who can read
-                               the media of the form can download the linked
-                               data; a new dataview in a
+                               a form, dataview or entity list, because a user
+                               who can read the media of the form can download
+                               the linked data; a new dataview in a
                                public project, or a change to the project, columns or
                                query of a dataview there, over a form whose data
                                is not public; a new merged dataset in a public

@@ -14,6 +14,7 @@ from django.db import connection
 from django.shortcuts import get_object_or_404
 from django.test.utils import CaptureQueriesContext, override_settings
 
+from kombu.exceptions import OperationalError
 from oidc.stepup_grants import spend_grant
 
 from onadata.apps.api.tools import add_user_to_organization
@@ -36,6 +37,7 @@ from onadata.libs.test_utils.stepup import (
     gating,
     project_and_form_locks,
 )
+from onadata.libs.utils.xform_utils import set_project_perms_to_xform_async
 
 ONE_GATED_CHANGE = "one_gated_change_per_request"
 
@@ -160,6 +162,25 @@ class TestTransferProjectGate(GateTestCase):
         self.assert_unspent(grant)
         self.assertEqual(self._owner(), self.user)
         self.assertFalse(OwnerRole.user_has_role(self.org_user, self.project))
+
+    def test_a_renaming_transfer_does_not_clash_on_the_old_name(self):
+        """The new account has a project under the old name only. The
+        transfer writes the new owner and the new name in one save, so the
+        old name never lands there."""
+        Project.objects.create(
+            name="demo", organization=self.org_user, created_by=self.user
+        )
+        self.assertEqual(self.project.name, "demo")
+        grant = self._grant()
+
+        response = self._patch(
+            {"owner": self.org_url, "name": "renamed"}, self._with_grant(grant)
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._owner(), self.org_user)
+        self.assertEqual(self.project.name, "renamed")
+        self.assert_spent(grant)
 
     def test_a_transfer_without_permission_hides_the_names_there(self):
         """A caller who cannot add projects to an account gets the permission
@@ -489,6 +510,49 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self._reload()
         self.assertEqual(self.xform.project, self.public_project)
+
+    def test_the_move_itself_makes_the_form_public(self):
+        """The visibility changes under the move's locks, not in the queued
+        permission task."""
+        with patch("onadata.apps.api.tools.set_project_perms_to_xform_async") as task:
+            response = self._move(self.public_project, self._with_grant(self._grant()))
+
+        self.assertEqual(response.status_code, 201, response.data)
+        task.delay.assert_called_once()
+        self._reload()
+        self.assertTrue(self.xform.shared)
+        self.assertTrue(self.xform.shared_data)
+
+    def test_the_queued_task_keeps_a_later_unpublish(self):
+        """A public form moves without a grant. An unpublish that commits
+        before the queued task runs stays: the task does not publish the form
+        again."""
+        XForm.objects.filter(pk=self.xform.pk).update(shared=True, shared_data=True)
+        with patch("onadata.apps.api.tools.set_project_perms_to_xform_async") as task:
+            response = self._move(self.public_project)
+        self.assertEqual(response.status_code, 201, response.data)
+        XForm.objects.filter(pk=self.xform.pk).update(shared=False, shared_data=False)
+
+        args, kwargs = task.delay.call_args
+        set_project_perms_to_xform_async(*args, **kwargs)
+
+        self._reload()
+        self.assertEqual(self.xform.project, self.public_project)
+        self.assertFalse(self.xform.shared)
+        self.assertFalse(self.xform.shared_data)
+
+    def test_the_synchronous_fallback_leaves_visibility_alone(self):
+        """Without a broker the permissions apply in the request, after the
+        move's locks are gone, so they skip the visibility too."""
+        with patch(
+            "onadata.apps.api.tools.set_project_perms_to_xform_async.delay",
+            side_effect=OperationalError,
+        ), patch("onadata.apps.api.tools.set_project_perms_to_xform") as fallback:
+            response = self._move(self.public_project, self._with_grant(self._grant()))
+
+        self.assertEqual(response.status_code, 201, response.data)
+        fallback.assert_called_once()
+        self.assertEqual(fallback.call_args.kwargs, {"set_visibility": False})
 
     def test_an_invalid_move_keeps_the_grant(self):
         """The id_string check comes first, so a clash does not spend it."""

@@ -19,7 +19,7 @@ from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import 
 )
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.metadata_viewset import MetaDataViewSet
-from onadata.apps.logger.models import DataView, XForm
+from onadata.apps.logger.models import DataView, EntityList, Project, XForm
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import (
     EditorMinorRole,
@@ -41,6 +41,7 @@ from onadata.libs.test_utils.stepup import (
     EDITOR_STAYS_BELOW_ADMIN,
     gating,
     project_and_form_locks,
+    project_shares_lock,
 )
 from onadata.libs.utils.common_tags import TEXTIT, XFORM_META_PERMS
 
@@ -202,6 +203,78 @@ class TestMetaPermsGate(MetaDataGateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
         self.assert_spent(grant)
+
+    def _first_and_later_rows(self, first_value, later_value):
+        """Two meta permissions rows of the form. The write of either applies
+        the first in primary key order."""
+        first = self._meta_perms()
+        MetaData.objects.filter(pk=first.pk).update(data_value=first_value)
+        later = MetaData.objects.create(
+            content_object=self.xform,
+            data_type=XFORM_META_PERMS,
+            data_value=later_value,
+        )
+        self.assertLess(first.pk, later.pk)
+        self.assertEqual(self._meta_perms().data_value, first_value)
+        return later
+
+    def test_writing_a_later_row_that_reapplies_an_admin_first_row_is_challenged(
+        self,
+    ):
+        """The gate checks the row that the write applies, not the row it
+        edits."""
+        later = self._first_and_later_rows(
+            EDITOR_BECOMES_MANAGER, EDITOR_STAYS_BELOW_ADMIN
+        )
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
+
+        response = self._update(
+            later,
+            {"data_type": XFORM_META_PERMS, "data_value": EDITOR_STAYS_BELOW_ADMIN},
+        )
+
+        self.assert_challenged(response)
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
+
+    def test_a_grant_lets_the_later_row_reapply_the_first(self):
+        """With a grant the write goes through and applies the first row."""
+        later = self._first_and_later_rows(
+            EDITOR_BECOMES_MANAGER, EDITOR_STAYS_BELOW_ADMIN
+        )
+        grant = self._grant()
+
+        response = self._update(
+            later,
+            {"data_type": XFORM_META_PERMS, "data_value": EDITOR_STAYS_BELOW_ADMIN},
+            self._with_grant(grant),
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
+        self.assert_spent(grant)
+
+    def test_a_write_takes_the_share_lock_before_the_project(self):
+        """A repeat share checks the meta permissions under the share lock of
+        the project and applies them later. A write of them waits for that
+        lock, so it cannot change them in between. It takes the lock before
+        the project row, as a share does."""
+        metadata = self._meta_perms()
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._update(
+                metadata,
+                {"data_type": XFORM_META_PERMS, "data_value": DEFAULT_META_PERMS},
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        share_lock = project_shares_lock(queries, self.xform.project_id)
+        self.assertIsNotNone(share_lock, "The share lock is not taken.")
+        project_lock = next(
+            index
+            for index, query in enumerate(queries.captured_queries)
+            if 'FROM "logger_project"' in query["sql"] and "FOR UPDATE" in query["sql"]
+        )
+        self.assertLess(share_lock, project_lock)
 
     def test_a_slot_role_held_only_through_a_team_is_challenged(self):
         """Applying meta permissions writes a direct grant, which stays after
@@ -396,6 +469,52 @@ class TestLinkedDatasetGate(MetaDataGateTestCase):
         response = self._update(row, {"data_value": self.link}, method="patch")
 
         self.assert_challenged(response)
+        row.refresh_from_db()
+        self.assertEqual(row.data_value, self.media_url)
+
+    def _entity_list(self, project):
+        return EntityList.objects.create(name="trees", project=project)
+
+    def test_linking_an_entity_list_is_challenged(self):
+        """The media download serves an entity list link as well."""
+        link = f"entity_list {self._entity_list(self.project).pk} trees"
+
+        response = self._create("media", link)
+
+        self.assert_challenged(response)
+        self.assertNotIn(link, self._media_values())
+
+    def test_turning_a_url_row_into_an_entity_list_link_is_challenged(self):
+        """A PATCH without the type is validated and gated as a media row."""
+        MetaData.media_add_uri(self.xform, self.media_url)
+        row = MetaData.objects.get(data_type="media", data_value=self.media_url)
+        link = f"entity_list {self._entity_list(self.project).pk} trees"
+
+        response = self._update(row, {"data_value": link}, method="patch")
+
+        self.assert_challenged(response)
+        row.refresh_from_db()
+        self.assertEqual(row.data_value, self.media_url)
+
+    def test_a_patch_cannot_link_data_the_user_cannot_manage(self):
+        """Without the type, the link target is still checked. The grant makes
+        sure that the check, not the gate, refuses it."""
+        alice = self._user("alice")
+        alices_project = Project.objects.create(
+            name="alice's", organization=alice, created_by=alice
+        )
+        self.assertFalse(ManagerRole.user_has_role(self.user, alices_project))
+        MetaData.media_add_uri(self.xform, self.media_url)
+        row = MetaData.objects.get(data_type="media", data_value=self.media_url)
+        link = f"entity_list {self._entity_list(alices_project).pk} trees"
+        grant = self._grant()
+
+        response = self._update(
+            row, {"data_value": link}, self._with_grant(grant), method="patch"
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assert_unspent(grant)
         row.refresh_from_db()
         self.assertEqual(row.data_value, self.media_url)
 

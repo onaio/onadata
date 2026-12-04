@@ -12,14 +12,17 @@ from rest_framework.response import Response
 from onadata.apps.api.permissions import MetaDataObjectPermissions
 from onadata.apps.api.tools import get_media_file_response
 from onadata.apps.logger.models import XForm
-from onadata.apps.main.models.meta_data import MetaData, type_for_form
+from onadata.apps.main.models.meta_data import (
+    MetaData,
+    linked_dataset_tag,
+    type_for_form,
+)
 from onadata.libs.serializers.metadata_serializer import (
-    DATAVIEW_TAG,
     MEDIA_TYPE,
-    XFORM_TAG,
     MetaDataSerializer,
 )
 from onadata.libs import filters
+from onadata.libs.models.share_project import lock_project_shares
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
@@ -49,7 +52,7 @@ PUBLIC_LINK = "public_link"
 
 #: A reader of these types takes the first of a form's rows. A write of one
 #: reads the other rows of the form, so it locks the form first.
-FIRST_ROW_TYPES = frozenset({PUBLIC_LINK, TEXTIT})
+FIRST_ROW_TYPES = frozenset({PUBLIC_LINK, TEXTIT, XFORM_META_PERMS})
 
 
 def _meta_perms_slots(value):
@@ -75,19 +78,16 @@ def _introduces_admin_meta_perms(content_object, data_value):
 
 
 def _linked_dataset(data_type, data_value):
-    """``(tag, pk)`` of the form or data view whose data a row holding
-    ``data_type`` and ``data_value`` serves, or None.
+    """``(tag, pk)`` of the form, data view or entity list whose data a row
+    holding ``data_type`` and ``data_value`` serves, or None.
 
     Reads the value as the media download does. Anyone who can read the host
     form's media can download that data, so a link publishes it."""
-    if data_type != MEDIA_TYPE or not isinstance(data_value, str):
+    if data_type != MEDIA_TYPE:
         return None
-    parts = data_value.split()
-    tag = next(
-        (tag for tag in (DATAVIEW_TAG, XFORM_TAG) if data_value.startswith(tag)),
-        None,
-    )
-    if tag is None or len(parts) < 2:
+    tag = linked_dataset_tag(data_value)
+    parts = data_value.split() if tag else []
+    if len(parts) < 2:
         return None
     return tag, parts[1]
 
@@ -129,13 +129,19 @@ def _lock_parent(content_object, *data_types):
 
     Such writes then run one at a time, from the gate decision to the end of
     the write. Each one sees the rows that the one before it left. Only a
-    gate reads those rows, so a deployment that gates nothing takes no lock."""
+    gate reads those rows, so a deployment that gates nothing takes no lock.
+
+    A write of meta permissions takes the share lock of the project first. A
+    repeat share checks them under that lock and then applies them, so they
+    cannot change in between."""
     if (
         content_object is not None
         and FIRST_ROW_TYPES.intersection(data_types)
         and gated_actions()
     ):
         if isinstance(content_object, XForm):
+            if XFORM_META_PERMS in data_types:
+                lock_project_shares(content_object.project_id)
             lock_projects(content_object.project_id)
         lock_row(type(content_object), content_object.pk)
 
@@ -154,6 +160,17 @@ def _first_row_after(row, of_type, data_type=None, data_value=None):
     )
     rows = {**others, **({row.pk: data_value} if data_type == of_type else {})}
     return rows[min(rows)] if rows else None
+
+
+def _change_appoints_admins(row, data_type, data_value):
+    """Whether a change to ``row`` makes the meta permissions that the write
+    applies to its form appoint owners or managers.
+
+    The write applies the first row of the form, which need not be ``row``."""
+    if data_type != XFORM_META_PERMS or row.content_object is None:
+        return False
+    applied = _first_row_after(row, XFORM_META_PERMS, data_type, data_value)
+    return _introduces_admin_meta_perms(row.content_object, applied)
 
 
 def _change_turns_on_public_link(row, data_type=None, data_value=None):
@@ -181,17 +198,10 @@ def _change_redirects_textit(row, data_type=None, data_value=None):
     return after is not None and after != MetaData.textit(row.content_object)
 
 
-def _write_changes(
-    content_object, data_type, data_value, publishes_data, redirects_textit
-):
-    """The ``(action, changed)`` pairs of a write of ``data_value`` as
-    ``data_type`` on ``content_object``."""
+def _write_changes(appoints, publishes_data, redirects_textit):
+    """The ``(action, changed)`` pairs of a metadata write."""
     return (
-        (
-            GATE_SHARE_FORM_ADMIN,
-            lambda: data_type == XFORM_META_PERMS
-            and _introduces_admin_meta_perms(content_object, data_value),
-        ),
+        (GATE_SHARE_FORM_ADMIN, appoints),
         (GATE_PUBLISH_DATA, publishes_data),
         (GATE_CHANGE_WEBHOOK, redirects_textit),
     )
@@ -230,9 +240,8 @@ class MetaDataViewSet(
             return self.gated_change_refusal(
                 request,
                 _write_changes(
-                    content_object,
-                    data_type,
-                    data_value,
+                    lambda: data_type == XFORM_META_PERMS
+                    and _introduces_admin_meta_perms(content_object, data_value),
                     lambda: _linked_dataset(data_type, data_value) is not None
                     or (
                         data_type == PUBLIC_LINK
@@ -258,9 +267,7 @@ class MetaDataViewSet(
             return self.gated_change_refusal(
                 request,
                 _write_changes(
-                    instance.content_object,
-                    data_type,
-                    data_value,
+                    lambda: _change_appoints_admins(instance, data_type, data_value),
                     lambda: _change_links_dataset(instance, data_type, data_value)
                     or _change_turns_on_public_link(instance, data_type, data_value),
                     lambda: _change_redirects_textit(instance, data_type, data_value),
