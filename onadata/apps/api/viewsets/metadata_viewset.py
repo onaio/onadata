@@ -99,7 +99,7 @@ def _write_owners(content_object, data_type, data_value):
     linked = _linked_dataset(data_type, data_value)
     if linked is not None:
         tag, pk = linked
-        yield from linked_dataset_owners(pk, dataview=tag == DATAVIEW_TAG)
+        yield from linked_dataset_owners(tag, pk)
 
 
 def _change_links_dataset(row, data_type, data_value):

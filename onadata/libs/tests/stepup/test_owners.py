@@ -9,6 +9,7 @@ from onadata.apps.api.models import Team
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.logger.models import (
     DataView,
+    EntityList,
     Instance,
     MergedXForm,
     Project,
@@ -181,22 +182,33 @@ class TestLinkedDatasetOwners(TestBase):
 
     def test_a_linked_form_counts_its_owners(self):
         """The form's owner and its project's owner count."""
-        self.assertEqual(set(linked_dataset_owners(str(self.xform.pk))), self.owners)
+        self.assertEqual(
+            set(linked_dataset_owners("xform", str(self.xform.pk))), self.owners
+        )
 
     def test_a_linked_data_view_counts_its_form_and_project(self):
         """A data view counts its project's owner and its form's owners."""
         self.assertEqual(
-            set(linked_dataset_owners(str(self.dataview.pk), dataview=True)),
+            set(linked_dataset_owners("dataview", str(self.dataview.pk))),
             self.owners,
+        )
+
+    def test_a_linked_entity_list_counts_its_project(self):
+        """An entity list counts its project's owner, not a form that shares
+        its primary key."""
+        entity_list = EntityList.objects.create(name="trees", project=self.project)
+        self.assertEqual(
+            set(linked_dataset_owners("entity_list", str(entity_list.pk))),
+            {self.project.organization_id},
         )
 
     def test_a_key_with_a_sign_counts_its_owners(self):
         """The media download reads the key with ``int()``, which takes a
         sign."""
-        for pk, dataview in ((self.xform.pk, False), (self.dataview.pk, True)):
-            with self.subTest(dataview=dataview):
+        for tag, pk in (("xform", self.xform.pk), ("dataview", self.dataview.pk)):
+            with self.subTest(tag=tag):
                 self.assertEqual(
-                    set(linked_dataset_owners(f"+{pk}", dataview=dataview)),
+                    set(linked_dataset_owners(tag, f"+{pk}")),
                     self.owners,
                 )
 
@@ -207,8 +219,8 @@ class TestLinkedDatasetOwners(TestBase):
         self.assertFalse(DataView.objects.filter(pk=missing).exists())
         for pk in ("abc", "", str(missing)):
             with self.subTest(pk=pk):
-                self.assertEqual(list(linked_dataset_owners(pk)), [])
-                self.assertEqual(list(linked_dataset_owners(pk, dataview=True)), [])
+                for tag in ("xform", "dataview", "entity_list"):
+                    self.assertEqual(list(linked_dataset_owners(tag, pk)), [])
 
 
 class TestPrivateDataviewOwners(TestBase):

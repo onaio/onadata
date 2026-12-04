@@ -10,6 +10,7 @@ from django.db.models import Q
 
 from onadata.apps.logger.models import (
     DataView,
+    EntityList,
     Instance,
     MergedXForm,
     Project,
@@ -65,9 +66,10 @@ def form_user_ids(xforms):
     return xforms.order_by().values_list("user_id", flat=True).distinct()
 
 
-def linked_dataset_owners(pk, dataview=False):
-    """The accounts owning the form, or the data view, with primary key
-    ``pk`` whose data a linked-dataset media row serves.
+def linked_dataset_owners(tag, pk):
+    """The accounts owning the form, data view or entity list with primary
+    key ``pk`` whose data a linked-dataset media row serves. ``tag`` is the
+    row's link type, as ``linked_dataset_tag`` reads it.
 
     Reads the primary, as the requirement lookup does."""
     # Parse as the metadata serializer and the media download do.
@@ -75,7 +77,17 @@ def linked_dataset_owners(pk, dataview=False):
         pk = int(pk)
     except (TypeError, ValueError):
         return
-    if dataview:
+    if tag == "entity_list":
+        found = (
+            EntityList.objects.using(DEFAULT_DB_ALIAS)
+            .select_related("project")
+            .filter(pk=pk)
+            .first()
+        )
+        if found is not None:
+            yield from project_owners(found.project)
+        return
+    if tag == "dataview":
         found = (
             DataView.objects.using(DEFAULT_DB_ALIAS)
             .select_related("project", "xform__project")
