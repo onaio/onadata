@@ -371,6 +371,25 @@ class TestNoteViewSet(TestBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, [])
 
+    def test_adding_note_to_entity_update_submission(self):
+        """Adding a note to a submission does not re-apply its Entity update"""
+        xform = self._publish_entity_update_form(self.user)
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        self._simulate_existing_entity()
+        note = {"note": "Measured again", "instance": instance.pk}
+        request = self.factory.post("/", data=note, **self.extra)
+
+        response = self.view(request)
+
+        self.assertEqual(response.status_code, 201)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
+        instance.refresh_from_db()
+        self.assertEqual(len(instance.json["_notes"]), 1)
+
     def test_question_level_notes(self):
         field = "transport"
         dataid = self.xform.instances.all()[0].pk
