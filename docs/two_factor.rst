@@ -64,6 +64,8 @@ grant for the first gated audience covers all the gates of the change:
   ``remove-org-admin``;
 - a move of the Owners team to another organisation: ``remove-org-admin``
   and ``share-team-admin``;
+- a share of a project with the Owners team on ``/api/v1/teams/{pk}/share``:
+  ``remove-org-admin`` and ``share-team-admin``;
 - a change to the ``username`` of an organisation on
   ``/api/v1/profiles/{org}``: ``change-username`` and ``remove-org-admin``.
 
@@ -413,7 +415,8 @@ Audience                       Action
                                ``/api/v1/teams/{pk}/members``; a rename, a move to
                                another organisation or the deletion of the Owners
                                team on ``/api/v1/teams/{pk}``; the removal of the
-                               Owners team from a project through
+                               Owners team from a project, or a share that gives
+                               it a role below manager there, through
                                ``/api/v1/teams/{pk}/share``; a change to the
                                ``username`` of an organisation on
                                ``/api/v1/profiles/{org}``; the deletion of the

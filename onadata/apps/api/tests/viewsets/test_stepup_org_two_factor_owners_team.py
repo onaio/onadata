@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """
 Tests that the team gates find the organisation that an Owners team makes
-its members owners of.
+its members owners of, and that a share which takes the Owners team's admin
+role away counts as an owner removal.
 
 Every refusal runs under ``skip_gate``, so the organisation's requirement is
 the only reason for it. Each refusal has a matching test in which the same
 request goes through because the organisation requires nothing.
 """
+
+from guardian.shortcuts import get_perms
 
 from onadata.apps.api.models.organization_profile import (
     get_or_create_organization_owners_team,
@@ -14,10 +17,12 @@ from onadata.apps.api.models.organization_profile import (
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_admin_removal import (
     UNRELATED,
     AdminRemovalTestCase,
+    OwnersTeamProjectRemovalTestCase,
 )
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
+from onadata.libs.permissions import ManagerRole, OwnerRole, ReadOnlyRole
 from onadata.libs.stepup.policy import GATE_GRANT_ORG_ADMIN, GATE_REMOVE_ORG_ADMIN
-from onadata.libs.test_utils.stepup import gating
+from onadata.libs.test_utils.stepup import StepUpGateTestCase, gating
 
 
 class MovedOwnersTeamTestCase(AdminRemovalTestCase):
@@ -89,3 +94,92 @@ class TestLeavingAMovedOwnersTeam(MovedOwnersTeamTestCase):
         self.assertEqual(self._members("delete", "alice").status_code, 201)
         self.assertFalse(self._in_team(self.alice))
         self.assertFalse(self.organization.is_organization_owner(self.alice))
+
+
+class OwnersTeamDemotionTestCase(OwnersTeamProjectRemovalTestCase):
+    """A share replaces the roles that the team holds on the project, so a
+    share with a lesser role takes the Owners team's admin role away."""
+
+    def _share(self, team, role_name, headers=None):
+        view = TeamViewSet.as_view({"post": "share"})
+        request = self.factory.post(
+            "/",
+            data={"project": self.org_project.pk, "role": role_name},
+            format="json",
+            **{**self.extra, **(headers or {})},
+        )
+        return view(request, pk=team.pk)
+
+    def _reads_only(self, team):
+        perms = get_perms(team, self.org_project)
+        return ReadOnlyRole.has_role(perms, self.org_project) and not (
+            ManagerRole.has_role(perms, self.org_project)
+        )
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestOwnersTeamDemotion(OwnersTeamDemotionTestCase):
+    def test_demoting_the_owners_team_is_refused_when_the_org_requires_anything(
+        self,
+    ):
+        """The owners who have a factor keep the project."""
+        self._require(UNRELATED)
+
+        response = self._share(self.owners_team, ReadOnlyRole.name)
+
+        self.assert_enrol_required(response)
+        self.assertEqual(response.data["audience"], GATE_REMOVE_ORG_ADMIN)
+        self.assertTrue(self._owns_the_project(self.owners_team))
+
+    def test_demoting_the_owners_team_goes_through_when_not_required(self):
+        """The same share, once the organisation requires nothing."""
+        self._require([])
+
+        response = self._share(self.owners_team, ReadOnlyRole.name)
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertTrue(self._reads_only(self.owners_team))
+
+    def test_sharing_an_admin_role_again_goes_through(self):
+        """The Owners team keeps an admin role."""
+        self._require(UNRELATED)
+
+        response = self._share(self.owners_team, OwnerRole.name)
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertTrue(self._owns_the_project(self.owners_team))
+
+    def test_demoting_another_team_goes_through(self):
+        """Another team's role does not make anyone an organisation owner."""
+        self._require(UNRELATED)
+
+        response = self._share(self.other_team, ReadOnlyRole.name)
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertTrue(self._reads_only(self.other_team))
+
+
+@gating(GATE_REMOVE_ORG_ADMIN)
+class TestOwnersTeamDemotionWithAFactor(
+    StepUpGateTestCase, OwnersTeamDemotionTestCase
+):
+    """``self.user`` has a factor."""
+
+    audience = GATE_REMOVE_ORG_ADMIN
+
+    def test_demoting_the_owners_team_is_challenged(self):
+        """Without a grant, the Owners team keeps the project."""
+        self.assert_challenged(self._share(self.owners_team, ReadOnlyRole.name))
+        self.assertTrue(self._owns_the_project(self.owners_team))
+
+    def test_a_grant_lets_the_demotion_through(self):
+        """A grant lets the demotion through."""
+        grant = self._grant()
+
+        response = self._share(
+            self.owners_team, ReadOnlyRole.name, self._with_grant(grant)
+        )
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertTrue(self._reads_only(self.owners_team))
+        self.assert_spent(grant)

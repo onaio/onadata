@@ -675,7 +675,7 @@ class TestShareRoutesReadThePrimary(PrimaryReadTestCase):
 
     def test_a_team_share_counts_the_account_a_project_has_moved_to(self):
         """Depends on the read of the project in
-        ``TeamViewSet._share_admin_refusal``. Without it, the forms read
+        ``TeamViewSet._share_refusal``. Without it, the forms read
         through the project also take the old project as theirs."""
         organization = self._create_organization_of_bob()
         team = Team.objects.create(
