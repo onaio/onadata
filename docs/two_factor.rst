@@ -122,6 +122,10 @@ A gated request can also get these answers:
 - **400** for a request that is not valid. The server validates the request
   before it spends the grant, so the grant stays valid. Correct the request
   and send it again with the same grant.
+- **409** with ``"detail"``, from an update of a form or dataview on
+  ``/api/v1/forms/{pk}`` or ``/api/v1/dataviews/{pk}``. Another request moved
+  it to another project while this request ran. The server makes no change
+  and does not spend the grant. Send the request again.
 - **403** from a server-rendered page. These pages cannot run a challenge, so
   they refuse a gated change that has no grant. If ``authorize-oauth-app`` is
   gated, the OAuth pages refuse each user that the gate challenges. These are

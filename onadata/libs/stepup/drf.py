@@ -4,10 +4,11 @@
 from contextlib import contextmanager, nullcontext
 
 from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 
 from multidb.pinning import pin_this_thread, this_thread_is_pinned, unpin_this_thread
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.response import Response
 
 from onadata.apps.logger.models import Project
@@ -117,6 +118,16 @@ def lock_project_shares_for_gates(project_pk):
         lock_project_shares(project_pk)
 
 
+class MovedConcurrently(APIException):
+    """The object moved to another project after the request read it."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = _(
+        "It moved to another project during this request. Send the request again."
+    )
+    default_code = "moved_concurrently"
+
+
 def _enrol_required_body(reason, audiences) -> dict:
     """The 403 body for ``reason``, an ``EnrolRequired``. It names the
     audience refused and, when an organisation's requirement refused it, the
@@ -202,10 +213,19 @@ class RequiresStepUp:
 
     def _locked_after_its_projects(self, request, instance):
         """``instance``, locked after its project and the project that
-        ``request`` moves it to, in the order of ``lock_projects``."""
-        if gated_actions():
-            lock_projects(instance.project_id, self._project_named_in(request))
-        return locked_for_gates(instance)
+        ``request`` moves it to, in the order of ``lock_projects``.
+
+        Raise ``MovedConcurrently`` if a move committed before the lock left
+        it in another project. Locking that project after ``instance`` could
+        deadlock with a request that holds it and waits for ``instance``."""
+        if not gated_actions():
+            return instance
+        projects = {instance.project_id, self._project_named_in(request)}
+        lock_projects(*projects)
+        instance = locked(instance)
+        if instance.project_id not in projects:
+            raise MovedConcurrently()
+        return instance
 
     def gated_create(self, request, refusal_for):
         """DRF's create with a gate between validating and writing.

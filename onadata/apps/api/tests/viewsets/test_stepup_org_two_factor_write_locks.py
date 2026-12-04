@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Tests that a merge reads the project from its locked row.
+Tests that a merge or a dataview write reads the project from its locked row,
+and does not lock a project that a concurrent move gave the dataview.
 
 Every refusal runs under ``skip_gate``, so the organisation's requirement is
 the only reason for it.
@@ -14,14 +15,17 @@ from django.test.utils import CaptureQueriesContext
 
 from onadata.apps.api.tests.viewsets.test_merged_xform_viewset import MD
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_wiring import (
+    DataViewWriteTestCase,
     OrgWiringTestCase,
     _url,
 )
+from onadata.apps.api.viewsets.dataview_viewset import DataViewViewSet
 from onadata.apps.api.viewsets.merged_xform_viewset import MergedXFormViewSet
-from onadata.apps.logger.models import MergedXForm, Project
+from onadata.apps.logger.models import DataView, MergedXForm, Project
 from onadata.libs.serializers.merged_xform_serializer import MergedXFormSerializer
+from onadata.libs.stepup import drf
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, gated_actions
-from onadata.libs.test_utils.stepup import gating
+from onadata.libs.test_utils.stepup import gating, project_and_form_locks
 from onadata.libs.utils.user_auth import get_user_default_project
 
 
@@ -101,3 +105,55 @@ class TestMergeLocksTheProject(OrgWiringTestCase):
         validated.assert_called_once()
         self.assert_enrol_required(response)
         self.assertFalse(MergedXForm.objects.exists())
+
+
+@gating(GATE_PUBLISH_DATA)
+class TestDataViewMovedConcurrently(DataViewWriteTestCase):
+    """A dataview update locks the project that it read first, then the
+    dataview. A move that commits in between leaves the dataview in a project
+    that the update has not locked. Locking that project after the dataview
+    could deadlock with a request that holds it and waits for the dataview."""
+
+    def setUp(self):
+        super().setUp()
+        self.dataview = self._private_dataview()
+        self._require([])
+
+    def _rename(self):
+        view = DataViewViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch("/", data={"name": "renamed"}, **self.extra)
+        return view(request, pk=self.dataview.pk)
+
+    def test_a_dataview_moved_before_its_lock_answers_conflict(self):
+        """The move is simulated after the project lock and before the
+        dataview lock. No lock is taken on the new project."""
+        lock_projects = drf.lock_projects
+
+        def move_then_lock(*pks):
+            lock_projects(*pks)
+            DataView.objects.filter(pk=self.dataview.pk).update(
+                project=self.public_project
+            )
+
+        with patch.object(
+            drf, "lock_projects", side_effect=move_then_lock
+        ) as locked, CaptureQueriesContext(connection) as queries:
+            response = self._rename()
+
+        locked.assert_called_once()
+        self.assertEqual(response.status_code, 409, response.data)
+        self.assertNotIn(
+            ("logger_project", self.public_project.pk),
+            project_and_form_locks(queries),
+        )
+        self.dataview.refresh_from_db()
+        self.assertEqual(self.dataview.name, "existing")
+
+    def test_a_dataview_that_stays_in_its_project_is_renamed(self):
+        """The same rename, with no concurrent move."""
+        response = self._rename()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.dataview.refresh_from_db()
+        self.assertEqual(self.dataview.name, "renamed")
+        self.assertEqual(self.dataview.project, self.org_project)
