@@ -424,7 +424,9 @@ profile gets no challenge.
    state then stays usable. Other callers get ``{"grant": "..."}``,
    or **403** ``step_up_failed`` with a ``reason``. If the cache does not
    store the state or the grant, they get **503** ``step_up_unavailable``
-   with reason ``storage_failed``. Try again later. ``start`` answers **400**
+   with reason ``storage_failed``. If no auth server has a ``STEP_UP``
+   block, they get **503** with reason ``step_up_unavailable``. Try again
+   later. ``start`` answers **400**
    with ``not_gated`` for an audience that is not gated. It answers **400**
    with ``not_federated`` in local mode.
 

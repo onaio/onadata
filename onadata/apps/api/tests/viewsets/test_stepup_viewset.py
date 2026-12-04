@@ -362,6 +362,23 @@ class TestFederatedStepUp(TestCase):
             {"error": "step_up_unavailable", "reason": "storage_failed"},
         )
 
+    def test_a_server_with_no_step_up_block_is_a_503(self):
+        """With no auth server that carries a STEP_UP block, ona-oidc refuses
+        with ``step_up_unavailable``. The server is at fault, so the caller
+        gets 503, as ``start`` gives for the same case."""
+        with patch.object(
+            StepUpViewSet,
+            "complete_step_up",
+            return_value=(None, "step_up_unavailable"),
+        ):
+            response = self._json_callback(SATISFYING)
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.data,
+            {"error": "step_up_unavailable", "reason": "step_up_unavailable"},
+        )
+
     def test_a_token_for_another_user_is_still_a_403(self):
         """Only a storage fault is a 503. A token for another user is a
         refused step-up."""

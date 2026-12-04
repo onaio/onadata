@@ -33,9 +33,11 @@ NOT_FEDERATED = "not_federated"
 INVALID_REQUEST = "invalid_request"
 STEP_UP_FAILED = "step_up_failed"
 
-#: The reason ona-oidc gives when the cache does not store the state or the
-#: grant. The server is at fault, so ``callback`` answers 503, not 403.
+#: Reasons ona-oidc gives when the server is at fault: the cache did not store
+#: the state or the grant, or no auth server carries a STEP_UP block.
+#: ``callback`` answers 503 for these, not 403, as ``start`` does.
 STORAGE_FAILED = "storage_failed"
+SERVER_FAULTS = frozenset({STORAGE_FAILED, STEP_UP_UNAVAILABLE})
 
 
 class StepUpViewSet(StepUpCallbackMixin, ViewSet):
@@ -121,7 +123,7 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
             return self.step_up_popup_callback(request, code, state, auth_server)
 
         grant, reason = self.complete_step_up(request, code, state, auth_server)
-        if grant is None and reason == STORAGE_FAILED:
+        if grant is None and reason in SERVER_FAULTS:
             return Response(
                 {"error": STEP_UP_UNAVAILABLE, "reason": reason},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
