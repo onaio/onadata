@@ -144,11 +144,12 @@ def _locals_at_return(function_name, call):
         if event == "return" and frame.f_code.co_name == function_name:
             frames.append(frame)
 
+    earlier = sys.getprofile()
     sys.setprofile(profile)
     try:
         call()
     finally:
-        sys.setprofile(None)
+        sys.setprofile(earlier)
     return dict(
         SafeExceptionReporterFilter().get_traceback_frame_variables(None, frames[0])
     )
