@@ -94,8 +94,8 @@ class TestProjectUtils(TestBase):
         merged_xf = self._create_merged_dataset()
         set_project_perms_to_xform_async.delay(merged_xf.pk, self.project.pk)
         expected_calls = [
-            call(merged_xf.xform_ptr, self.project),
-            call(merged_xf, self.project),
+            call(merged_xf.xform_ptr, self.project, True),
+            call(merged_xf, self.project, True),
         ]
         mock.assert_has_calls(expected_calls, any_order=True)
 
