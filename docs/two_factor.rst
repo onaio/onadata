@@ -422,7 +422,9 @@ profile gets no challenge.
    opener at ``STEP_UP_POPUP_ORIGIN``. If that setting is not an http or
    https origin, the page answers **500** before it reads the state. The
    state then stays usable. Other callers get ``{"grant": "..."}``,
-   or **403** ``step_up_failed`` with a ``reason``. ``start`` answers **400**
+   or **403** ``step_up_failed`` with a ``reason``. If the cache does not
+   store the state or the grant, they get **503** ``step_up_unavailable``
+   with reason ``storage_failed``. Try again later. ``start`` answers **400**
    with ``not_gated`` for an audience that is not gated. It answers **400**
    with ``not_federated`` in local mode.
 

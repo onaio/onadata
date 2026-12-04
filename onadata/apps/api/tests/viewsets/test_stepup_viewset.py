@@ -336,6 +336,42 @@ class TestFederatedStepUp(TestCase):
         self.assertIsNone(grant)
         self.assertEqual(reason, "state_user_mismatch")
 
+    def _json_callback(self, claims):
+        """The callback of a caller that wants JSON, after the provider
+        answers with ``claims``."""
+        request = APIRequestFactory().get(
+            "/api/v1/stepup/callback", {"code": CALLBACK_CODE, "state": self.state}
+        )
+        force_authenticate(request, user=self.user)
+        with self._provider(claims):
+            return StepUpViewSet.as_view({"get": "callback"})(request)
+
+    def test_a_cache_that_did_not_store_the_grant_is_a_503(self):
+        """A cache outage is a fault of the server, not a refused step-up. The
+        caller gets 503 ``step_up_unavailable`` and can try again later."""
+        with patch(
+            "onadata.apps.api.viewsets.stepup_viewset.issue_grant",
+            side_effect=CacheWriteFailed("the cache did not store the grant"),
+        ) as issue:
+            response = self._json_callback(SATISFYING)
+
+        issue.assert_called_once()
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.data,
+            {"error": "step_up_unavailable", "reason": "storage_failed"},
+        )
+
+    def test_a_token_for_another_user_is_still_a_403(self):
+        """Only a storage fault is a 503. A token for another user is a
+        refused step-up."""
+        response = self._json_callback({**SATISFYING, "email": "eve@example.org"})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.data, {"error": "step_up_failed", "reason": "subject_mismatch"}
+        )
+
     def _popup_callback(self):
         request = APIRequestFactory().get(
             "/api/v1/stepup/callback",

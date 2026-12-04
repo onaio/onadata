@@ -33,6 +33,10 @@ NOT_FEDERATED = "not_federated"
 INVALID_REQUEST = "invalid_request"
 STEP_UP_FAILED = "step_up_failed"
 
+#: The reason ona-oidc gives when the cache does not store the state or the
+#: grant. The server is at fault, so ``callback`` answers 503, not 403.
+STORAGE_FAILED = "storage_failed"
+
 
 class StepUpViewSet(StepUpCallbackMixin, ViewSet):
     """Completes a federated step-up and hands the grant back to the caller."""
@@ -117,6 +121,11 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
             return self.step_up_popup_callback(request, code, state, auth_server)
 
         grant, reason = self.complete_step_up(request, code, state, auth_server)
+        if grant is None and reason == STORAGE_FAILED:
+            return Response(
+                {"error": STEP_UP_UNAVAILABLE, "reason": reason},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         if grant is None:
             # ``reason`` names the check that failed, not what the user did. A
             # cancelled prompt and a provider with no MFA can look alike, so a
