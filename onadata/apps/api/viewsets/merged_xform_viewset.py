@@ -6,7 +6,7 @@ MergedXFormViewSet: API endpoint for /api/merged-datasets
 import json
 from contextlib import suppress
 
-from django.db import DEFAULT_DB_ALIAS
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import Max, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpResponseBadRequest
@@ -28,6 +28,7 @@ from onadata.libs.serializers.merged_xform_serializer import (
     MergedXFormSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import locked_for_gates
 from onadata.libs.stepup.owners import project_owners
 from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, GATE_TRANSFER_PROJECT
 from onadata.libs.utils.bbox_tools import compute_instance_bbox
@@ -110,12 +111,16 @@ class MergedXFormViewSet(
     ]
 
     def create(self, request, *args, **kwargs):
-        return self.gated_create(
-            request, lambda data: self._create_refusal(request, data)
-        )
+        with transaction.atomic():
+            return self.gated_create(
+                request, lambda data: self._create_refusal(request, data)
+            )
 
     def _create_refusal(self, request, validated_data):
-        project = validated_data["project"]
+        # A concurrent update can make the project public, and the merge's
+        # post-commit permissions then publish it. The lock, held to the
+        # save, lets the gate see the current value.
+        project = locked_for_gates(validated_data["project"])
         xforms = validated_data["xforms"]
         return self.gated_change_refusal(
             request,
