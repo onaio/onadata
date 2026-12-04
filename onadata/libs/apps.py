@@ -28,7 +28,6 @@ class LibsConfig(AppConfig):
             checks.check_federated_step_up_gates_email,
             checks.check_federated_step_up_binds_by_email,
             checks.check_federated_step_up_has_a_server,
-            checks.check_federated_step_up_has_a_popup_origin,
             checks.check_oauth_approval_can_step_up,
         ):
             register(check, checks.STEP_UP_CHECK_TAG)

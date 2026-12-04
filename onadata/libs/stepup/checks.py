@@ -227,30 +227,6 @@ def check_federated_step_up_has_a_server(app_configs=None, **kwargs):
     ]
 
 
-def check_federated_step_up_has_a_popup_origin(app_configs=None, **kwargs):
-    # pylint: disable=unused-argument
-    """The callback page posts the grant only to ``STEP_UP_POPUP_ORIGIN``.
-
-    Without it, a browser that steps up in a popup gets an error page and no
-    grant.
-    """
-    if (
-        not gated_actions()
-        or is_local_mode()
-        or getattr(settings, "STEP_UP_POPUP_ORIGIN", "")
-    ):
-        return []
-    return [
-        CheckWarning(
-            "Federated step-up gates actions, but STEP_UP_POPUP_ORIGIN is not "
-            "set: the callback page cannot hand a grant to a browser.",
-            hint="Set STEP_UP_POPUP_ORIGIN to the origin of the client that "
-            "opens the step-up popup.",
-            id="stepup.W010",
-        )
-    ]
-
-
 def check_federated_step_up_gates_email(app_configs=None, **kwargs):
     # pylint: disable=unused-argument
     """Federated step-up bound to the email matches the provider's token to

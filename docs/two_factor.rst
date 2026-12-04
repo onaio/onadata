@@ -529,11 +529,15 @@ also ``oidc.E003``.
 -  ``stepup.W009``. ``authorize-oauth-app`` is gated, but the OAuth pages
    cannot run a challenge. Thus, they refuse each approval that the gate
    challenges.
--  ``stepup.W010``. Federated actions are gated, but
-   ``STEP_UP_POPUP_ORIGIN`` is not set. The callback page then cannot give a
-   grant to a browser. This check looks only at whether the setting is set.
-   A value that is set but is not an http or https origin, such as
-   ``app.test``, is ona-oidc's ``oidc.E003``, which stops the start.
+
+If ``STEP_UP_POPUP_ORIGIN`` is not set, ona-oidc's ``oidc.W004`` reports it
+when a server in ``OPENID_CONNECT_AUTH_SERVERS`` has a ``STEP_UP`` block.
+Without the origin, the callback page cannot give a grant to a browser. Do
+not silence ``oidc.W004`` while federated actions are gated. The check does
+not look at ``STEP_UP["MODE"]``. In local mode, or if no action is gated, no
+step-up popup opens, so such a deployment can silence ``oidc.W004``.
+OnaData has no check of its own for this setting. ``stepup.W010`` is not
+used.
 
 Sign in
 -------

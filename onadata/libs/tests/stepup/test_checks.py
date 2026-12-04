@@ -1,6 +1,6 @@
 """Tests for module onadata.libs.stepup.checks"""
 
-from django.core.checks import run_checks
+from django.core.checks import Tags, run_checks
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
 
@@ -8,7 +8,6 @@ from onadata.libs.stepup.checks import (
     STEP_UP_CHECK_TAG,
     check_federated_step_up_binds_by_email,
     check_federated_step_up_gates_email,
-    check_federated_step_up_has_a_popup_origin,
     check_federated_step_up_has_a_server,
     check_oauth_approval_can_step_up,
     check_removed_enrolment_password_setting,
@@ -24,7 +23,6 @@ from onadata.libs.stepup.checks import (
 ALL_CHECKS = (
     check_federated_step_up_binds_by_email,
     check_federated_step_up_gates_email,
-    check_federated_step_up_has_a_popup_origin,
     check_federated_step_up_has_a_server,
     check_oauth_approval_can_step_up,
     check_removed_enrolment_password_setting,
@@ -128,13 +126,12 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
         OPENID_CONNECT_AUTH_SERVERS=_complete_servers(),
     )
     def test_an_unusable_popup_origin_stops_the_start(self):
-        """``stepup.W010`` sees only that ``STEP_UP_POPUP_ORIGIN`` is set.
-        ona-oidc's ``oidc.E003`` reports a value that is not an origin."""
+        """ona-oidc's ``oidc.E003`` reports a ``STEP_UP_POPUP_ORIGIN`` that is
+        set but is not an origin."""
         with override_settings(STEP_UP_POPUP_ORIGIN="https://app.test"):
             self.assertEqual(_start_error(), "")
 
         with override_settings(STEP_UP_POPUP_ORIGIN="app.test"):
-            self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])
             error = _start_error()
 
         self.assertIn("oidc.E003", error)
@@ -525,31 +522,18 @@ class TestFederatedStepUpHasAServer(SimpleTestCase):
         self.assertEqual(check_federated_step_up_has_a_server(), [])
 
 
-class TestFederatedStepUpHasAPopupOrigin(SimpleTestCase):
+class TestPopupOriginWarning(SimpleTestCase):
     """The callback page hands the grant only to ``STEP_UP_POPUP_ORIGIN``."""
 
     @override_settings(
         STEP_UP={"MODE": "federated", "ACTIONS": ["change-email"]},
+        OPENID_CONNECT_AUTH_SERVERS=_complete_servers(),
         STEP_UP_POPUP_ORIGIN="",
     )
-    def test_a_missing_origin_is_reported(self):
-        """A browser would get an error page and no grant."""
-        warnings = check_federated_step_up_has_a_popup_origin()
+    def test_a_missing_origin_gives_one_warning(self):
+        """Federated step-up with no origin gets ona-oidc's ``oidc.W004``, and
+        no second warning from OnaData about the same setting."""
+        messages = run_checks(tags=[STEP_UP_CHECK_TAG, Tags.security])
 
-        self.assertEqual([w.id for w in warnings], ["stepup.W010"])
-
-    @override_settings(
-        STEP_UP={"MODE": "federated", "ACTIONS": ["change-email"]},
-        STEP_UP_POPUP_ORIGIN="https://app.test",
-    )
-    def test_a_set_origin_is_silent(self):
-        """The page can post the grant to the opener."""
-        self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])
-
-    @override_settings(
-        STEP_UP={"MODE": "local", "ACTIONS": ["change-email"]},
-        STEP_UP_POPUP_ORIGIN="",
-    )
-    def test_local_mode_is_silent(self):
-        """Local mode opens no popup."""
-        self.assertEqual(check_federated_step_up_has_a_popup_origin(), [])
+        about_origin = [m.id for m in messages if "STEP_UP_POPUP_ORIGIN" in m.msg]
+        self.assertEqual(about_origin, ["oidc.W004"])
