@@ -5,6 +5,7 @@ Tests onadata.libs.permissions module
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Group
+from django.test import SimpleTestCase, override_settings
 
 from guardian.shortcuts import get_users_with_perms
 
@@ -23,6 +24,7 @@ from onadata.libs.permissions import (
     ReadOnlyRoleNoDownload,
     filter_queryset_xform_meta_perms_sql,
     get_object_users_with_permissions,
+    is_anonymous_username,
     is_organization_admin,
 )
 
@@ -283,3 +285,26 @@ class TestIsOrganizationAdmin(TestBase):
     def test_anonymous_is_not_admin(self):
         """Anonymous users are never admins."""
         self.assertFalse(is_organization_admin(AnonymousUser(), self.organization))
+
+
+@override_settings(ANONYMOUS_DEFAULT_USERNAME="AnonymousUser")
+class TestIsAnonymousUsername(SimpleTestCase):
+    """Tests for ``is_anonymous_username``."""
+
+    def test_the_anonymous_username_in_any_case(self):
+        """The setting's username matches whatever its case."""
+        for username in ("AnonymousUser", "anonymoususer", "ANONYMOUSUSER"):
+            with self.subTest(username=username):
+                self.assertTrue(is_anonymous_username(username))
+
+    def test_other_usernames(self):
+        """Any other value, including an empty one, does not match."""
+        for username in ("alice", "AnonymousUser2", "", None):
+            with self.subTest(username=username):
+                self.assertFalse(is_anonymous_username(username))
+
+    @override_settings(ANONYMOUS_DEFAULT_USERNAME="nobody")
+    def test_follows_the_setting(self):
+        """The username comes from ``ANONYMOUS_DEFAULT_USERNAME``."""
+        self.assertTrue(is_anonymous_username("Nobody"))
+        self.assertFalse(is_anonymous_username("AnonymousUser"))

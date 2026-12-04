@@ -1,0 +1,131 @@
+# -*- coding: utf-8 -*-
+"""Tests for the challenge body."""
+
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import ImproperlyConfigured
+from django.test import TestCase, override_settings
+
+from oidc.utils import CacheWriteFailed
+
+from onadata.libs.stepup.challenge import build_challenge, challenge_header
+
+GATED = {"ACTIONS": {"require-auth-toggle"}, "MODE": "local"}
+
+FEDERATED = {"ACTIONS": {"require-auth-toggle"}, "MODE": "federated"}
+
+FEDERATED_SERVER = {
+    "kc": {
+        "AUTHORIZATION_ENDPOINT": "https://idp.example/auth",
+        "CLIENT_ID": "app",
+        "SCOPE": "openid email",
+        "TOKEN_ENDPOINT": "https://idp.example/token",
+        "STEP_UP": {
+            "CLAIM": "acr",
+            "SATISFIED_BY": ["gold"],
+            "MAX_AGE": 0,
+            "REDIRECT_URI": "https://ona.example/api/v1/stepup/callback",
+        },
+    }
+}
+
+
+class TestChallenge(TestCase):
+    @override_settings(STEP_UP=GATED)
+    def test_local_mode_asks_for_a_code(self):
+        """In local mode, the challenge names the ``local-totp`` dialect and the
+        audience."""
+        body = build_challenge("require-auth-toggle")
+
+        self.assertEqual(body["error"], "step_up_required")
+        self.assertEqual(body["dialect"], "local-totp")
+        # A client echoes the audience to /totp/verify. Without it, the grant
+        # it gets back cannot be spent on this action.
+        self.assertEqual(body["audience"], "require-auth-toggle")
+
+
+class TestChallengeHeader(TestCase):
+    def test_values_are_quoted_strings(self):
+        """Each value is a quoted string, with its quotes and backslashes escaped."""
+        header = challenge_header(
+            {"error": "step_up_required", "audience": 'a"b\\c', "dialect": "oidc"}
+        )
+
+        self.assertEqual(
+            header,
+            'StepUp error="step_up_required", audience="a\\"b\\\\c", '
+            'dialect="oidc"',
+        )
+
+    def test_the_authorization_url_stays_out_of_the_header(self):
+        """The header leaves out the ``authorizationUrl`` value of the body."""
+        header = challenge_header(
+            {
+                "error": "step_up_required",
+                "audience": "require-auth-toggle",
+                "dialect": "oidc",
+                "authorizationUrl": "https://idp.example/auth?state=s",
+            }
+        )
+
+        self.assertNotIn("idp.example", header)
+
+
+@override_settings(STEP_UP=FEDERATED, OPENID_CONNECT_AUTH_SERVERS=FEDERATED_SERVER)
+class TestFederatedChallengeCannotBeBuilt(TestCase):
+    """A gated request must answer even when the deployment is misconfigured.
+
+    Raising here would return a 500 on an ordinary action instead of a
+    challenge a client can report.
+    """
+
+    def setUp(self):
+        self.user = get_user_model().objects.create(username="ana")
+
+    def test_no_user_to_bind_the_state_to(self):
+        """With no user to bind the state to, the body reports
+        ``step_up_unavailable``."""
+        body = build_challenge("require-auth-toggle", None)
+
+        self.assertEqual(body["error"], "step_up_unavailable")
+
+    def test_an_anonymous_user_to_bind_the_state_to(self):
+        """An anonymous user cannot hold the state, so the body reports
+        ``step_up_unavailable``."""
+        body = build_challenge("require-auth-toggle", AnonymousUser())
+
+        self.assertEqual(body["error"], "step_up_unavailable")
+
+    def test_a_server_with_a_malformed_config(self):
+        """A malformed server config gives ``step_up_unavailable`` and does not
+        raise."""
+        for error in (ImproperlyConfigured("no CLIENT_ID"), TypeError("bad")):
+            with self.subTest(error=type(error).__name__), patch(
+                "onadata.libs.stepup.challenge.start_step_up", side_effect=error
+            ):
+                body = build_challenge("require-auth-toggle", self.user)
+
+                self.assertEqual(body["error"], "step_up_unavailable")
+
+    def test_a_cache_that_does_not_store_the_state(self):
+        """The gate answers 503 instead of a 500, as the start endpoint does."""
+        with patch(
+            "onadata.libs.stepup.challenge.start_step_up",
+            side_effect=CacheWriteFailed("the cache did not store the state"),
+        ):
+            body = build_challenge("require-auth-toggle", self.user)
+
+        self.assertEqual(body["error"], "step_up_unavailable")
+        self.assertNotIn("authorizationUrl", body)
+
+    def test_a_server_missing_its_endpoints(self):
+        """A server with no authorization endpoint gives ``step_up_unavailable``."""
+        with patch(
+            "onadata.libs.stepup.challenge.start_step_up",
+            side_effect=ValueError("no AUTHORIZATION_ENDPOINT"),
+        ):
+            body = build_challenge("require-auth-toggle", self.user)
+
+        self.assertEqual(body["error"], "step_up_unavailable")

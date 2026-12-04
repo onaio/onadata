@@ -8,6 +8,7 @@ from builtins import str as text
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, User
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
@@ -42,7 +43,13 @@ from onadata.apps.logger.models.project import Project
 from onadata.apps.main.models import UserProfile
 from onadata.apps.messaging.viewsets import MessagingViewSet
 from onadata.libs.exceptions import EncryptionError
-from onadata.libs.permissions import ROLES, DataEntryRole, ManagerRole, OwnerRole
+from onadata.libs.permissions import (
+    ROLES,
+    DataEntryRole,
+    EditorRole,
+    ManagerRole,
+    OwnerRole,
+)
 from onadata.libs.utils.cache_tools import (
     PROJ_OWNER_CACHE,
     PROJ_PERM_CACHE,
@@ -174,6 +181,8 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         del self.company_data["metadata"]
         del self.company_data["email"]
         del self.company_data["encryption_keys"]
+        del self.company_data["two_factor_required_actions"]
+        del self.company_data["two_factor_action_choices"]
         self.assertEqual(response.data, [self.company_data])
 
         # inactive organization
@@ -200,6 +209,8 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         del self.company_data["metadata"]
         del self.company_data["email"]
         del self.company_data["encryption_keys"]
+        del self.company_data["two_factor_required_actions"]
+        del self.company_data["two_factor_action_choices"]
         self.assertEqual(response.data, [self.company_data])
 
     def test_orgs_list_shared_with_user(self):
@@ -284,6 +295,8 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         del self.company_data["email"]
         del self.company_data["metadata"]
         del self.company_data["encryption_keys"]
+        del self.company_data["two_factor_required_actions"]
+        del self.company_data["two_factor_action_choices"]
         self.assertEqual(response.data, self.company_data)
         self.assertIn("users", list(response.data))
         for user in response.data["users"]:
@@ -300,6 +313,8 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         del self.company_data["email"]
         del self.company_data["metadata"]
         del self.company_data["encryption_keys"]
+        del self.company_data["two_factor_required_actions"]
+        del self.company_data["two_factor_action_choices"]
         self.assertEqual(response.data, self.company_data)
         self.assertIn("users", list(response.data))
         for user in response.data["users"]:
@@ -514,6 +529,8 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         del expected_data["metadata"]
         del expected_data["email"]
         del self.company_data["encryption_keys"]
+        del self.company_data["two_factor_required_actions"]
+        del self.company_data["two_factor_action_choices"]
 
         request = self.factory.get("/", **self.extra)
         response = view(request)
@@ -778,6 +795,77 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
         members_team = Team.objects.get(name="denoinc#members")
         self.assertTrue(members_team.user_set.filter(username="aboy").exists())
         self.assertFalse(members_team.user_set.filter(username="alice").exists())
+
+    def _org_members(self, method, username, **data):
+        view = OrganizationProfileViewSet.as_view(
+            {"post": "members", "put": "members", "delete": "members"}
+        )
+        request = getattr(self.factory, method)(
+            "/",
+            data=json.dumps({"username": username, **data}),
+            content_type="application/json",
+            **self.extra,
+        )
+        return view(request, user="denoinc")
+
+    def test_add_anonymous_user_to_org_is_refused(self):
+        """Members get roles on the organization's projects, which would then
+        reach every signed-out request."""
+        self._org_create()
+        anonymous = User.objects.get_or_create(
+            username=settings.ANONYMOUS_DEFAULT_USERNAME
+        )[0]
+        self._create_user_profile(extra_post_data={"username": "aboy"})
+        self.assertEqual(self._org_members("post", "aboy").status_code, 201)
+
+        response = self._org_members("post", anonymous.username)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data,
+            {"username": ["Cannot add the anonymous user to an organization."]},
+        )
+        members_team = Team.objects.get(name="denoinc#members")
+        self.assertFalse(members_team.user_set.filter(pk=anonymous.pk).exists())
+
+    def test_put_anonymous_user_in_org_is_refused(self):
+        """A PUT adds a user who is not a member yet, so it refuses the
+        anonymous user as a POST does."""
+        self._org_create()
+        anonymous = User.objects.get_or_create(
+            username=settings.ANONYMOUS_DEFAULT_USERNAME
+        )[0]
+        self._create_user_profile(extra_post_data={"username": "aboy"})
+        self.assertEqual(
+            self._org_members("put", "aboy", role=EditorRole.name).status_code, 200
+        )
+
+        response = self._org_members("put", anonymous.username, role=EditorRole.name)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data,
+            {"username": ["Cannot add the anonymous user to an organization."]},
+        )
+        members_team = Team.objects.get(name="denoinc#members")
+        self.assertTrue(members_team.user_set.filter(username="aboy").exists())
+        self.assertFalse(members_team.user_set.filter(pk=anonymous.pk).exists())
+
+    def test_remove_anonymous_user_from_org(self):
+        """The anonymous user can still be removed from an organization it is
+        in."""
+        self._org_create()
+        anonymous = User.objects.get_or_create(
+            username=settings.ANONYMOUS_DEFAULT_USERNAME
+        )[0]
+        self._add_user_to_organization(self.organization, anonymous)
+        members_team = Team.objects.get(name="denoinc#members")
+        self.assertTrue(members_team.user_set.filter(pk=anonymous.pk).exists())
+
+        response = self._org_members("delete", anonymous.username)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(members_team.user_set.filter(pk=anonymous.pk).exists())
 
     def test_orgs_create_with_mixed_case(self):
         data = {

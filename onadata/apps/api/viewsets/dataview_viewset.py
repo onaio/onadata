@@ -3,6 +3,7 @@
 
 import json
 
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.http import Http404, HttpResponseBadRequest
 from django.utils.translation import gettext as _
@@ -10,7 +11,7 @@ from django.utils.translation import gettext as _
 from celery.result import AsyncResult
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ParseError
+from rest_framework.exceptions import ParseError, ValidationError
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.settings import api_settings
@@ -18,6 +19,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from onadata.apps.api.permissions import DataViewViewsetPermissions
 from onadata.apps.api.tools import get_baseviewset_class
+from onadata.apps.logger.models import XForm
 from onadata.apps.logger.models.data_view import DEFAULT_COLUMNS, DataView
 from onadata.apps.viewer.models.export import Export
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
@@ -31,6 +33,15 @@ from onadata.libs.serializers.data_serializer import JsonDataSerializer
 from onadata.libs.serializers.dataview_serializer import DataViewSerializer
 from onadata.libs.serializers.geojson_serializer import GeoJsonSerializer
 from onadata.libs.serializers.xform_serializer import XFormSerializer
+from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import (
+    MovedConcurrently,
+    lock_projects,
+    lock_rows,
+    locked_for_gates,
+)
+from onadata.libs.stepup.owners import form_owners, project_owners
+from onadata.libs.stepup.policy import GATE_PUBLISH_DATA, gated_actions
 from onadata.libs.utils import common_tags
 from onadata.libs.utils.api_export_tools import (
     custom_response_handler,
@@ -76,6 +87,40 @@ def get_dataview_instances(dataview):
     ).order_by("pk")
 
 
+def _dataview_owners(dataview, validated_data):
+    """The owners of the project the dataview is in and of the form it
+    reads, once the write is applied."""
+    yield from project_owners(
+        validated_data.get("project", getattr(dataview, "project", None))
+    )
+    yield from form_owners(
+        validated_data.get("xform", getattr(dataview, "xform", None))
+    )
+
+
+def _publishes_data(dataview, validated_data):
+    """Whether the write publishes rows of a form whose data is not public.
+
+    Anyone can read a dataview in a public project, so creating, moving or
+    changing one there publishes its rows."""
+    project = validated_data.get("project", getattr(dataview, "project", None))
+    xform = validated_data.get("xform", getattr(dataview, "xform", None))
+    if project is None or xform is None or not project.shared or xform.shared_data:
+        return False
+    return dataview is None or any(
+        field in validated_data and validated_data[field] != getattr(dataview, field)
+        for field in ("project", "columns", "query")
+    )
+
+
+def _lock_projects_and_forms(project_pks, xforms):
+    """Lock the projects ``project_pks`` and those of ``xforms``, then the
+    forms, as ``lock_projects`` explains. None is skipped."""
+    xforms = [xform for xform in xforms if xform is not None]
+    lock_projects(*project_pks, *(xform.project_id for xform in xforms))
+    lock_rows(XForm, pk__in={xform.pk for xform in xforms})
+
+
 def _runtime_query_columns(query):
     """Return field names referenced by a JSON runtime query."""
     if not query:
@@ -112,7 +157,12 @@ def _runtime_query_columns(query):
 
 # pylint: disable=too-many-ancestors
 class DataViewViewSet(
-    AuthenticateHeaderMixin, CacheControlMixin, ETagsMixin, BaseViewset, ModelViewSet
+    AuthenticateHeaderMixin,
+    CacheControlMixin,
+    ETagsMixin,
+    RequiresStepUp,
+    BaseViewset,
+    ModelViewSet,
 ):
     """
     A simple ViewSet for viewing and editing DataViews.
@@ -149,6 +199,69 @@ class DataViewViewSet(
         if isinstance(dataview, DataView):
             context["dataview"] = dataview
         return context
+
+    def _publish_refusal(self, request, dataview, validated_data):
+        if _publishes_data(dataview, validated_data):
+            return self.check_step_up(
+                request,
+                GATE_PUBLISH_DATA,
+                owners=_dataview_owners(dataview, validated_data),
+            )
+        return None
+
+    def create(self, request, *args, **kwargs):
+        """The gate reads the visibility of the project and the form under
+        locks that the save holds too, so an unpublish cannot come between."""
+
+        def refusal_for(data):
+            project, xform = data.get("project"), data.get("xform")
+            if gated_actions():
+                _lock_projects_and_forms([getattr(project, "pk", None)], [xform])
+                if project is not None:
+                    project.refresh_from_db(fields=["shared"])
+                if xform is not None:
+                    xform.refresh_from_db(fields=["shared_data"])
+            return self._publish_refusal(request, None, data)
+
+        with transaction.atomic():
+            return self.gated_create(request, refusal_for)
+
+    def _named_in(self, request, field_name):
+        """The object that ``request`` names in ``field_name``, or None when
+        it names none or an invalid one, which validation refuses."""
+        data = request.data if isinstance(request.data, dict) else {}
+        if field_name not in data:
+            return None
+        field = self.get_serializer().fields[field_name]
+        try:
+            return field.to_internal_value(data[field_name])
+        except ValidationError:
+            return None
+
+    def _locked_for_update(self, request, instance):
+        """The data view, locked after the projects and forms whose visibility
+        the gate reads: those it has and those the request names. Validation
+        and the gate then read them on the locked rows."""
+        if not gated_actions():
+            return locked_for_gates(instance)
+        project = self._named_in(request, "project")
+        project_pks = {instance.project_id, getattr(project, "pk", None)}
+        _lock_projects_and_forms(
+            project_pks, [instance.xform, self._named_in(request, "xform")]
+        )
+        instance = locked_for_gates(instance)
+        # A move that committed before the lock left it in a project this
+        # request did not lock. Locking that one now could deadlock.
+        if instance.project_id not in project_pks:
+            raise MovedConcurrently()
+        return instance
+
+    def update(self, request, *args, **kwargs):
+        return self.gated_update(
+            request,
+            lambda dataview, data: self._publish_refusal(request, dataview, data),
+            partial=kwargs.pop("partial", False),
+        )
 
     @staticmethod
     def _has_source_data_access(request, dataview):

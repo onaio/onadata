@@ -97,7 +97,27 @@ class GetWithSsrfGuardTestCase(SimpleTestCase):
 
 
 class RegistrationFormUserProfileTestCase(TestCase):
-    """Tests for RegistrationFormUserProfile username validation."""
+    """Tests for RegistrationFormUserProfile."""
+
+    def test_fields_carry_autofill_hints(self):
+        """Browsers and password managers fill the sign-up form from these."""
+        form = RegistrationFormUserProfile()
+        expected = {
+            "email": {"type": "email", "autocomplete": "email"},
+            "username": {
+                "autocomplete": "username",
+                "autocapitalize": "none",
+                "spellcheck": "false",
+            },
+            "first_name": {"autocomplete": "given-name"},
+            "last_name": {"autocomplete": "family-name"},
+        }
+
+        for name, attrs in expected.items():
+            html = str(form[name])
+            for attr, value in attrs.items():
+                with self.subTest(field=name, attr=attr):
+                    self.assertIn(f'{attr}="{value}"', html)
 
     def test_existing_username_case_insensitive(self):
         """Registration is rejected when the username already exists in a

@@ -19,6 +19,7 @@ from onadata.apps.main.models.user_profile import UserProfile
 from onadata.libs.permissions import (
     ROLES,
     OwnerRole,
+    is_anonymous_username,
     is_organization,
 )
 from onadata.libs.serializers.fields.organization_field import OrganizationField
@@ -91,6 +92,11 @@ class OrganizationMemberSerializer(serializers.Serializer):
         organization = attrs.get("organization")
         username = attrs.get("username")
 
+        if username and not remove and is_anonymous_username(username):
+            raise serializers.ValidationError(
+                {"username": _("Cannot add the anonymous user to an organization.")}
+            )
+
         # check if roles are downgrading and the user is the last admin
         if username and (remove or role != OwnerRole.name):
             user = User.objects.get(username=username)
@@ -112,6 +118,7 @@ class OrganizationMemberSerializer(serializers.Serializer):
             "email_subject", SHARE_ORG_SUBJECT.format(username, organization.name)
         )
         remove = validated_data.get("remove")
+        repeat_only = validated_data.get("repeat_only", False)
 
         if username:
             user = User.objects.get(username=username)
@@ -120,7 +127,9 @@ class OrganizationMemberSerializer(serializers.Serializer):
                 remove_user_from_organization(organization, user)
 
             else:
-                add_user_to_organization(organization, user, role)
+                add_user_to_organization(
+                    organization, user, role, repeat_only=repeat_only
+                )
 
                 if email_msg and email_subject and user.email:
                     send_mail(

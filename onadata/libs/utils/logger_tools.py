@@ -1188,6 +1188,13 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
         dd = DataDictionary.objects.get(
             user=user, id_string=id_string, project=project, deleted_at__isnull=True
         )
+        if dd.encrypted and not json.loads(form_json).get("public_key"):
+            raise XLSFormError(
+                _(
+                    "This form is encrypted, and the XML form has no public key. "
+                    "To turn off encryption, use the encryption setting of the form."
+                )
+            )
         new_version = xml_version
         if xml_version:
             new_version = dd.get_unique_version(xml_version)

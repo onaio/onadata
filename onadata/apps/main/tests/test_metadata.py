@@ -185,6 +185,45 @@ class TestMetaData(TestBase):
 
         self.assertIsNone(cache.get(key_2))
 
+    def test_saving_metadata_keeps_a_newer_form_visibility(self):
+        """The form attached to a row can be a copy loaded before an unpublish
+        committed. Saving the row moves only the form's date_modified."""
+        XForm.objects.filter(pk=self.xform.pk).update(shared=True, shared_data=True)
+        stale = XForm.objects.get(pk=self.xform.pk)
+        XForm.objects.filter(pk=self.xform.pk).update(shared=False, shared_data=False)
+        before = XForm.objects.get(pk=self.xform.pk).date_modified
+
+        row = MetaData.objects.create(
+            content_object=stale,
+            data_type="enketo_url",
+            data_value="https://enketo.example.com/form",
+        )
+
+        self.assertIs(row.content_object, stale)
+        self.xform.refresh_from_db()
+        self.assertFalse(self.xform.shared)
+        self.assertFalse(self.xform.shared_data)
+        self.assertGreater(self.xform.date_modified, before)
+
+    def test_saving_metadata_keeps_a_newer_project_visibility(self):
+        """As for a form, a row attached to a stale copy of a project moves
+        only the project's date_modified."""
+        project = self.xform.project
+        Project.objects.filter(pk=project.pk).update(shared=True)
+        stale = Project.objects.get(pk=project.pk)
+        Project.objects.filter(pk=project.pk).update(shared=False)
+        before = Project.objects.get(pk=project.pk).date_modified
+
+        MetaData.objects.create(
+            content_object=stale,
+            data_type="supporting_doc",
+            data_value="notes",
+        )
+
+        project.refresh_from_db()
+        self.assertFalse(project.shared)
+        self.assertGreater(project.date_modified, before)
+
     def test_restore_deleted(self):
         """Soft deleted MetaData is restored"""
         # Create metadata and soft delete

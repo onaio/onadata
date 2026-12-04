@@ -3927,7 +3927,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         self.invitation.refresh_from_db()
         self.assertEqual(self.invitation.email, "rihanna@example.com")
@@ -3958,7 +3959,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         self.invitation.refresh_from_db()
         self.assertEqual(self.invitation.role, "readonly")
@@ -3987,7 +3989,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         self.invitation.refresh_from_db()
         self.assertEqual(self.invitation.email, "rihanna@example.com")
@@ -4000,6 +4003,32 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
                 "status": 1,
             },
         )
+        mock_send_mail.assert_called_once_with(
+            self.invitation.pk, "https://example.com/register"
+        )
+
+    @override_settings(PROJECT_INVITATION_URL={"*": "https://example.com/register"})
+    def test_the_email_is_queued_after_the_commit(self, mock_send_mail):
+        """The task reads the email from the row, so it must not run before
+        the update that changes the email commits."""
+        payload = {
+            "email": "rihanna@example.com",
+            "role": self.invitation.role,
+            "invitation_id": self.invitation.id,
+        }
+        request = self.factory.put(
+            "/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **self.extra,
+        )
+        with self.captureOnCommitCallbacks() as callbacks:
+            response = self.view(request, pk=self.project.pk)
+            self.assertEqual(response.status_code, 200)
+            mock_send_mail.assert_not_called()
+
+        self.assertEqual(len(callbacks), 1)
+        callbacks[0]()
         mock_send_mail.assert_called_once_with(
             self.invitation.pk, "https://example.com/register"
         )
@@ -4062,7 +4091,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
                 content_type="application/json",
                 **self.extra,
             )
-            response = self.view(request, pk=self.project.pk)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.view(request, pk=self.project.pk)
             self.assertEqual(response.status_code, 404)
         # 1e999 cannot be produced by json.dumps; as a raw JSON literal it
         # parses to float infinity rather than failing JSON validation
@@ -4075,7 +4105,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 404)
         mock_send_mail.assert_not_called()
 
@@ -4105,7 +4136,8 @@ class UpdateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 404)
         alice_invitation.refresh_from_db()
         self.assertEqual(alice_invitation.project, alice_project)

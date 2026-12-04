@@ -78,6 +78,23 @@ from onadata.libs.serializers.xform_serializer import (
     XFormSerializer,
     XFormVersionListSerializer,
 )
+from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import gated_section, lock_project_shares_for_gates
+from onadata.libs.stepup.owners import form_owners
+from onadata.libs.stepup.policy import (
+    GATE_DISABLE_FORM_ENCRYPTION,
+    GATE_FORM_REQUIRE_AUTH,
+    GATE_PUBLISH_DATA,
+    GATE_SHARE_FORM_ADMIN,
+    GATE_TRANSFER_PROJECT,
+    gated_actions,
+    is_gated,
+)
+from onadata.libs.stepup.sharing import (
+    admin_roles_granted,
+    holds_roles,
+    moves_form_to_another_account,
+)
 from onadata.libs.utils.api_export_tools import (
     _get_export_type,
     custom_response_handler,
@@ -432,6 +449,67 @@ def _format_enketo_response(urls, survey_type):
     }
 
 
+def _publishes_data(xform, validated_data):
+    return any(
+        validated_data.get(field) and not getattr(xform, field)
+        for field in ("shared", "shared_data")
+    ) or _moves_into_public_project(xform, validated_data)
+
+
+def _moves_into_public_project(xform, validated_data):
+    """Gated as a move through ``POST /projects/<pk>/forms`` is: the form is
+    listed in the public project and takes on its visibility whenever the
+    project's permissions are next applied to it."""
+    project = validated_data.get("project", xform.project)
+    return (
+        project != xform.project
+        and project.shared
+        and not (xform.shared or xform.shared_data)
+    )
+
+
+def _moves_to_another_account(xform, validated_data):
+    """Changing a form's owner, or its project to one in another account,
+    hands that account the form and its data."""
+    owner = validated_data.get("user", xform.user)
+    project = validated_data.get("project", xform.project)
+    return owner != xform.user or (
+        project != xform.project and moves_form_to_another_account(xform, project)
+    )
+
+
+def _update_owners(xform, validated_data):
+    """The form's owners and, for a move, the accounts it moves to."""
+    yield from form_owners(xform)
+    yield validated_data.get("user")
+    project = validated_data.get("project")
+    if project is not None:
+        yield project.organization_id
+
+
+def _drops_require_auth(xform, validated_data):
+    return xform.require_auth and not validated_data.get(
+        "require_auth", xform.require_auth
+    )
+
+
+def _changes_creator(xform, validated_data):
+    """A form's creator becomes an owner of it whenever the project's
+    permissions are applied to the form again."""
+    return validated_data.get("created_by", xform.created_by) != xform.created_by
+
+
+def _disables_encryption(xform, validated_data):
+    """Mirrors what ``disable_xform_encryption`` refuses, so a request it
+    would reject does not cost a grant."""
+    return (
+        validated_data.get("enable_kms_encryption") is False
+        and xform.encrypted
+        and not xform.num_of_submissions
+        and xform.kms_keys.filter(version=xform.version).exists()
+    )
+
+
 # pylint: disable=too-many-ancestors
 class XFormViewSet(
     AnonymousUserPublicFormsMixin,
@@ -439,6 +517,7 @@ class XFormViewSet(
     AuthenticateHeaderMixin,
     ETagsMixin,
     LabelsMixin,
+    RequiresStepUp,
     BaseViewset,
     ModelViewSet,
 ):
@@ -767,6 +846,24 @@ class XFormViewSet(
             meta,
         )
 
+    def _share_admin_refusal(self, request, shares):
+        """Refuse appointing a form owner or manager without a grant.
+
+        The role may be named outright or reached through the form's meta
+        permissions. A target who already holds the role needs no grant."""
+        if not is_gated(GATE_SHARE_FORM_ADMIN):
+            return None
+        for share in shares:
+            granted = admin_roles_granted([self.object], share["role"])
+            if not granted:
+                continue
+            target = User.objects.get(username=share["username"])
+            if not holds_roles(target, granted):
+                return self.check_step_up(
+                    request, GATE_SHARE_FORM_ADMIN, owners=form_owners(self.object)
+                )
+        return None
+
     @action(methods=["POST"], detail=True)
     def share(self, request, *args, **kwargs):
         """Perform form sharing."""
@@ -788,7 +885,17 @@ class XFormViewSet(
         serializer = ShareXFormSerializer(data=data_list, many=True)
 
         if serializer.is_valid():
-            serializer.save()
+            with gated_section():
+                if gated_actions():
+                    # A move may have changed the form's project just now. A
+                    # row lock here would reverse the lock order of
+                    # ShareProject, which writes form permissions.
+                    self.object.refresh_from_db()
+                lock_project_shares_for_gates(self.object.project_id)
+                refusal = self._share_admin_refusal(request, serializer.validated_data)
+                if refusal is not None:
+                    return refusal
+                serializer.save()
         else:
             return Response(data=serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -996,6 +1103,44 @@ class XFormViewSet(
                 if resp.get("error") is None
                 else status.HTTP_400_BAD_REQUEST
             ),
+        )
+
+    def _update_refusal(self, request, xform, validated_data):
+        """Refuse whichever gated change saving ``validated_data`` would make,
+        or None. Restoring a protection is never gated."""
+        return self.gated_change_refusal(
+            request,
+            (
+                (
+                    GATE_TRANSFER_PROJECT,
+                    lambda: _moves_to_another_account(xform, validated_data),
+                ),
+                (GATE_PUBLISH_DATA, lambda: _publishes_data(xform, validated_data)),
+                (
+                    GATE_FORM_REQUIRE_AUTH,
+                    lambda: _drops_require_auth(xform, validated_data),
+                ),
+                (
+                    GATE_DISABLE_FORM_ENCRYPTION,
+                    lambda: _disables_encryption(xform, validated_data),
+                ),
+                (
+                    GATE_SHARE_FORM_ADMIN,
+                    lambda: _changes_creator(xform, validated_data),
+                ),
+            ),
+            owners=_update_owners(xform, validated_data),
+        )
+
+    def _locked_for_update(self, request, instance):
+        return self._locked_after_its_projects(request, instance)
+
+    def update(self, request, *args, **kwargs):
+        """Update a form's properties, the target of PUT and PATCH alike."""
+        return self.gated_update(
+            request,
+            lambda xform, data: self._update_refusal(request, xform, data),
+            partial=kwargs.pop("partial", False),
         )
 
     def partial_update(self, request, *args, **kwargs):

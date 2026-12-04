@@ -59,6 +59,8 @@ different projects.
 	<pre class="prettyprint">
 	<b>POST</b> /api/v1/dataviews</pre>
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 -------
 ::
@@ -205,6 +207,8 @@ project.
 	<pre class="prettyprint">
 	<b>PUT</b> /api/v1/dataviews/<code>{pk}</code></pre>
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 -------
 ::
@@ -248,6 +252,8 @@ Patch a DataView
 
 	<pre class="prettyprint">
 	<b>PATCH</b> /api/v1/dataviews/<code>{pk}</code></pre>
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 -------
