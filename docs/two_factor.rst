@@ -533,7 +533,8 @@ Thus, a transfer also counts the owner of each form that they read, and the
 owner of the project of that form, also if its data is public. A team change
 counts the owners of each project and form that the team owns or manages. If
 one of those forms is a merged dataset, the change also counts the owner of
-each source form, and the owner of the project of that form. This applies if a
+each source form that is not deleted, and the owner of the project of that
+form. This applies if a
 user joins a team, if a team moves, or if a team gets new members. The roles of
 the team go with it. A share with a team does not count the owner of a form on
 which the team has the role already. A change to an organisation member counts

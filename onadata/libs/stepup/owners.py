@@ -43,13 +43,15 @@ def primary_form_owners(xform):
     )
 
 
-def _merged_source_owners(merged_pks):
+def _merged_source_owners(merged_pks, active_only=False):
     """The accounts owning each source form, and its project, of the merged
-    datasets with primary keys ``merged_pks``, deleted ones too. Reads the
-    primary, as :func:`source_forms` does."""
+    datasets with primary keys ``merged_pks``. Deleted sources count too,
+    unless ``active_only``. A webhook reaches them, but no submission of
+    theirs is served. Reads the primary, as :func:`source_forms` does."""
+    active = {"xforms__deleted_at__isnull": True} if active_only else {}
     for user_id, organization_id in (
         MergedXForm.objects.using(DEFAULT_DB_ALIAS)
-        .filter(pk__in=merged_pks)
+        .filter(pk__in=merged_pks, **active)
         .order_by()
         .values_list("xforms__user_id", "xforms__project__organization_id")
         .distinct()
@@ -202,7 +204,8 @@ def new_role_owners(granted, users):
 
 def team_holding_owners(teams):
     """The accounts owning each project and form ``teams`` own or manage, and
-    each source form, and its project, of a merged dataset among those forms.
+    each active source form, and its project, of a merged dataset among those
+    forms.
 
     Joining or moving a team hands its roles on, so an organisation whose
     project or form a team owns or manages governs that too, whichever
@@ -212,7 +215,9 @@ def team_holding_owners(teams):
     projects, xforms = team_admin_objects(teams, using=DEFAULT_DB_ALIAS)
     yield from projects.values_list("organization_id", flat=True).distinct()
     yield from _form_and_project_owners(xforms)
-    yield from _merged_source_owners(xforms.filter(is_merged_dataset=True).values("pk"))
+    yield from _merged_source_owners(
+        xforms.filter(is_merged_dataset=True).values("pk"), active_only=True
+    )
 
 
 def team_owners(team):

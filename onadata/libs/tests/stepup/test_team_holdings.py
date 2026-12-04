@@ -16,7 +16,7 @@ from onadata.apps.logger.models.xform import XFormGroupObjectPermission
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole, get_role
-from onadata.libs.stepup.owners import team_holding_owners
+from onadata.libs.stepup.owners import form_owners, team_holding_owners
 from onadata.libs.stepup.sharing import team_admin_objects, team_reaches_admin_role
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.stepup import (
@@ -267,6 +267,16 @@ class TestTeamHoldingMergedSources(MergedDatasetTestCase):
         self.assertEqual(
             set(team_holding_owners([self.team])), {self.user.pk, self.org_user.pk}
         )
+
+    def test_a_deleted_source_does_not_count(self):
+        """The merged dataset serves no submissions of a deleted source, so
+        the organisation owning only its project does not count. A webhook
+        still reaches that source, so ``form_owners`` counts it."""
+        self._manage(self.merged)
+        XForm.objects.filter(pk=self.sources[1].pk).update(deleted_at=timezone.now())
+
+        self.assertEqual(set(team_holding_owners([self.team])), {self.user.pk})
+        self.assertIn(self.org_user.pk, set(form_owners(self.merged)))
 
     def test_the_query_count_does_not_grow_with_the_merged_datasets(self):
         """The sources of every merged dataset are read together."""
