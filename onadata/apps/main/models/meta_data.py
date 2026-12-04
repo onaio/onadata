@@ -57,6 +57,15 @@ INSTANCE_MODEL_NAME = "instance"
 PROJECT_MODEL_NAME = "project"
 XFORM_MODEL_NAME = "xform"
 
+#: The first word of a media value that links to the data of a form, a data
+#: view or an entity list, and the model it names. The media download serves
+#: that data, so a gate or a check of the target must know every one.
+LINKED_DATASET_MODELS = {
+    "dataview": DataView,
+    "entity_list": EntityList,
+    "xform": XForm,
+}
+
 DEFAULT_REQUEST_TIMEOUT = getattr(settings, "DEFAULT_REQUEST_TIMEOUT", 30)
 
 
@@ -111,6 +120,16 @@ def get_default_content_type():
     )
 
     return content_object.id
+
+
+def linked_dataset_tag(data_value):
+    """The key of ``LINKED_DATASET_MODELS`` that ``data_value`` starts with, as
+    the media download reads it, or None."""
+    if not isinstance(data_value, str):
+        return None
+    return next(
+        (tag for tag in LINKED_DATASET_MODELS if data_value.startswith(tag)), None
+    )
 
 
 def unique_type_for_form(
@@ -586,11 +605,7 @@ class MetaData(models.Model):
         """
         Returns True if the metadata object is a linked dataset.
         """
-        return isinstance(self.data_value, str) and (
-            self.data_value.startswith("xform")
-            or self.data_value.startswith("dataview")
-            or self.data_value.startswith("entity_list")
-        )
+        return linked_dataset_tag(self.data_value) is not None
 
     @staticmethod
     def xform_meta_permission(content_object, data_value=None):

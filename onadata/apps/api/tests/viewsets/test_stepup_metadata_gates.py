@@ -19,7 +19,7 @@ from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import 
 )
 from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.metadata_viewset import MetaDataViewSet
-from onadata.apps.logger.models import DataView, XForm
+from onadata.apps.logger.models import DataView, EntityList, Project, XForm
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import (
     EditorMinorRole,
@@ -396,6 +396,52 @@ class TestLinkedDatasetGate(MetaDataGateTestCase):
         response = self._update(row, {"data_value": self.link}, method="patch")
 
         self.assert_challenged(response)
+        row.refresh_from_db()
+        self.assertEqual(row.data_value, self.media_url)
+
+    def _entity_list(self, project):
+        return EntityList.objects.create(name="trees", project=project)
+
+    def test_linking_an_entity_list_is_challenged(self):
+        """The media download serves an entity list link as well."""
+        link = f"entity_list {self._entity_list(self.project).pk} trees"
+
+        response = self._create("media", link)
+
+        self.assert_challenged(response)
+        self.assertNotIn(link, self._media_values())
+
+    def test_turning_a_url_row_into_an_entity_list_link_is_challenged(self):
+        """A PATCH without the type is validated and gated as a media row."""
+        MetaData.media_add_uri(self.xform, self.media_url)
+        row = MetaData.objects.get(data_type="media", data_value=self.media_url)
+        link = f"entity_list {self._entity_list(self.project).pk} trees"
+
+        response = self._update(row, {"data_value": link}, method="patch")
+
+        self.assert_challenged(response)
+        row.refresh_from_db()
+        self.assertEqual(row.data_value, self.media_url)
+
+    def test_a_patch_cannot_link_data_the_user_cannot_manage(self):
+        """Without the type, the link target is still checked. The grant makes
+        sure that the check, not the gate, refuses it."""
+        alice = self._user("alice")
+        alices_project = Project.objects.create(
+            name="alice's", organization=alice, created_by=alice
+        )
+        self.assertFalse(ManagerRole.user_has_role(self.user, alices_project))
+        MetaData.media_add_uri(self.xform, self.media_url)
+        row = MetaData.objects.get(data_type="media", data_value=self.media_url)
+        link = f"entity_list {self._entity_list(alices_project).pk} trees"
+        grant = self._grant()
+
+        response = self._update(
+            row, {"data_value": link}, self._with_grant(grant), method="patch"
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assert_unspent(grant)
         row.refresh_from_db()
         self.assertEqual(row.data_value, self.media_url)
 

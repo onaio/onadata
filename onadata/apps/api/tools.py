@@ -43,6 +43,7 @@ from onadata.apps.api.models.organization_profile import (
 from onadata.apps.api.models.team import Team
 from onadata.apps.logger.models import DataView, EntityList, Instance, Project, XForm
 from onadata.apps.main.forms import QuickConverter
+from onadata.apps.main.models.meta_data import LINKED_DATASET_MODELS, linked_dataset_tag
 from onadata.apps.viewer.models.parsed_instance import datetime_from_str
 from onadata.libs.baseviewset import DefaultBaseViewset
 from onadata.libs.exceptions import NoRecordsPermission
@@ -616,13 +617,7 @@ def get_media_file_response(metadata, request=None):
 
         Looks for 'dataview 123 fruits.csv' or 'xform 345 fruits.csv'.
         """
-        model = None
-        if value.startswith("dataview"):
-            model = DataView
-        elif value.startswith("xform"):
-            model = XForm
-        elif value.startswith("entity_list"):
-            model = EntityList
+        model = LINKED_DATASET_MODELS.get(linked_dataset_tag(value))
 
         if model:
             parts = value.split()

@@ -12,11 +12,13 @@ from rest_framework.response import Response
 from onadata.apps.api.permissions import MetaDataObjectPermissions
 from onadata.apps.api.tools import get_media_file_response
 from onadata.apps.logger.models import XForm
-from onadata.apps.main.models.meta_data import MetaData, type_for_form
+from onadata.apps.main.models.meta_data import (
+    MetaData,
+    linked_dataset_tag,
+    type_for_form,
+)
 from onadata.libs.serializers.metadata_serializer import (
-    DATAVIEW_TAG,
     MEDIA_TYPE,
-    XFORM_TAG,
     MetaDataSerializer,
 )
 from onadata.libs import filters
@@ -74,19 +76,16 @@ def _introduces_admin_meta_perms(content_object, data_value):
 
 
 def _linked_dataset(data_type, data_value):
-    """``(tag, pk)`` of the form or data view whose data a row holding
-    ``data_type`` and ``data_value`` serves, or None.
+    """``(tag, pk)`` of the form, data view or entity list whose data a row
+    holding ``data_type`` and ``data_value`` serves, or None.
 
     Reads the value as the media download does. Anyone who can read the host
     form's media can download that data, so a link publishes it."""
-    if data_type != MEDIA_TYPE or not isinstance(data_value, str):
+    if data_type != MEDIA_TYPE:
         return None
-    parts = data_value.split()
-    tag = next(
-        (tag for tag in (DATAVIEW_TAG, XFORM_TAG) if data_value.startswith(tag)),
-        None,
-    )
-    if tag is None or len(parts) < 2:
+    tag = linked_dataset_tag(data_value)
+    parts = data_value.split() if tag else []
+    if len(parts) < 2:
         return None
     return tag, parts[1]
 
