@@ -17,7 +17,6 @@ from rest_framework.viewsets import ModelViewSet
 from rest_framework_guardian.filters import ObjectPermissionsFilter
 
 from onadata.apps.api.models import OrganizationProfile, Team
-from onadata.apps.api.models.organization_profile import is_organization_owners_team
 from onadata.apps.api.tools import (
     add_user_to_team,
     get_baseviewset_class,
@@ -88,18 +87,6 @@ def _stored_name(team, validated_data):
     return name
 
 
-def _takes_the_owners_name(team, validated_data):
-    """Whether the update gives ``team``, which has members, the name of the
-    Owners team of the organisation it ends up in."""
-    organization = validated_data.get("organization") or team.organization
-    owners_name = f"{organization.username}#{Team.OWNER_TEAM_NAME}"
-    return (
-        _stored_name(team, validated_data) == owners_name
-        and team.name != owners_name
-        and team.user_set.exists()
-    )
-
-
 def _share_owners(team, project, role_name, grants_new_admin):
     """The accounts owning the team, the project, and each form of the project
     that the share makes someone an owner or manager of, as
@@ -141,31 +128,28 @@ def _demoted_organizations(team, project, role_name):
     role of an Owners team away."""
     if role_name in ADMIN_ROLE_NAMES:
         return []
-    owned = _owned_organizations(team)
+    owned = _owned_organizations(team.name)
     if owned and holds_roles(team, [(project, ManagerRole)]):
         return owned
     return []
 
 
-def _owned_organizations(team):
-    """The organisations whose owners the members of ``team`` are.
+def _owned_organizations(name):
+    """The organisations whose owners the members of a team named ``name``
+    are.
 
     Ownership follows the group name alone. ``Team.save`` keeps the name of a
     team moved to an organisation whose username starts that name. So a moved
-    Owners team can make its members owners of the organisation it left."""
-    username, _sep, name = team.name.rpartition("#")
-    if name != Team.OWNER_TEAM_NAME:
+    Owners team can make its members owners of the organisation it left, and
+    a team can take the Owners name of an organisation it is not in."""
+    username, _sep, team_name = name.rpartition("#")
+    if team_name != Team.OWNER_TEAM_NAME:
         return []
     return list(
         OrganizationProfile.objects.filter(user__username=username).values_list(
             "user_id", flat=True
         )
     )
-
-
-def _renames_or_moves(team, validated_data) -> bool:
-    """Whether the update changes the stored name of ``team``."""
-    return _stored_name(team, validated_data) != team.name
 
 
 # pylint: disable=too-many-ancestors
@@ -212,7 +196,9 @@ class TeamViewSet(
             return None
         if team.user_set.filter(pk=user.pk).exists():
             return None
-        owned = _owned_organizations(team) if is_gated(GATE_GRANT_ORG_ADMIN) else []
+        owned = (
+            _owned_organizations(team.name) if is_gated(GATE_GRANT_ORG_ADMIN) else []
+        )
         gated = changed_gated_actions(
             (
                 (GATE_GRANT_ORG_ADMIN, bool(owned)),
@@ -240,7 +226,7 @@ class TeamViewSet(
         if not is_gated(GATE_REMOVE_ORG_ADMIN):
             return None
         leaves = user is None or team.user_set.filter(pk=user.pk).exists()
-        owned = _owned_organizations(team) if leaves else []
+        owned = _owned_organizations(team.name) if leaves else []
         if not owned:
             return None
         return self.check_step_up(request, GATE_REMOVE_ORG_ADMIN, owners=owned)
@@ -288,26 +274,31 @@ class TeamViewSet(
         )
 
     def _update_refusal(self, request, team, validated_data):
-        """The members of a team with the Owners name are organisation owners,
-        so a team that takes that name makes them owners, and a renamed or
-        moved Owners team no longer does. A moved team keeps its roles on the
-        old organisation's projects and forms, so moving it hands them to the
-        new organisation's admins.
+        """The members of a team with an Owners name are owners of the
+        organisation that the name gives, so a team that takes that name makes
+        them owners, and a renamed Owners team no longer does. A moved team
+        keeps its roles on the old organisation's projects and forms, so moving
+        it hands them to the new organisation's admins.
 
         One grant covers every change the update makes, under the first
         audience the deployment gates."""
         organization = validated_data.get("organization")
+        new_name = _stored_name(team, validated_data)
+        renamed = new_name != team.name
+        lost = (
+            _owned_organizations(team.name)
+            if renamed and is_gated(GATE_REMOVE_ORG_ADMIN)
+            else []
+        )
+        gained = (
+            _owned_organizations(new_name)
+            if renamed and is_gated(GATE_GRANT_ORG_ADMIN) and team.user_set.exists()
+            else []
+        )
         gated = changed_gated_actions(
             (
-                (
-                    GATE_GRANT_ORG_ADMIN,
-                    lambda: _takes_the_owners_name(team, validated_data),
-                ),
-                (
-                    GATE_REMOVE_ORG_ADMIN,
-                    lambda: is_organization_owners_team(team)
-                    and _renames_or_moves(team, validated_data),
-                ),
+                (GATE_GRANT_ORG_ADMIN, bool(gained)),
+                (GATE_REMOVE_ORG_ADMIN, bool(lost)),
                 (
                     GATE_SHARE_TEAM_ADMIN,
                     organization not in (None, team.organization),
@@ -320,8 +311,8 @@ class TeamViewSet(
             request,
             gated[0],
             owners={
-                GATE_GRANT_ORG_ADMIN: (organization or team.organization,),
-                GATE_REMOVE_ORG_ADMIN: (team.organization_id,),
+                GATE_GRANT_ORG_ADMIN: gained,
+                GATE_REMOVE_ORG_ADMIN: lost,
                 GATE_SHARE_TEAM_ADMIN: chain((organization,), team_owners(team)),
             },
             covers=((action, True) for action in gated[1:]),

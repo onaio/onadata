@@ -14,21 +14,22 @@ from guardian.shortcuts import get_perms
 from onadata.apps.api.models.organization_profile import (
     get_or_create_organization_owners_team,
 )
+from onadata.apps.api.models.team import Team
 from onadata.apps.api.tests.viewsets.test_stepup_org_two_factor_admin_removal import (
     UNRELATED,
     AdminRemovalTestCase,
     OwnersTeamProjectRemovalTestCase,
 )
+from onadata.apps.api.tools import add_user_to_team
 from onadata.apps.api.viewsets.team_viewset import TeamViewSet
 from onadata.libs.permissions import ManagerRole, OwnerRole, ReadOnlyRole
 from onadata.libs.stepup.policy import GATE_GRANT_ORG_ADMIN, GATE_REMOVE_ORG_ADMIN
 from onadata.libs.test_utils.stepup import StepUpGateTestCase, gating
 
 
-class MovedOwnersTeamTestCase(AdminRemovalTestCase):
-    """The Owners team of ``denoinc`` has moved to ``deno``. ``deno`` starts
-    the name ``denoinc#Owners``, so ``Team.save`` keeps that name, and its
-    members stay owners of ``denoinc``. ``deno`` requires nothing."""
+class PrefixOrgTestCase(AdminRemovalTestCase):
+    """``self.user`` also owns ``deno``, whose username starts ``denoinc``.
+    ``deno`` requires nothing. ``carol`` is in no team."""
 
     def setUp(self):
         super().setUp()
@@ -37,13 +38,37 @@ class MovedOwnersTeamTestCase(AdminRemovalTestCase):
         self.deno, self.organization = self.organization, home
         self._require_of(self.deno, [])
         self.owners_team = get_or_create_organization_owners_team(self.organization)
+        self.carol = self._create_user("carol", "carol", create_profile=True)
+
+    def _rename(self, team, name):
+        view = TeamViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch(
+            "/", data={"name": name}, format="json", **self.extra
+        )
+        return view(request, pk=team.pk)
+
+    def _name_of(self, team):
+        team.refresh_from_db()
+        return team.name
+
+    def assert_denoinc_requires_it(self, response, audience):
+        self.assert_enrol_required(response)
+        self.assertEqual(response.data["organization"], "denoinc")
+        self.assertEqual(response.data["audience"], audience)
+
+
+class MovedOwnersTeamTestCase(PrefixOrgTestCase):
+    """The Owners team of ``denoinc`` has moved to ``deno``. ``deno`` starts
+    the name ``denoinc#Owners``, so ``Team.save`` keeps that name, and its
+    members stay owners of ``denoinc``."""
+
+    def setUp(self):
+        super().setUp()
         self.owners_team.organization = self.deno.user
         self.owners_team.save()
-        self.owners_team.refresh_from_db()
-        self.assertEqual(self.owners_team.name, "denoinc#Owners")
+        self.assertEqual(self._name_of(self.owners_team), "denoinc#Owners")
         self.assert_org_owns(self.owners_team.organization, self.deno)
         self.assertTrue(self.organization.is_organization_owner(self.alice))
-        self.carol = self._create_user("carol", "carol", create_profile=True)
 
     def _members(self, method, username):
         view = TeamViewSet.as_view({method: "members"})
@@ -53,10 +78,6 @@ class MovedOwnersTeamTestCase(AdminRemovalTestCase):
     def _in_team(self, user):
         return self.owners_team.user_set.filter(pk=user.pk).exists()
 
-    def assert_denoinc_requires_it(self, response):
-        self.assert_enrol_required(response)
-        self.assertEqual(response.data["organization"], "denoinc")
-
 
 @gating(GATE_GRANT_ORG_ADMIN)
 class TestJoiningAMovedOwnersTeam(MovedOwnersTeamTestCase):
@@ -64,7 +85,9 @@ class TestJoiningAMovedOwnersTeam(MovedOwnersTeamTestCase):
         """The new member would own ``denoinc``."""
         self._require(UNRELATED)
 
-        self.assert_denoinc_requires_it(self._members("post", "carol"))
+        self.assert_denoinc_requires_it(
+            self._members("post", "carol"), GATE_GRANT_ORG_ADMIN
+        )
         self.assertFalse(self._in_team(self.carol))
         self.assertFalse(self.organization.is_organization_owner(self.carol))
 
@@ -84,7 +107,9 @@ class TestLeavingAMovedOwnersTeam(MovedOwnersTeamTestCase):
         """``alice`` would stop owning ``denoinc``."""
         self._require(UNRELATED)
 
-        self.assert_denoinc_requires_it(self._members("delete", "alice"))
+        self.assert_denoinc_requires_it(
+            self._members("delete", "alice"), GATE_REMOVE_ORG_ADMIN
+        )
         self.assertTrue(self._in_team(self.alice))
 
     def test_leaving_goes_through_when_not_required(self):
@@ -94,6 +119,64 @@ class TestLeavingAMovedOwnersTeam(MovedOwnersTeamTestCase):
         self.assertEqual(self._members("delete", "alice").status_code, 201)
         self.assertFalse(self._in_team(self.alice))
         self.assertFalse(self.organization.is_organization_owner(self.alice))
+
+
+@gating(GATE_GRANT_ORG_ADMIN, GATE_REMOVE_ORG_ADMIN)
+class TestRenamingAMovedOwnersTeam(MovedOwnersTeamTestCase):
+    def test_renaming_is_refused_when_the_named_org_requires_anything(self):
+        """The members would stop owning ``denoinc``."""
+        self._require(UNRELATED)
+
+        self.assert_denoinc_requires_it(
+            self._rename(self.owners_team, "former"), GATE_REMOVE_ORG_ADMIN
+        )
+        self.assertEqual(self._name_of(self.owners_team), "denoinc#Owners")
+        self.assertTrue(self.organization.is_organization_owner(self.alice))
+
+    def test_renaming_goes_through_when_not_required(self):
+        """The same rename, once ``denoinc`` requires nothing."""
+        self._require([])
+
+        self.assertEqual(self._rename(self.owners_team, "former").status_code, 200)
+        self.assertEqual(self._name_of(self.owners_team), "deno#former")
+        self.assertFalse(self.organization.is_organization_owner(self.alice))
+
+
+@gating(GATE_GRANT_ORG_ADMIN, GATE_REMOVE_ORG_ADMIN)
+class TestTakingTheOwnersNameOfAnotherOrg(PrefixOrgTestCase):
+    """The Owners team of ``denoinc`` was renamed away, so its name is free.
+    ``deno`` starts that name, so a team of ``deno`` can take it, and its
+    members become owners of ``denoinc``."""
+
+    def setUp(self):
+        super().setUp()
+        Team.objects.filter(pk=self.owners_team.pk).update(name="denoinc#former")
+        self.deno_team = Team.objects.create(
+            name="deno#dreamteam", organization=self.deno.user
+        )
+        add_user_to_team(self.deno_team, self.carol)
+        self.assertFalse(Team.objects.filter(name="denoinc#Owners").exists())
+        self.assertFalse(self.organization.is_organization_owner(self.carol))
+
+    def test_taking_it_is_refused_when_the_named_org_requires_anything(self):
+        """``carol`` would own ``denoinc``."""
+        self._require(UNRELATED)
+
+        self.assert_denoinc_requires_it(
+            self._rename(self.deno_team, "denoinc#Owners"), GATE_GRANT_ORG_ADMIN
+        )
+        self.assertEqual(self._name_of(self.deno_team), "deno#dreamteam")
+        self.assertFalse(self.organization.is_organization_owner(self.carol))
+
+    def test_taking_it_goes_through_when_not_required(self):
+        """The same rename, once ``denoinc`` requires nothing."""
+        self._require([])
+
+        response = self._rename(self.deno_team, "denoinc#Owners")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._name_of(self.deno_team), "denoinc#Owners")
+        self.assertTrue(self.organization.is_organization_owner(self.carol))
 
 
 class OwnersTeamDemotionTestCase(OwnersTeamProjectRemovalTestCase):
