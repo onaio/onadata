@@ -34,10 +34,15 @@ INVALID_REQUEST = "invalid_request"
 STEP_UP_FAILED = "step_up_failed"
 
 #: Reasons ona-oidc gives when the server is at fault: the cache did not store
-#: the state or the grant, or no auth server carries a STEP_UP block.
-#: ``callback`` answers 503 for these, not 403, as ``start`` does.
+#: the state or the grant, no auth server carries a STEP_UP block, or the
+#: client settings or the ``CLAIM`` or ``SATISFIED_BY`` of the server are not
+#: valid. ``callback`` answers 503 for these, not 403, as ``start`` does.
 STORAGE_FAILED = "storage_failed"
-SERVER_FAULTS = frozenset({STORAGE_FAILED, STEP_UP_UNAVAILABLE})
+CLIENT_UNCONFIGURED = "client_unconfigured"
+CLAIM_UNCONFIGURED = "claim_unconfigured"
+SERVER_FAULTS = frozenset(
+    {STORAGE_FAILED, STEP_UP_UNAVAILABLE, CLIENT_UNCONFIGURED, CLAIM_UNCONFIGURED}
+)
 
 
 class StepUpViewSet(StepUpCallbackMixin, ViewSet):

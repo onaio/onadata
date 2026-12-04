@@ -379,6 +379,23 @@ class TestFederatedStepUp(TestCase):
             {"error": "step_up_unavailable", "reason": "step_up_unavailable"},
         )
 
+    def test_client_or_claim_settings_that_are_not_valid_are_a_503(self):
+        """ona-oidc refuses with ``client_unconfigured`` when it cannot read
+        the client settings, and with ``claim_unconfigured`` when ``CLAIM``
+        or ``SATISFIED_BY`` is not valid. The server is at fault, so the
+        caller gets 503, not 403."""
+        for reason in ("client_unconfigured", "claim_unconfigured"):
+            with self.subTest(reason=reason), patch.object(
+                StepUpViewSet, "complete_step_up", return_value=(None, reason)
+            ):
+                response = self._json_callback(SATISFYING)
+
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(
+                    response.data,
+                    {"error": "step_up_unavailable", "reason": reason},
+                )
+
     def test_a_token_for_another_user_is_still_a_403(self):
         """Only a storage fault is a 503. A token for another user is a
         refused step-up."""
