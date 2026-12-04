@@ -47,10 +47,14 @@ class TextItService:
         self.inactive_reason = ""
         self.flow_title = flow_title
 
-    def save(self):
+    def save(self, write_destination=True):
         """
         Creates and updates RestService and MetaData objects with textit or
         rapidpro service properties.
+
+        With ``write_destination`` False, the stored token, flow and contacts
+        of the form and of the source forms of a merged dataset stay as they
+        are.
         """
         service = RestService() if not self.pk else RestService.objects.get(pk=self.pk)
 
@@ -72,10 +76,16 @@ class TextItService:
         self.active = service.active
         self.inactive_reason = service.inactive_reason
 
+        MetaData.textit_flow_details(self.xform, data_value=self.flow_title)
+        if write_destination:
+            self._save_destination()
+
+    def _save_destination(self):
+        """Store the token, flow and contacts for the form, and copy them to
+        the source forms of a merged dataset."""
         data_value = f"{self.auth_token}|{self.flow_uuid}|{self.contacts}"
 
         MetaData.textit(self.xform, data_value=data_value)
-        MetaData.textit_flow_details(self.xform, data_value=self.flow_title)
 
         if self.xform.is_merged_dataset:
             for xform in self.xform.mergedxform.xforms.all():

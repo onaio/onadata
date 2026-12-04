@@ -17,11 +17,20 @@ from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixi
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.last_modified_mixin import LastModifiedMixin
 from onadata.libs.serializers.restservices_serializer import RestServiceSerializer
+from onadata.libs.serializers.textit_serializer import (
+    DESTINATION_FIELDS as TEXTIT_DESTINATION_FIELDS,
+)
 from onadata.libs.serializers.textit_serializer import TextItSerializer
+from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.policy import GATE_CHANGE_WEBHOOK
 from onadata.libs.utils.common_tags import TEXTIT
 
 # pylint: disable=invalid-name
 BaseViewset = get_baseviewset_class()
+
+#: Fields that set which form's data a service sends, in what format, and to
+#: what URL.
+DESTINATION_FIELDS = ("xform", "name", "service_url")
 
 
 def get_serializer_class(name):
@@ -38,8 +47,22 @@ def get_serializer_class(name):
     return RestServiceSerializer
 
 
+def _changes_destination(instance, validated_data) -> bool:
+    if any(
+        field in validated_data and validated_data[field] != getattr(instance, field)
+        for field in DESTINATION_FIELDS
+    ):
+        return True
+    if instance.name == TEXTIT:
+        # The TextIt fields are not on the row, so any write to one is gated
+        # without a comparison to a stored value.
+        return any(field in validated_data for field in TEXTIT_DESTINATION_FIELDS)
+    return False
+
+
 # pylint: disable=too-many-ancestors
 class RestServicesViewSet(
+    RequiresStepUp,
     AuthenticateHeaderMixin,
     CacheControlMixin,
     LastModifiedMixin,
@@ -68,6 +91,27 @@ class RestServicesViewSet(
             return serializer_class
 
         return super().get_serializer_class()
+
+    def create(self, request, *args, **kwargs):
+        """Add a service, which needs a grant where webhooks are gated."""
+        return self.gated_create(
+            request, lambda _data: self.check_step_up(request, GATE_CHANGE_WEBHOOK)
+        )
+
+    def update(self, request, *args, **kwargs):
+        """Change a service, which needs a grant if it changes where the
+        service sends."""
+        return self.gated_update(
+            request,
+            lambda service, data: self._update_refusal(request, service, data),
+            partial=kwargs.pop("partial", False),
+        )
+
+    def _update_refusal(self, request, service, validated_data):
+        """Refuse sending ``service`` somewhere else without a grant."""
+        if not _changes_destination(service, validated_data):
+            return None
+        return self.check_step_up(request, GATE_CHANGE_WEBHOOK)
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()

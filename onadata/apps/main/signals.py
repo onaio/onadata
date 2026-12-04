@@ -78,10 +78,12 @@ def accept_project_invitation(sender, instance=None, created=False, **kwargs):
     if created:
         # pylint: disable=invalid-name
         ProjectInvitation = apps.get_model("logger", "ProjectInvitation")  # noqa: N806
+        # Each share holds its project's lock until the registration commits.
+        # A fixed order stops two registrations from deadlocking.
         invitation_qs = ProjectInvitation.objects.filter(
             email=instance.email,
             status=ProjectInvitation.Status.PENDING,
-        )
+        ).order_by("project_id")
         now = timezone.now()
         # ShareProject needs to be imported inline because otherwise we get
         # django.core.exceptions.AppRegistryNotReady: Apps aren't loaded yet.

@@ -10,7 +10,12 @@ from rest_framework import serializers
 
 from onadata.apps.api.tasks import share_project_async
 from onadata.libs.models.share_project import ShareProject
-from onadata.libs.permissions import ROLES, OwnerRole, get_object_users_with_permissions
+from onadata.libs.permissions import (
+    ROLES,
+    OwnerRole,
+    get_object_users_with_permissions,
+    is_anonymous_username,
+)
 from onadata.libs.serializers.fields.project_field import ProjectField
 
 User = get_user_model()
@@ -37,13 +42,15 @@ class ShareProjectSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         created_instances = []
+        repeat_only = validated_data.pop("repeat_only", False)
 
         for username in validated_data.pop("username").split(","):
             validated_data["username"] = username
             instance = ShareProject(**validated_data)
             created_instances.append(instance)
             share_project_async.apply_async(
-                args=[instance.project.pk, instance.username, instance.role]
+                args=[instance.project.pk, instance.username, instance.role],
+                kwargs={"repeat_only": True} if repeat_only else None,
             )
 
         return created_instances
@@ -59,6 +66,10 @@ class ShareProjectSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         for username in attrs.get("username").split(","):
+            if is_anonymous_username(username):
+                raise serializers.ValidationError(
+                    {"username": _("Cannot share with the anonymous user.")}
+                )
             user = User.objects.get(username=username)
             project = attrs.get("project")
 

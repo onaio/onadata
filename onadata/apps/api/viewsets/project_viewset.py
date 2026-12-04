@@ -5,11 +5,14 @@ The /projects API endpoint implementation.
 
 import logging
 
+from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext as _
 
+from multidb.pinning import use_master
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -54,6 +57,24 @@ from onadata.libs.serializers.xform_serializer import (
     XFormCreateSerializer,
     XFormSerializer,
 )
+from onadata.libs.stepup import RequiresStepUp
+from onadata.libs.stepup.drf import locked
+from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
+from onadata.libs.stepup.policy import (
+    GATE_INVITE_PROJECT_ADMIN,
+    GATE_PUBLISH_DATA,
+    GATE_SHARE_FORM_ADMIN,
+    GATE_SHARE_PROJECT_ADMIN,
+    GATE_TRANSFER_PROJECT,
+    is_gated,
+)
+from onadata.libs.stepup.sharing import (
+    grants_admin_role,
+    holds_roles,
+    move_appoints_admins,
+    moves_form_to_another_account,
+    project_admin_roles_granted,
+)
 from onadata.libs.utils.cache_tools import (
     clear_project_owner_cache,
     get_project_cache_key,
@@ -70,6 +91,24 @@ logger = logging.getLogger(__name__)
 
 # pylint: disable=invalid-name
 BaseViewset = get_baseviewset_class()
+User = get_user_model()
+
+
+def _publishes_data(project, validated_data):
+    """Saving a public project makes every private form in it public, data
+    included, whether or not ``public`` is what changed. That write goes to
+    the primary, so the check reads the primary too."""
+    if not validated_data.get("shared", project.shared):
+        return False
+    if not project.shared:
+        return True
+    with use_master:
+        return project.xform_set.filter(shared=False).exists()
+
+
+def _transfers(project, validated_data):
+    new_owner = validated_data.get("organization", project.organization)
+    return new_owner != project.organization
 
 
 # pylint: disable=too-many-ancestors
@@ -80,6 +119,7 @@ class ProjectViewSet(
     LabelsMixin,
     ProfilerMixin,
     RevisionMixin,
+    RequiresStepUp,
     BaseViewset,
     ModelViewSet,
 ):
@@ -131,10 +171,57 @@ class ProjectViewSet(
 
         return super().get_queryset()
 
+    def _update_refusal(self, request, project, validated_data):
+        """Refuse whichever gated change saving ``validated_data`` would make,
+        or None."""
+        return self.gated_change_refusal(
+            request,
+            (
+                (GATE_TRANSFER_PROJECT, lambda: _transfers(project, validated_data)),
+                (GATE_PUBLISH_DATA, lambda: _publishes_data(project, validated_data)),
+            ),
+        )
+
+    @staticmethod
+    def _check_form_move(request, project, xform):
+        """Raise ``StepUpRefused`` if moving ``xform`` into ``project`` needs
+        a grant the request does not carry.
+
+        Moving a form into another account's project hands that account the
+        form and its data. A form with neither public visibility nor public
+        data takes on a public project's visibility. The form's meta
+        permissions, re-applied after the move, can make the new project's
+        users its owners or managers. Where transfers are gated, the transfer
+        grant covers that."""
+        transfers = moves_form_to_another_account(xform, project)
+
+        def appoints_admins_not_covered_by_a_transfer():
+            if transfers and is_gated(GATE_TRANSFER_PROJECT):
+                return False
+            return move_appoints_admins(xform, project)
+
+        require_gated_change(
+            request,
+            (
+                (GATE_TRANSFER_PROJECT, transfers),
+                (GATE_SHARE_FORM_ADMIN, appoints_admins_not_covered_by_a_transfer),
+                (
+                    GATE_PUBLISH_DATA,
+                    project.shared and not (xform.shared or xform.shared_data),
+                ),
+            ),
+        )
+
     def update(self, request, *args, **kwargs):
         """Updates project properties and set's cache with the updated records."""
         project_id = kwargs.get("pk")
-        response = super().update(request, *args, **kwargs)
+        response = self.gated_update(
+            request,
+            lambda project, data: self._update_refusal(request, project, data),
+            partial=kwargs.pop("partial", False),
+        )
+        if not status.is_success(response.status_code):
+            return response
         clear_project_owner_cache(project_id)
         safe_cache_set(
             get_project_cache_key(project_id, request, api_version=self.api_version),
@@ -167,7 +254,16 @@ class ProjectViewSet(
         # pylint: disable=attribute-defined-outside-init
         project = self.object = self.get_object()
         if request.method.upper() == "POST":
-            survey = utils.publish_project_xform(request, project)
+            try:
+                survey = utils.publish_project_xform(
+                    request,
+                    project,
+                    check_move=lambda xform: self._check_form_move(
+                        request, project, xform
+                    ),
+                )
+            except StepUpRefused as refused:
+                return self.step_up_refusal(request, refused.reason, refused.audiences)
 
             if isinstance(survey, XForm):
                 if "formid" in request.data:
@@ -204,6 +300,32 @@ class ProjectViewSet(
 
         return Response(serializer.data)
 
+    def _share_admin_refusal(self, request, validated_data):
+        """Refuse appointing a project owner or manager without a grant.
+
+        The role may be named outright or reached on a form through its meta
+        permissions. A target who already holds the role needs no grant, and
+        the share is then marked ``repeat_only`` in ``validated_data``. The
+        task checks such a share again when it runs, in case a role was
+        revoked in between.
+
+        A share that grants no admin role is marked too. The task reads the
+        meta permissions again, and drops the share if they now make it
+        appoint an admin."""
+        if not is_gated(GATE_SHARE_PROJECT_ADMIN):
+            return None
+        granted = project_admin_roles_granted(self.object, validated_data["role"])
+        if not granted:
+            validated_data["repeat_only"] = True
+            return None
+        targets = User.objects.filter(
+            username__in=validated_data["username"].split(",")
+        )
+        if all(holds_roles(user, granted) for user in targets):
+            validated_data["repeat_only"] = True
+            return None
+        return self.check_step_up(request, GATE_SHARE_PROJECT_ADMIN)
+
     @action(methods=["PUT"], detail=True)
     def share(self, request, *args, **kwargs):
         """
@@ -222,6 +344,10 @@ class ProjectViewSet(
         else:
             serializer = ShareProjectSerializer(data=data)
         if serializer.is_valid():
+            if not remove:
+                refusal = self._share_admin_refusal(request, serializer.validated_data)
+                if refusal is not None:
+                    return refusal
             serializer.save()
             email_msg = data.get("email_msg")
             if email_msg:
@@ -276,6 +402,24 @@ class ProjectViewSet(
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    def _invite_admin_refusal(self, request, validated_data, invitation=None):
+        """An accepted invitation confers its role, meta permissions
+        included, so inviting an owner or manager needs the same factor as
+        sharing with one. Pointing an admin invitation at another email invites
+        someone new."""
+        if not is_gated(GATE_INVITE_PROJECT_ADMIN):
+            return None
+        role = validated_data["role"]
+        if not grants_admin_role(validated_data["project"].xform_set.all(), role):
+            return None
+        if (
+            invitation is not None
+            and invitation.role == role
+            and invitation.email == validated_data["email"]
+        ):
+            return None
+        return self.check_step_up(request, GATE_INVITE_PROJECT_ADMIN)
+
     @action(
         detail=True,
         methods=["GET", "POST", "PUT"],
@@ -302,31 +446,44 @@ class ProjectViewSet(
             data = draft_request_data
             serializer = self.get_serializer(data=data)
             serializer.is_valid(raise_exception=True)
+            serializer.check_can_save()
+            refusal = self._invite_admin_refusal(request, serializer.validated_data)
+            if refusal is not None:
+                return refusal
             serializer.save()
             return Response(serializer.data)
 
         if method == "PUT":
-            invitation_id = request.data.get("invitation_id")
-            try:
-                invitation = get_object_or_404(
-                    ProjectInvitation,
-                    pk=invitation_id,
-                    project=project,
-                )
-            except (ValueError, TypeError, OverflowError) as error:
-                raise Http404 from error
-            draft_request_data = self.request.data.copy()
-            draft_request_data["project"] = project.pk
-            data = draft_request_data
-            serializer = self.get_serializer(
-                invitation,
-                data=data,
-            )
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-            return Response(serializer.data)
+            return self._update_invitation(request, project)
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _update_invitation(self, request, project):
+        """Update a pending invitation. The row stays locked from the status
+        check to the save, so a concurrent revocation is not undone."""
+        invitation_id = request.data.get("invitation_id")
+        try:
+            invitation = get_object_or_404(
+                ProjectInvitation,
+                pk=invitation_id,
+                project=project,
+            )
+        except (ValueError, TypeError, OverflowError) as error:
+            raise Http404 from error
+        data = request.data.copy()
+        data["project"] = project.pk
+        with transaction.atomic():
+            invitation = locked(invitation)
+            serializer = self.get_serializer(invitation, data=data)
+            serializer.is_valid(raise_exception=True)
+            serializer.check_can_save()
+            refusal = self._invite_admin_refusal(
+                request, serializer.validated_data, invitation
+            )
+            if refusal is not None:
+                return refusal
+            serializer.save()
+        return Response(serializer.data)
 
     @action(detail=True, methods=["POST"], url_path="revoke-invitation")
     def revoke_invitation(self, request, *args, **kwargs):

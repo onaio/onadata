@@ -164,6 +164,8 @@ organization. No other team grants those permissions, regardless of its name.
    <b>POST</b> /api/v1/teams/<code>{pk}</code>/members
    </pre>
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Response
 ^^^^^^^^
 
@@ -184,6 +186,8 @@ project; other callers receive ``403 FORBIDDEN`` and no permissions change.
    <pre class="prettyprint">
    <b>POST</b> /api/v1/teams/<code>{pk}</code>/share
    </pre>
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^
