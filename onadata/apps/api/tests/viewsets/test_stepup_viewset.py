@@ -4,9 +4,11 @@ Tests for the federated step-up endpoints a client's popup drives.
 """
 
 import time
+from contextlib import contextmanager
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
@@ -297,14 +299,21 @@ class TestFederatedStepUp(TestCase):
         url, self.state = start_step_up("kc", "require-auth-toggle", self.user)
         self.nonce = parse_qs(urlparse(url).query)["nonce"][0]
 
-    def _complete(self, claims, user=None, state=None):
+    @contextmanager
+    def _provider(self, claims):
+        """The provider answers the code exchange with ``claims``. Yields the
+        mock of the token request."""
         claims = {"auth_time": time.time(), "nonce": self.nonce, **claims}
         with patch(
             "oidc.stepup.OpenIDClient.retrieve_tokens_using_auth_code",
             return_value={"id_token": "t"},
-        ), patch(
+        ) as exchange, patch(
             "oidc.stepup.OpenIDClient.verify_and_decode_id_token", return_value=claims
         ):
+            yield exchange
+
+    def _complete(self, claims, user=None, state=None):
+        with self._provider(claims):
             request = type("R", (), {"user": user or self.user})()
             return StepUpViewSet().complete_step_up(
                 request, code="c", state=state or self.state, auth_server="kc"
@@ -326,6 +335,47 @@ class TestFederatedStepUp(TestCase):
 
         self.assertIsNone(grant)
         self.assertEqual(reason, "state_user_mismatch")
+
+    def _popup_callback(self):
+        request = APIRequestFactory().get(
+            "/api/v1/stepup/callback",
+            {"code": CALLBACK_CODE, "state": self.state},
+            HTTP_ACCEPT="text/html",
+        )
+        force_authenticate(request, user=self.user)
+        return StepUpViewSet.as_view({"get": "callback"})(request)
+
+    def test_a_popup_callback_with_no_usable_origin_leaves_the_state_unspent(self):
+        """The popup page cannot post a grant without a usable
+        ``STEP_UP_POPUP_ORIGIN``. The callback answers 500 before it reads the
+        state, so no code exchange runs and the state stays redeemable."""
+        self.assertIsNone(getattr(settings, "STEP_UP_POPUP_ORIGIN", None))
+        for origins in ({}, {"STEP_UP_POPUP_ORIGIN": "app.test"}):
+            with self.subTest(**origins), override_settings(**origins):
+                with self._provider(SATISFYING) as exchange:
+                    response = self._popup_callback()
+
+                self.assertEqual(response.status_code, 500)
+                exchange.assert_not_called()
+
+        grant, reason = self._complete(SATISFYING)
+
+        self.assertIsNone(reason)
+        self.assertTrue(spend_grant(self.user.pk, "require-auth-toggle", grant))
+
+    @override_settings(STEP_UP_POPUP_ORIGIN="https://app.test")
+    def test_a_popup_callback_with_a_usable_origin_posts_the_grant(self):
+        """With a usable origin, the popup callback spends the state and
+        posts the grant to that origin."""
+        with self._provider(SATISFYING) as exchange:
+            response = self._popup_callback()
+
+        self.assertEqual(response.status_code, 200)
+        exchange.assert_called_once()
+        body = response.content.decode()
+        self.assertIn('"https://app.test"', body)
+        self.assertIn('"grant": "', body)
+        self.assertEqual(self._complete(SATISFYING), (None, "state_unknown"))
 
     @override_settings(DEBUG=False)
     def test_an_error_report_hides_the_callback_code_and_state(self):

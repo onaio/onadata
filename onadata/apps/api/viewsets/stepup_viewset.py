@@ -113,11 +113,10 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
                 {"error": INVALID_REQUEST}, status=status.HTTP_400_BAD_REQUEST
             )
 
-        grant, reason = self.complete_step_up(request, code, state, auth_server)
-
         if popup:
-            return self.step_up_popup_response(grant, reason)
+            return self.step_up_popup_callback(request, code, state, auth_server)
 
+        grant, reason = self.complete_step_up(request, code, state, auth_server)
         if grant is None:
             # ``reason`` names the check that failed, not what the user did. A
             # cancelled prompt and a provider with no MFA can look alike, so a

@@ -419,7 +419,9 @@ profile gets no challenge.
 
    If a browser opens the callback, it gets a page. The page posts
    ``{"type": "oidc-step-up", "verified": true, "grant": "..."}`` to its
-   opener at ``STEP_UP_POPUP_ORIGIN``. Other callers get ``{"grant": "..."}``,
+   opener at ``STEP_UP_POPUP_ORIGIN``. If that setting is not an http or
+   https origin, the page answers **500** before it reads the state. The
+   state then stays usable. Other callers get ``{"grant": "..."}``,
    or **403** ``step_up_failed`` with a ``reason``. ``start`` answers **400**
    with ``not_gated`` for an audience that is not gated. It answers **400**
    with ``not_federated`` in local mode.
