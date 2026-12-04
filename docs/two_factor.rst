@@ -419,9 +419,12 @@ profile gets no challenge.
 
    If a browser opens the callback, it gets a page. The page posts
    ``{"type": "oidc-step-up", "verified": true, "grant": "..."}`` to its
-   opener at ``STEP_UP_POPUP_ORIGIN``. If that setting is not an http or
-   https origin, the page answers **500** before it reads the state. The
-   state then stays usable. Other callers get ``{"grant": "..."}``,
+   opener at the origin of ``STEP_UP_POPUP_ORIGIN``. Set it to an http or
+   https URL with a valid host, such as ``https://app.example``. The page
+   uses only the origin and drops a path. If the setting is not such a URL,
+   or has a space at the start or the end, the page answers **500** before
+   it reads the state. The state then stays usable. Other callers get
+   ``{"grant": "..."}``,
    or **403** ``step_up_failed`` with a ``reason``. If the cache does not
    store the state or the grant, they get **503** ``step_up_unavailable``
    with reason ``storage_failed``. Try again later. They also get **503**
@@ -444,10 +447,12 @@ profile gets no challenge.
    proof. The attacker then passes step-up with their own factor.
 
    Set ``REQUIRE_VERIFIED_EMAIL`` to ``False`` in the ``STEP_UP`` block only
-   if the provider proves that the user owns the address in a different way,
-   or sends only the ``emails`` list. The ``CHECK_EMAIL_VERIFIED`` and
-   ``REQUIRE_VERIFIED_EMAIL`` settings of the provider entry then apply, as
-   they do for login.
+   if the provider proves in a different way that the user owns the address.
+   The ``CHECK_EMAIL_VERIFIED`` and ``REQUIRE_VERIFIED_EMAIL`` settings of
+   the provider entry then apply, as they do for login. Both are off by
+   default. Thus, with the defaults, this setting removes all checks of the
+   address, and an address that the provider did not verify passes step-up.
+   ona-oidc's ``oidc.W006`` warns about this.
 
    The callback refuses a token whose ``auth_time`` is before the start of
    the step-up. If the clock of the provider is behind the clock of this
@@ -499,14 +504,30 @@ block of the provider (``oidc.E003``), reports an error. uWSGI then answers
 each request with an error. To make the process exit, set ``need-app = true``.
 ``manage.py check`` shows all results.
 
-Step-up always uses the authorization code flow. Thus, ``oidc.E003``
-reports a provider that has a ``STEP_UP`` block but no ``TOKEN_ENDPOINT``
-that is an absolute http or https URL, also where login uses the implicit
-flow. ``oidc.E003`` also reports an ``AUTHORIZATION_ENDPOINT`` that is not
-an absolute http or https URL, such as ``/authorize``. Set both endpoints
-on that provider before you upgrade, or the application does not start. A
-``STEP_UP_POPUP_ORIGIN`` that is set but is not an http or https origin is
-also ``oidc.E003``.
+``oidc.E003`` stops the start if a provider that has a ``STEP_UP`` block
+does not obey these rules. Step-up always uses the authorization code flow,
+so the rules apply also where login uses the implicit flow.
+
+-  ``AUTHORIZATION_ENDPOINT`` and ``TOKEN_ENDPOINT`` must be absolute http
+   or https URLs. ``/authorize`` is not correct.
+-  ``ISSUER`` must be the http or https issuer URL of the provider.
+-  ``JWKS_ENDPOINT`` must be set.
+-  ``CLIENT_ID`` must be text with no space at the start or the end.
+-  ``CLIENT_SECRET`` must not have a space at the start or the end.
+-  If you set ``SCOPE``, it must include ``openid``.
+-  If you set ``REQUESTS_TIMEOUT``, it must be 300 seconds or less.
+-  These settings must not contain hidden characters.
+-  If an endpoint URL has a ``claims`` query parameter, its value must be a
+   JSON object.
+
+``oidc.E003`` also stops the start if the default cache is the dummy cache
+or uses the ``default_noreply`` option. A ``STEP_UP_POPUP_ORIGIN`` that is
+set but is not a correct URL (see above) is also ``oidc.E003``. Set these
+values before you upgrade, or the application does not start. For the full
+list of rules, see the README of ona-oidc
+(https://github.com/onaio/ona-oidc#readme).
+
+OnaData has these step-up checks:
 
 -  ``stepup.E001`` (error). ``STEP_UP`` is not a dict, or its ``ACTIONS`` is
    not a list of action names. Step-up then gates nothing.
