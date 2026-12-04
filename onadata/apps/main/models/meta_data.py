@@ -661,9 +661,17 @@ def clear_cached_metadata_instance_object(
 def update_attached_object(sender, instance=None, created=False, **kwargs):
     """
     Save the content_object attached to a MetaData instance.
+
+    A form is saved with its ``date_modified`` only. The copy attached to the
+    row can be older than a concurrent change, such as an unpublish, and a
+    full save would write its old values back.
     """
     if instance:
-        instance.content_object.save()
+        content_object = instance.content_object
+        if isinstance(content_object, XForm):
+            content_object.save(update_fields=["date_modified"])
+        else:
+            content_object.save()
 
 
 # pylint: disable=too-many-locals
