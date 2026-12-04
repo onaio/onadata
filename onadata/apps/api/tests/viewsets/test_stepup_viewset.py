@@ -14,7 +14,10 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.test.utils import override_settings
 from django.urls import reverse
-from django.views.debug import get_exception_reporter_class
+from django.views.debug import (
+    SafeExceptionReporterFilter,
+    get_exception_reporter_class,
+)
 
 from oidc.stepup_grants import spend_grant
 from oidc.utils import CacheWriteFailed
@@ -56,6 +59,19 @@ SERVERS = {
 }
 
 SATISFYING = {"acr": "gold", "email": "ana@example.org", "email_verified": True}
+
+
+def _reported_locals(error, function_name):
+    """The locals of ``function_name`` in the traceback of ``error``, as an
+    error report shows them."""
+    traceback = error.__traceback__
+    while traceback.tb_frame.f_code.co_name != function_name:
+        traceback = traceback.tb_next
+    return dict(
+        SafeExceptionReporterFilter().get_traceback_frame_variables(
+            None, traceback.tb_frame
+        )
+    )
 
 
 class _FailingHookViewSet(StepUpViewSet):
@@ -173,6 +189,39 @@ class TestStepUpViewSet(TestAbstractViewSet):
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.data, {"error": "step_up_unavailable"})
+
+    @override_settings(STEP_UP=STEP_UP_FEDERATED, DEBUG=False)
+    def test_an_error_report_hides_the_url_and_state_in_start(self):
+        """The authorization URL and the state are hidden in the ``start``
+        frame, and the audience stays visible.
+
+        The answer is made to fail after ``start_step_up`` returns, so the
+        frame holds both values. The filter does nothing while DEBUG is on.
+        """
+        state = "start-state-9d1e"
+        url = f"https://idp.test/authorize?state={state}"
+        with patch(
+            "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
+            return_value=(url, state),
+        ), patch(
+            "onadata.apps.api.viewsets.stepup_viewset.Response",
+            side_effect=RuntimeError("the answer failed"),
+        ):
+            # Not assertRaises: it drops the traceback, and the frame is in it.
+            try:
+                self._start("require-auth-toggle")
+            except RuntimeError as raised:
+                error = raised
+            else:
+                self.fail("the answer should raise")
+
+        reported = _reported_locals(error, "start")
+        self.assertEqual(reported["audience"], "require-auth-toggle")
+        for name in ("url", "_"):
+            self.assertIn(name, reported)
+            self.assertEqual(
+                reported[name], SafeExceptionReporterFilter.cleansed_substitute
+            )
 
     @override_settings(
         STEP_UP=STEP_UP_FEDERATED, STEP_UP_POPUP_ORIGIN="https://app.test"

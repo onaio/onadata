@@ -3,6 +3,8 @@
 
 import logging
 
+from django.views.decorators.debug import sensitive_variables
+
 from oidc.stepup import find_step_up_auth_server
 
 from onadata.libs.stepup.federated import START_FAILURES, start_step_up
@@ -23,6 +25,7 @@ STEP_UP_UNAVAILABLE = "step_up_unavailable"
 STEP_UP_SCHEME = "StepUp"
 
 
+@sensitive_variables("url", "_", "body")
 def build_challenge(action: str, user=None) -> dict:
     """The body a client needs to satisfy the gate on ``action``.
 

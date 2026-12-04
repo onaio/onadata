@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """Tests for the challenge body."""
 
+import sys
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
+from django.views.debug import SafeExceptionReporterFilter
 
 from oidc.utils import CacheWriteFailed
 
@@ -129,3 +131,54 @@ class TestFederatedChallengeCannotBeBuilt(TestCase):
             body = build_challenge("require-auth-toggle", self.user)
 
         self.assertEqual(body["error"], "step_up_unavailable")
+
+
+def _locals_at_return(function_name, call):
+    """The locals of ``function_name`` as it returns from ``call()``, as an
+    error report shows them."""
+    frames = []
+
+    def profile(frame, event, arg):  # pylint: disable=unused-argument
+        if event == "return" and frame.f_code.co_name == function_name:
+            frames.append(frame)
+
+    sys.setprofile(profile)
+    try:
+        call()
+    finally:
+        sys.setprofile(None)
+    return dict(
+        SafeExceptionReporterFilter().get_traceback_frame_variables(None, frames[0])
+    )
+
+
+@override_settings(
+    STEP_UP=FEDERATED, OPENID_CONNECT_AUTH_SERVERS=FEDERATED_SERVER, DEBUG=False
+)
+class TestFederatedChallengeErrorReport(TestCase):
+    """An error report must not show the state that starts a step-up."""
+
+    def test_the_url_and_state_are_hidden_and_the_action_is_not(self):
+        """The body is hidden too, because it holds the URL at the end.
+
+        No statement after the start can raise. Thus the test reads the frame
+        as it returns, as a later error in it would show it. The filter does
+        nothing while DEBUG is on.
+        """
+        user = get_user_model().objects.create(username="ana")
+        state = "challenge-state-4b7a"
+        with patch(
+            "onadata.libs.stepup.challenge.start_step_up",
+            return_value=(f"https://idp.example/auth?state={state}", state),
+        ):
+            reported = _locals_at_return(
+                "build_challenge",
+                lambda: build_challenge("require-auth-toggle", user),
+            )
+
+        self.assertEqual(reported["action"], "require-auth-toggle")
+        for name in ("url", "_", "body"):
+            self.assertIn(name, reported)
+            self.assertEqual(
+                reported[name], SafeExceptionReporterFilter.cleansed_substitute
+            )

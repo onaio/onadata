@@ -74,6 +74,7 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         url_path="start",
         renderer_classes=(JSONRenderer,),
     )
+    @sensitive_variables("url", "_")
     def start(self, request):
         """Where to send the user to prove a factor for ``audience``.
 
