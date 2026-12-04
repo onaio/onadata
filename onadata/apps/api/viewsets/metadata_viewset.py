@@ -50,7 +50,7 @@ PUBLIC_LINK = "public_link"
 
 #: A reader of these types takes the first of a form's rows. A write of one
 #: reads the other rows of the form, so it locks the form first.
-FIRST_ROW_TYPES = frozenset({PUBLIC_LINK, TEXTIT})
+FIRST_ROW_TYPES = frozenset({PUBLIC_LINK, TEXTIT, XFORM_META_PERMS})
 
 
 def _meta_perms_slots(value):
@@ -144,6 +144,17 @@ def _first_row_after(row, of_type, data_type=None, data_value=None):
     return rows[min(rows)] if rows else None
 
 
+def _change_appoints_admins(row, data_type, data_value):
+    """Whether a change to ``row`` makes the meta permissions that the write
+    applies to its form appoint owners or managers.
+
+    The write applies the first row of the form, which need not be ``row``."""
+    if data_type != XFORM_META_PERMS or row.content_object is None:
+        return False
+    applied = _first_row_after(row, XFORM_META_PERMS, data_type, data_value)
+    return _introduces_admin_meta_perms(row.content_object, applied)
+
+
 def _change_turns_on_public_link(row, data_type=None, data_value=None):
     """Whether a change to ``row``, or its removal, turns on the public link of
     its form."""
@@ -169,17 +180,10 @@ def _change_redirects_textit(row, data_type=None, data_value=None):
     return after is not None and after != MetaData.textit(row.content_object)
 
 
-def _write_changes(
-    content_object, data_type, data_value, publishes_data, redirects_textit
-):
-    """The ``(action, changed)`` pairs of a write of ``data_value`` as
-    ``data_type`` on ``content_object``."""
+def _write_changes(appoints, publishes_data, redirects_textit):
+    """The ``(action, changed)`` pairs of a metadata write."""
     return (
-        (
-            GATE_SHARE_FORM_ADMIN,
-            lambda: data_type == XFORM_META_PERMS
-            and _introduces_admin_meta_perms(content_object, data_value),
-        ),
+        (GATE_SHARE_FORM_ADMIN, appoints),
         (GATE_PUBLISH_DATA, publishes_data),
         (GATE_CHANGE_WEBHOOK, redirects_textit),
     )
@@ -218,9 +222,8 @@ class MetaDataViewSet(
             return self.gated_change_refusal(
                 request,
                 _write_changes(
-                    content_object,
-                    data_type,
-                    data_value,
+                    lambda: data_type == XFORM_META_PERMS
+                    and _introduces_admin_meta_perms(content_object, data_value),
                     lambda: _linked_dataset(data_type, data_value) is not None
                     or (
                         data_type == PUBLIC_LINK
@@ -245,9 +248,7 @@ class MetaDataViewSet(
             return self.gated_change_refusal(
                 request,
                 _write_changes(
-                    instance.content_object,
-                    data_type,
-                    data_value,
+                    lambda: _change_appoints_admins(instance, data_type, data_value),
                     lambda: _change_links_dataset(instance, data_type, data_value)
                     or _change_turns_on_public_link(instance, data_type, data_value),
                     lambda: _change_redirects_textit(instance, data_type, data_value),

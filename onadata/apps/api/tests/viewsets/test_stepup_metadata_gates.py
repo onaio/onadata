@@ -203,6 +203,55 @@ class TestMetaPermsGate(MetaDataGateTestCase):
         self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
         self.assert_spent(grant)
 
+    def _first_and_later_rows(self, first_value, later_value):
+        """Two meta permissions rows of the form. The write of either applies
+        the first in primary key order."""
+        first = self._meta_perms()
+        MetaData.objects.filter(pk=first.pk).update(data_value=first_value)
+        later = MetaData.objects.create(
+            content_object=self.xform,
+            data_type=XFORM_META_PERMS,
+            data_value=later_value,
+        )
+        self.assertLess(first.pk, later.pk)
+        self.assertEqual(self._meta_perms().data_value, first_value)
+        return later
+
+    def test_writing_a_later_row_that_reapplies_an_admin_first_row_is_challenged(
+        self,
+    ):
+        """The gate checks the row that the write applies, not the row it
+        edits."""
+        later = self._first_and_later_rows(
+            EDITOR_BECOMES_MANAGER, EDITOR_STAYS_BELOW_ADMIN
+        )
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
+
+        response = self._update(
+            later,
+            {"data_type": XFORM_META_PERMS, "data_value": EDITOR_STAYS_BELOW_ADMIN},
+        )
+
+        self.assert_challenged(response)
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.xform))
+
+    def test_a_grant_lets_the_later_row_reapply_the_first(self):
+        """With a grant the write goes through and applies the first row."""
+        later = self._first_and_later_rows(
+            EDITOR_BECOMES_MANAGER, EDITOR_STAYS_BELOW_ADMIN
+        )
+        grant = self._grant()
+
+        response = self._update(
+            later,
+            {"data_type": XFORM_META_PERMS, "data_value": EDITOR_STAYS_BELOW_ADMIN},
+            self._with_grant(grant),
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(ManagerRole.user_has_role(self.alice, self.xform))
+        self.assert_spent(grant)
+
     def test_a_slot_role_held_only_through_a_team_is_challenged(self):
         """Applying meta permissions writes a direct grant, which stays after
         the editor leaves the team that makes them a manager."""
