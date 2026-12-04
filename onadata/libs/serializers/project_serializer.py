@@ -602,6 +602,7 @@ class ProjectSerializer(
                         current_owner=instance.organization,
                         new_owner=owner,
                         project_id=instance.pk,
+                        project_name=validated_data.get("name"),
                     )
 
                 # Again after commit: a read during the transfer can re-cache

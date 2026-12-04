@@ -163,6 +163,25 @@ class TestTransferProjectGate(GateTestCase):
         self.assertEqual(self._owner(), self.user)
         self.assertFalse(OwnerRole.user_has_role(self.org_user, self.project))
 
+    def test_a_renaming_transfer_does_not_clash_on_the_old_name(self):
+        """The new account has a project under the old name only. The
+        transfer writes the new owner and the new name in one save, so the
+        old name never lands there."""
+        Project.objects.create(
+            name="demo", organization=self.org_user, created_by=self.user
+        )
+        self.assertEqual(self.project.name, "demo")
+        grant = self._grant()
+
+        response = self._patch(
+            {"owner": self.org_url, "name": "renamed"}, self._with_grant(grant)
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._owner(), self.org_user)
+        self.assertEqual(self.project.name, "renamed")
+        self.assert_spent(grant)
+
     def test_a_transfer_without_permission_hides_the_names_there(self):
         """A caller who cannot add projects to an account gets the permission
         error, whether or not the name is taken there. The stored name differs
