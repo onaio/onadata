@@ -523,7 +523,14 @@ also ``oidc.E003``.
    defeat each gate.
 -  ``stepup.W007``. Federated step-up identifies the user by a field other
    than email. A user can change that field without step-up. A username
-   binding does not cause the warning if ``change-username`` is gated.
+   binding does not cause ``stepup.W007`` if ``change-username`` is gated.
+   ona-oidc's ``oidc.W007`` still reports a binding to a username claim,
+   such as ``preferred_username``. That gate stops only a change in
+   OnaData. The provider can let a user choose or change the value of the
+   claim. Login can also give a user a username that is not the value of
+   the provider. Thus, another provider account can hold the same value and
+   pass step-up with its own factor. Silence ``oidc.W007`` only if you
+   accept this risk for this provider.
 -  ``stepup.W008``. ``STEP_UP["NO_FACTOR_POLICY"]`` is not ``skip_gate`` or
    ``deny_prompt_enrol``. Step-up then refuses users with no factor.
 -  ``stepup.W009``. ``authorize-oauth-app`` is gated, but the OAuth pages
