@@ -40,11 +40,18 @@ def _servers(**step_up):
 
 
 def _complete_servers():
-    """A provider whose ``STEP_UP`` block passes ona-oidc's ``oidc.E003``."""
+    """A provider whose ``STEP_UP`` block passes ona-oidc's ``oidc.E003``.
+
+    It has the issuer, the JWKS endpoint and the client id that ona-oidc
+    needs for a step-up, and both endpoints as absolute URLs.
+    """
     return {
         "idp": {
             "AUTHORIZATION_ENDPOINT": "https://idp.test/auth",
             "TOKEN_ENDPOINT": "https://idp.test/token",
+            "ISSUER": "https://idp.test",
+            "JWKS_ENDPOINT": "https://idp.test/certs",
+            "CLIENT_ID": "app",
             "STEP_UP": {
                 "CLAIM": "acr",
                 "MAX_AGE": 0,
@@ -135,7 +142,8 @@ class TestRequireValidStepUpSettings(SimpleTestCase):
             error = _start_error()
 
         self.assertIn("oidc.E003", error)
-        self.assertIn("STEP_UP_POPUP_ORIGIN must be an http or https origin", error)
+        # ona-oidc ends this text with "origin" or "URL", by version.
+        self.assertIn("STEP_UP_POPUP_ORIGIN must be an http or https ", error)
 
     def test_every_step_up_check_carries_the_tag(self):
         """Each step-up check carries the tag, so the start-up check runs it."""

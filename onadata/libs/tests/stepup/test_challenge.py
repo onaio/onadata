@@ -21,9 +21,11 @@ FEDERATED = {"ACTIONS": {"require-auth-toggle"}, "MODE": "federated"}
 FEDERATED_SERVER = {
     "kc": {
         "AUTHORIZATION_ENDPOINT": "https://idp.example/auth",
+        "ISSUER": "https://idp.example",
         "CLIENT_ID": "app",
         "SCOPE": "openid email",
         "TOKEN_ENDPOINT": "https://idp.example/token",
+        "JWKS_ENDPOINT": "https://idp.example/certs",
         "STEP_UP": {
             "CLAIM": "acr",
             "SATISFIED_BY": ["gold"],

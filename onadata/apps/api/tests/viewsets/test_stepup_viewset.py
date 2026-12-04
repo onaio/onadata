@@ -38,6 +38,7 @@ STEP_UP_FEDERATED = {
 SERVERS = {
     "kc": {
         "AUTHORIZATION_ENDPOINT": "https://idp.example/auth",
+        "ISSUER": "https://idp.example",
         "CLIENT_ID": "app",
         "CLIENT_SECRET": "secret",
         "TOKEN_ENDPOINT": "https://idp.example/token",
