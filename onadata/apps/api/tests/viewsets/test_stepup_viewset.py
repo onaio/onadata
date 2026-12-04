@@ -447,8 +447,8 @@ class TestFederatedStepUp(TestCase):
                 )
 
     def test_a_token_for_another_user_is_still_a_403(self):
-        """Only a storage fault is a 503. A token for another user is a
-        refused step-up."""
+        """Only a fault of the server is a 503. A token for another user is
+        a refused step-up."""
         response = self._json_callback({**SATISFYING, "email": "eve@example.org"})
 
         self.assertEqual(response.status_code, 403)

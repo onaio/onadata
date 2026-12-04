@@ -430,7 +430,8 @@ profile gets no challenge.
    with reason ``storage_failed``. Try again later. They also get **503**
    if the settings of the server are not correct. The reason is then
    ``step_up_unavailable`` if no auth server has a ``STEP_UP`` block,
-   ``client_unconfigured`` if ona-oidc cannot read the client settings, or
+   ``client_unconfigured`` if ona-oidc cannot read the client settings or
+   ``ISSUER``, or
    ``claim_unconfigured`` if ``CLAIM`` or ``SATISFIED_BY`` is not valid.
    ``start`` answers **400**
    with ``not_gated`` for an audience that is not gated. It answers **400**
@@ -510,15 +511,22 @@ so the rules apply also where login uses the implicit flow.
 
 -  ``AUTHORIZATION_ENDPOINT`` and ``TOKEN_ENDPOINT`` must be absolute http
    or https URLs. ``/authorize`` is not correct.
--  ``ISSUER`` must be the http or https issuer URL of the provider.
--  ``JWKS_ENDPOINT`` must be set.
+-  ``ISSUER`` must be the http or https issuer URL of the provider, or a
+   list of them. Use the ``issuer`` value of the discovery document, not
+   the URL of the document. It has no query or fragment, and its host is
+   ASCII.
+-  ``JWKS_ENDPOINT`` must be an absolute http or https URL.
 -  ``CLIENT_ID`` must be text with no space at the start or the end.
 -  ``CLIENT_SECRET`` must not have a space at the start or the end.
 -  If you set ``SCOPE``, it must include ``openid``.
 -  If you set ``REQUESTS_TIMEOUT``, it must be 300 seconds or less.
 -  These settings must not contain hidden characters.
--  If an endpoint URL has a ``claims`` query parameter, its value must be a
-   JSON object.
+-  ``AUTHORIZATION_ENDPOINT`` must not set a parameter that step-up sends,
+   such as ``prompt`` or ``max_age``.
+-  If ``AUTHORIZATION_ENDPOINT`` has a ``claims`` query parameter, its value
+   must be a JSON object. Each level that it asks for in ``value`` or
+   ``values`` must be in ``SATISFIED_BY``.
+-  If you set ``PKCE_CODE_VERIFIER_LENGTH``, it must be 43 to 128.
 
 ``oidc.E003`` also stops the start if the default cache is the dummy cache
 or uses the ``default_noreply`` option. A ``STEP_UP_POPUP_ORIGIN`` that is
