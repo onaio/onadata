@@ -4,18 +4,14 @@
 from collections.abc import Collection
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.checks import Error as CheckError
 from django.core.checks import Warning as CheckWarning
 from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
 
 from oidc.checks import check_step_up_configuration
-from oidc.stepup import (
-    binds_to_email_field,
-    find_step_up_auth_server,
-    step_up_config,
-    subject_binding,
-)
+from oidc.stepup import find_step_up_auth_server, step_up_config, subject_binding
 
 from onadata.libs.stepup.policy import (
     GATE_AUTHORIZE_OAUTH_APP,
@@ -200,6 +196,12 @@ def check_step_up_mode_is_known(app_configs=None, **kwargs):
     ]
 
 
+def _binds_to_email_field(config):
+    """Whether federated step-up identifies the user by the email field."""
+    _claim, field = subject_binding(config)
+    return field == get_user_model().get_email_field_name()
+
+
 def _binding_config():
     """The ``STEP_UP`` block of the federated step-up server, or None."""
     server = find_step_up_auth_server()
@@ -240,7 +242,7 @@ def check_federated_step_up_gates_email(app_configs=None, **kwargs):
         not actions
         or is_local_mode()
         or GATE_CHANGE_EMAIL in actions
-        or not binds_to_email_field(_binding_config())
+        or not _binds_to_email_field(_binding_config())
     ):
         return []
     return [
@@ -285,7 +287,7 @@ def check_federated_step_up_binds_by_email(app_configs=None, **kwargs):
     config = _binding_config()
     if not gated_actions() or is_local_mode() or config is None:
         return []
-    if binds_to_email_field(config):
+    if _binds_to_email_field(config):
         return []
     _claim, field = subject_binding(config)
     if field == "username" and GATE_CHANGE_USERNAME in gated_actions():
