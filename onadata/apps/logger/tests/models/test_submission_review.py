@@ -164,3 +164,82 @@ class TestSubmissionReview(TestBase):
         review.save()
 
         self.assertEqual(Entity.objects.count(), 1)
+
+    def test_entity_updated_once_on_approval(self):
+        """Approving a submission updates the Entity once"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.APPROVED
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.history.count(), 1)
+
+    def test_approving_deleted_submission(self):
+        """Approving a submission deleted after it was loaded keeps it deleted"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        Instance.objects.filter(pk=instance.pk).update(deleted_at=timezone.now())
+
+        SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.APPROVED
+        )
+
+        self.assertIsNotNone(Instance.objects.get(pk=instance.pk).deleted_at)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
+
+    def test_deleting_approval(self):
+        """Deleting an approval does not update the Entity"""
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        review = SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.APPROVED
+        )
+        self._simulate_existing_entity()
+
+        review.set_deleted()
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
+
+    def test_editing_after_deleting_approval(self):
+        """Editing a submission whose approval was deleted does not update the Entity"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        review = SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.APPROVED
+        )
+        review.set_deleted()
+
+        instance.xml = instance.xml.replace(
+            "<circumference>30</circumference>", "<circumference>31</circumference>"
+        ).replace(
+            "uuid:45d27780-48fd-4035-8655-9332649385bd",
+            "uuid:e8b3cb3a-56a0-4bba-b3c1-3c8e0a1d2f5a",
+        )
+        instance.save()
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.history.count(), 1)

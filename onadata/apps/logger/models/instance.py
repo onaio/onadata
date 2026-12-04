@@ -1106,6 +1106,11 @@ pre_save.connect(
 
 def create_or_update_entity(sender, instance, created=False, **kwargs):
     """Create or update an Entity after Instance saved"""
+    update_fields = kwargs.get("update_fields")
+
+    if update_fields is not None and "xml" not in update_fields:
+        return
+
     # Avoid cyclic dependency errors
     meta_data = importlib.import_module("onadata.apps.main.models.meta_data")
     entities_utils = importlib.import_module("onadata.libs.utils.entities_utils")
@@ -1125,7 +1130,9 @@ def create_or_update_entity(sender, instance, created=False, **kwargs):
     else:
         if not created:
             is_review_approved = SubmissionReview.objects.filter(
-                instance_id=instance.id, status=SubmissionReview.APPROVED
+                instance_id=instance.id,
+                status=SubmissionReview.APPROVED,
+                deleted_at__isnull=True,
             ).exists()
             should_create_or_update = is_review_approved
 

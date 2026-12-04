@@ -759,6 +759,24 @@ class TestBase(PyxformMarkdown, TransactionTestCase):
             uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
         )
 
+    def _create_entity_update_instance(self, xform, circumference, today, instance_id):
+        """Create an Instance that updates the existing Entity"""
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
+            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            f"<circumference>{circumference}</circumference>"
+            f"<today>{today}</today>"
+            "<meta>"
+            f"<instanceID>uuid:{instance_id}</instanceID>"
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48" update="1" baseVersion=""/>'
+            "</meta>"
+            "</data>"
+        )
+        return Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
     def _encrypt_xform(self, xform, kms_key, encrypted_by=None):
         version = timezone.now().strftime("%Y%m%d%H%M")
 

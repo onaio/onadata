@@ -22,6 +22,7 @@ from onadata.apps.logger.models import (
 from onadata.apps.logger.models.instance import create_or_update_entity
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import CSVImportError
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
     adjust_elist_num_entities,
     commit_cached_elist_num_entities,
@@ -760,6 +761,109 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(
             second_history.mutation_type, EntityHistory.MutationType.UPDATE
         )
+
+    def test_same_entity_updated_twice_from_repeat(self):
+        """Each repeat instance updates the Entity when they share the Entity"""
+        md = """
+        | survey   |
+        |          | type         | name         | label        | save_to      |
+        |          | begin_repeat | tree         | Tree         |              |
+        |          | barcode      | tree_id      | Tree ID      |              |
+        |          | text         | year_planted | Year planted | year_planted |
+        |          | end_repeat   |              |              |              |
+        | settings |              |              |              |              |
+        |          | form_title   | form_id      | version      |              |
+        |          | Trees        | trees        | 202607241130 |              |
+        | entities |              |              |              |              |
+        |          | list_name    | label        |              |              |
+        |          | trees_repeat | ${tree_id}   |              |              |
+        """
+        xform = self._publish_markdown(md, self.user)
+        entity_list = EntityList.objects.get(name="trees_repeat")
+        entity = Entity.objects.create(
+            entity_list=entity_list,
+            json={"year_planted": "2014", "label": "1"},
+            uuid="e02dc9a9-0451-419d-934d-6d5621e4c5d6",
+        )
+        xml = (
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees" version="202607241130">'
+            "<formhub><uuid>080c4868778a4c9fa20e71f6dc3ef285</uuid></formhub>"
+            "<tree>"
+            "<tree_id>1</tree_id>"
+            "<year_planted>2015</year_planted>"
+            "<meta>"
+            '<entity dataset="trees_repeat" update="1" '
+            'id="e02dc9a9-0451-419d-934d-6d5621e4c5d6" baseVersion="1"/>'
+            "</meta>"
+            "</tree>"
+            "<tree>"
+            "<tree_id>1</tree_id>"
+            "<year_planted>2016</year_planted>"
+            "<meta>"
+            '<entity dataset="trees_repeat" update="1" '
+            'id="e02dc9a9-0451-419d-934d-6d5621e4c5d6" baseVersion="1"/>'
+            "</meta>"
+            "</tree>"
+            "<meta>"
+            "<instanceID>uuid:86d21baf-75a2-4907-be8d-84dbacae2ebd</instanceID>"
+            "</meta>"
+            "</data>"
+        )
+        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
+        create_or_update_entity_from_instance(instance)
+
+        entity.refresh_from_db()
+        self.assertDictEqual(entity.json, {"year_planted": "2016", "label": "1"})
+        self.assertEqual(entity.history.count(), 2)
+
+    def test_instance_deleted_after_load(self):
+        """An Instance deleted after it was loaded does not update the Entity"""
+        xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        Instance.objects.filter(pk=instance.pk).update(deleted_at=timezone.now())
+
+        create_or_update_entity_from_instance(instance)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
+
+    def test_instance_edited_after_load(self):
+        """An Instance edited after it was loaded updates the Entity from the edit"""
+        xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        edited_xml = instance.xml.replace(
+            "<circumference>30</circumference>", "<circumference>32</circumference>"
+        )
+        Instance.objects.filter(pk=instance.pk).update(xml=edited_xml)
+
+        create_or_update_entity_from_instance(instance)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 32)
+        self.assertEqual(self.entity.history.get().xml, edited_xml)
+
+    def test_instance_processed_twice_with_lagging_replica(self):
+        """The Entity is updated once when the replica hasn't replayed the update"""
+        xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        with lagging_replica():
+            create_or_update_entity_from_instance(instance)
+            create_or_update_entity_from_instance(instance)
+
+        self.assertEqual(self.entity.history.count(), 1)
 
     def test_entities_updated_from_repeat_with_empty_instance(self):
         """Each Entity is updated from its own repeat instance

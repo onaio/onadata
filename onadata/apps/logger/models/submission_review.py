@@ -22,7 +22,7 @@ def update_instance_json_on_save(sender, instance, **kwargs):
     submission_instance = instance.instance
     if not submission_instance.has_a_review:
         submission_instance.has_a_review = True
-    submission_instance.save()
+    submission_instance.save(update_fields=["has_a_review", "date_modified"])
 
 
 def create_or_update_entity(sender, instance, created=False, **kwargs):
@@ -31,7 +31,7 @@ def create_or_update_entity(sender, instance, created=False, **kwargs):
 
     submission_instance = instance.instance
 
-    if instance.status == SubmissionReview.APPROVED:
+    if instance.status == SubmissionReview.APPROVED and instance.deleted_at is None:
         module.create_or_update_entity_from_instance(submission_instance)
 
 
