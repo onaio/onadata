@@ -726,6 +726,8 @@ STRICT_UPLOAD_MAX_BYTES = {
 #   larger is streamed to a temporary file instead of buffered in worker RAM.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = int(2.5 * 1024 * 1024)
+# Bound the storage read buffer when preparing compressed form media.
+AWS_S3_MAX_MEMORY_SIZE = FILE_UPLOAD_MAX_MEMORY_SIZE
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # Hosts allowed to bypass the XLSForm-by-URL SSRF guard (which otherwise blocks

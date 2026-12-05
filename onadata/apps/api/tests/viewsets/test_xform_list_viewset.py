@@ -3,6 +3,7 @@
 Test XFormListViewSet module.
 """
 
+import gzip
 import os
 from builtins import open
 from hashlib import md5
@@ -1118,6 +1119,118 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
             request, pk=self.xform.pk, metadata=self.metadata.pk, format="png"
         )
         self.assertEqual(response.status_code, 200)
+
+    def test_retrieve_form_csv_with_gzip_negotiation(self):
+        content = b"name\nAlice\n"
+        with self.captureOnCommitCallbacks(execute=True):
+            MetaData.media_upload(
+                self.xform, SimpleUploadedFile("people.csv", content, "text/csv")
+            )
+        metadata = MetaData.objects.get(
+            object_id=self.xform.pk, data_value="people.csv"
+        )
+        storage = metadata.data_file.storage
+        companion = f"{metadata.data_file.name}.gz"
+        self.assertFalse(storage.exists(companion))
+        self.assertEqual(metadata.file_hash, f"md5:{md5(content).hexdigest()}")
+        manifest = XFormListViewSet.as_view({"get": "manifest"})
+        manifest_response = manifest(
+            self.factory.get("/", **self.extra), pk=self.xform.pk
+        )
+        manifest_body = b"".join(manifest_response.streaming_content)
+        self.assertIn(b"<filename>people.csv</filename>", manifest_body)
+        self.assertIn(f"<hash>{metadata.file_hash}</hash>".encode(), manifest_body)
+        self.assertNotIn(b".csv.gz", manifest_body)
+        view = XFormListViewSet.as_view({"get": "media", "head": "media"})
+
+        for method, headers, compressed in (
+            ("get", {"HTTP_ACCEPT_ENCODING": "gzip"}, True),
+            ("get", {"HTTP_ACCEPT_ENCODING": "*;q=1"}, True),
+            ("get", {"HTTP_ACCEPT_ENCODING": "gzip;q=0, *;q=1"}, False),
+            ("get", {"HTTP_ACCEPT_ENCODING": "gzip", "HTTP_RANGE": "bytes=0-2"}, False),
+            ("head", {"HTTP_ACCEPT_ENCODING": "gzip"}, False),
+        ):
+            with self.subTest(method=method, headers=headers):
+                request = getattr(self.factory, method)("/", **headers, **self.extra)
+                response = view(
+                    request, pk=self.xform.pk, metadata=metadata.pk, format="csv"
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"], "text/csv")
+                self.assertIn("Accept-Encoding", response["Vary"])
+                self.assertIn("Range", response["Vary"])
+                body = b"".join(response.streaming_content) if method == "get" else None
+                with patch("django.core.signals.request_finished.send"):
+                    response.close()
+                if compressed:
+                    self.assertEqual(response["Content-Encoding"], "gzip")
+                    self.assertNotIn("Content-Length", response)
+                    body = gzip.decompress(body)
+                else:
+                    self.assertNotIn("Content-Encoding", response)
+                    self.assertEqual(response["Content-Length"], str(len(content)))
+                if method == "get":
+                    self.assertEqual(body, content)
+        self.assertFalse(storage.exists(companion))
+
+    @override_settings(
+        STORAGES={
+            "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        }
+    )
+    def test_form_csv_gzip_companion_for_remote_storage(self):
+        content = b"name\nAlice\n"
+        with self.captureOnCommitCallbacks(execute=True):
+            MetaData.media_upload(
+                self.xform, SimpleUploadedFile("people.csv", content, "text/csv")
+            )
+        metadata = MetaData.objects.get(
+            object_id=self.xform.pk, data_value="people.csv"
+        )
+        storage = metadata.data_file.storage
+        companion = f"{metadata.data_file.name}.gz"
+        with storage.open(companion, "rb") as compressed:
+            self.assertEqual(gzip.decompress(compressed.read()), content)
+        view = XFormListViewSet.as_view({"get": "media"})
+
+        with patch(
+            "onadata.libs.utils.logger_tools.get_storages_media_download_url",
+            return_value="https://storage.example/companion",
+        ) as sign:
+            request = self.factory.get("/", HTTP_ACCEPT_ENCODING="gzip", **self.extra)
+            response = view(
+                request, pk=self.xform.pk, metadata=metadata.pk, format="csv"
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(sign.call_args.args[0], companion)
+        self.assertNotIn("Content-Encoding", response)
+
+        exists = storage.exists
+        with patch.object(
+            storage,
+            "exists",
+            side_effect=lambda path: path != companion and exists(path),
+        ):
+            request = self.factory.get("/", HTTP_ACCEPT_ENCODING="gzip", **self.extra)
+            response = view(
+                request, pk=self.xform.pk, metadata=metadata.pk, format="csv"
+            )
+            self.assertNotIn("Content-Encoding", response)
+            self.assertEqual(b"".join(response.streaming_content), content)
+            with patch("django.core.signals.request_finished.send"):
+                response.close()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            MetaData.media_upload(
+                self.xform, SimpleUploadedFile("people.csv", b"name\nBob\n", "text/csv")
+            )
+        metadata.refresh_from_db()
+        self.assertFalse(storage.exists(companion))
+        companion = f"{metadata.data_file.name}.gz"
+        self.assertTrue(storage.exists(companion))
+        with self.captureOnCommitCallbacks(execute=True):
+            metadata.delete()
+        self.assertFalse(storage.exists(companion))
 
     def test_retrieve_xform_media_anonymous_user(self):
         self._load_metadata(self.xform)
