@@ -335,6 +335,53 @@ class UploadValidationTestCase(SimpleTestCase):
 
     @override_settings(
         STRICT_UPLOAD_MAX_BYTES={
+            "*": 1024 * 1024,
+            "form_media": {"*": 100 * 1024 * 1024},
+        }
+    )
+    def test_large_zip_validates_without_reading_entry_data(self):
+        """The form-media size override applies to a ZIP with a large entry."""
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("Pokemon.csv", b"name\n" + b"Pikachu\n" * 200_000)
+        uploaded = _CountingUpload(
+            "Pokemon.csv.zip", stream.getvalue(), "application/zip"
+        )
+
+        self.assertGreater(uploaded.size, 1024 * 1024)
+        result = validate_uploaded_file(
+            uploaded, FORM_MEDIA_ALLOWED_EXTENSIONS, FORM_MEDIA_UPLOAD_CONTEXT
+        )
+
+        self.assertEqual(result.original_name, "Pokemon.csv.zip")
+        self.assertLess(uploaded.bytes_read, 1024)
+        self.assertEqual(uploaded.tell(), 0)
+
+    def test_zip_rejects_empty_or_incomplete_upload(self):
+        """A missing body or a truncated ZIP fails validation."""
+        for data in (b"", b"PK\x03\x04"):
+            with self.subTest(data=data):
+                uploaded = self._upload("Pokemon.csv.zip", data, "application/zip")
+                with self.assertRaises(UploadValidationError):
+                    validate_uploaded_file(
+                        uploaded,
+                        FORM_MEDIA_ALLOWED_EXTENSIONS,
+                        FORM_MEDIA_UPLOAD_CONTEXT,
+                    )
+
+    @override_settings(STRICT_UPLOAD_MAX_BYTES={"form_media": {"*": 4}})
+    def test_zip_checks_actual_file_size(self):
+        """The limit applies even if the upload metadata underreports its size."""
+        uploaded = _CountingUpload(
+            "Pokemon.csv.zip", b"PK\x03\x04\x00", "application/zip", size=4
+        )
+        with self.assertRaisesRegex(UploadValidationError, "maximum upload size"):
+            validate_uploaded_file(
+                uploaded, FORM_MEDIA_ALLOWED_EXTENSIONS, FORM_MEDIA_UPLOAD_CONTEXT
+            )
+
+    @override_settings(
+        STRICT_UPLOAD_MAX_BYTES={
             "*": 1 * 1024 * 1024,
             "form_media": {"mp4": LARGE_TEST_CAP, "csv": LARGE_TEST_CAP},
             "data_import": {"csv": LARGE_TEST_CAP},

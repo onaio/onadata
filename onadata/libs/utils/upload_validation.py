@@ -34,6 +34,7 @@ FORM_MEDIA_ALLOWED_EXTENSIONS = (
     "mp4",
     "png",
     "xml",
+    "zip",
 )
 XLSFORM_ALLOWED_EXTENSIONS = ("csv", "json", "xls", "xlsx", "xml")
 SUPPORTING_DOC_ALLOWED_EXTENSIONS = (
@@ -61,6 +62,7 @@ FORM_MEDIA_DEFAULT_CONTENT_TYPES = (
     "application/geo+json",
     "application/json",
     "video/mp4",
+    "application/zip",
 )
 
 SUPPORTING_DOC_DEFAULT_CONTENT_TYPES = (
@@ -91,6 +93,7 @@ OLE_COMPOUND_FILE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 JPEG_SIGNATURE = b"\xff\xd8"
 ZIP_LOCAL_FILE_SIGNATURE = b"PK\x03\x04"
+ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE = b"PK\x05\x06"
 
 MP4_COMPATIBLE_BRANDS = {
     b"avc1",
@@ -128,6 +131,7 @@ ALLOWED_UPLOAD_TYPES = {
     "xml": ("application/xml", "text/xml"),
     "xls": ("application/vnd.ms-excel",),
     "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",),
+    "zip": ("application/zip",),
 }
 
 
@@ -519,6 +523,35 @@ def _validate_mp4_stream(uploaded_file, max_bytes):  # pylint: disable=unused-ar
         _seek_zero(uploaded_file)
 
 
+def _validate_zip_stream(uploaded_file, max_bytes):
+    """Check the ZIP signature and directory without decompressing entries."""
+    try:
+        uploaded_file.seek(0, os.SEEK_END)
+        size = uploaded_file.tell()
+        uploaded_file.seek(0)
+    except OSError as error:
+        raise UploadValidationError(_("Could not read ZIP archive.")) from error
+
+    if size > max_bytes:
+        raise UploadValidationError(
+            _("File exceeds the maximum upload size of %(max_bytes)d bytes.")
+            % {"max_bytes": max_bytes}
+        )
+
+    if uploaded_file.read(4) not in (
+        ZIP_LOCAL_FILE_SIGNATURE,
+        ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE,
+    ):
+        raise UploadValidationError(_("ZIP signature mismatch."))
+
+    try:
+        # ZipFile reads and parses the central directory when it opens.
+        with zipfile.ZipFile(uploaded_file):
+            pass
+    except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as error:
+        raise UploadValidationError(_("Invalid ZIP archive.")) from error
+
+
 def _validate_xls(data):
     if not data.startswith(OLE_COMPOUND_FILE_SIGNATURE):
         raise UploadValidationError(_("XLS OLE compound file signature mismatch."))
@@ -684,12 +717,12 @@ CONTENT_VALIDATORS = {
     "xlsx": _validate_xlsx,
 }
 
-# Formats whose authenticity can be confirmed with a bounded read of a
-# file-like object, so they may safely carry a large per-context cap. The
+# Formats that can be validated without buffering the full upload. The
 # overall size cap is enforced separately via ``.size`` before dispatch.
 STREAMING_VALIDATORS = {
     "csv": _validate_csv_stream,
     "mp4": _validate_mp4_stream,
+    "zip": _validate_zip_stream,
 }
 
 

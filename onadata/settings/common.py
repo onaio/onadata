@@ -707,11 +707,9 @@ STRICT_SUPPORTING_DOC_UPLOAD_TYPES = None
 # constants in onadata.libs.utils.upload_validation (FORM_MEDIA_UPLOAD_CONTEXT,
 # XLSFORM_UPLOAD_CONTEXT, DATA_IMPORT_UPLOAD_CONTEXT, SUPPORTING_DOC_UPLOAD_CONTEXT).
 #
-# Only formats validated with BOUNDED reads should carry a cap above the
-# default: mp4 (verified from its ftyp header) and csv (a chunked head sample)
-# cost no extra worker memory; every other format reads the whole file to
-# validate, so keep it small. Raise an entry (and the proxy/ingress body
-# limits) to the size a deployment needs.
+# MP4, CSV, and ZIP can be validated without buffering the full upload.
+# Other formats read the whole file, so keep their caps small. Raise an
+# entry (and the proxy/ingress body limits) to the size a deployment needs.
 STRICT_UPLOAD_MAX_BYTES = {
     "*": 1 * 1024 * 1024,
     "form_media": {"mp4": 10 * 1024 * 1024, "csv": 10 * 1024 * 1024},
@@ -742,6 +740,7 @@ STRICT_FORM_MEDIA_UPLOAD_TYPES = [
     "application/geo+json",
     "application/json",
     "video/mp4",
+    "application/zip",
 ]
 
 CSV_ROW_IMPORT_ASYNC_THRESHOLD = 100

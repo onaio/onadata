@@ -4,7 +4,9 @@ Tests the MetaDataViewSet.
 """
 
 # pylint: disable=too-many-lines
+import io
 import os
+import zipfile
 from builtins import open
 from unittest.mock import patch
 
@@ -859,6 +861,24 @@ class TestMetaDataViewSet(TestAbstractViewSet):
         self.assertEqual(len(stored_name), 32 + len(".mp4"))
         self.assertEqual(metadata.data_value, "clip.mp4")
         self.assertTrue(default_storage.exists(metadata.data_file.name))
+
+    def test_media_upload_accepts_zip(self):
+        """A ZIP upload keeps its original filename and bytes."""
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("Pokemon.csv", "name\nPikachu\n")
+        zip_bytes = stream.getvalue()
+
+        response = self._post_media_upload(
+            "Pokemon.csv.zip", zip_bytes, "application/zip"
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        metadata = MetaData.objects.get(pk=response.data["id"])
+        self.assertEqual(metadata.data_value, "Pokemon.csv.zip")
+        self.assertEqual(metadata.data_file_type, "application/zip")
+        with metadata.data_file.open("rb") as stored_file:
+            self.assertEqual(stored_file.read(), zip_bytes)
 
     def _post_supporting_doc_upload(self, name, content, content_type):
         view = MetaDataViewSet.as_view({"post": "create"})
