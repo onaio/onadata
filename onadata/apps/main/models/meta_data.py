@@ -12,7 +12,8 @@ import logging
 import mimetypes
 import os
 import shutil
-from contextlib import closing
+from contextlib import closing, nullcontext
+from copy import copy
 from functools import partial
 from tempfile import SpooledTemporaryFile
 
@@ -62,6 +63,8 @@ CHUNK_SIZE = 1024
 INSTANCE_MODEL_NAME = "instance"
 PROJECT_MODEL_NAME = "project"
 XFORM_MODEL_NAME = "xform"
+
+FORM_MEDIA_GZIP_URL_TTL = 3600
 
 DEFAULT_REQUEST_TIMEOUT = getattr(settings, "DEFAULT_REQUEST_TIMEOUT", 30)
 
@@ -255,6 +258,41 @@ def _store_validated_metadata_file(
     )
 
 
+class FormMediaGzipCleanup(models.Model):
+    """A superseded CSV whose gzip copy can be removed after signed URLs expire."""
+
+    original_path = models.CharField(max_length=255, unique=True)
+    delete_after = models.DateTimeField(null=True, db_index=True)
+
+
+def _save_gzip_companion(storage, name, content):
+    """Apply encoding metadata to this upload only."""
+    # pylint: disable=import-outside-toplevel
+    try:
+        from storages.backends.s3 import S3Storage  # noqa: PLC0415
+    except ImportError:
+        S3Storage = ()  # pylint: disable=invalid-name
+
+    try:
+        from storages.backends.azure_storage import AzureStorage  # noqa: PLC0415
+    except ImportError:
+        AzureStorage = ()  # pylint: disable=invalid-name
+
+    if isinstance(storage, S3Storage):
+        headers = {"ContentType": "text/csv", "ContentEncoding": "gzip"}
+    elif isinstance(storage, AzureStorage):
+        headers = {"content_type": "text/csv", "content_encoding": "gzip"}
+    else:
+        return storage.save(name, content)
+
+    companion_storage = copy(storage)
+    companion_storage.get_object_parameters = lambda key: {
+        **storage.get_object_parameters(key),
+        **headers,
+    }
+    return companion_storage.save(name, content)
+
+
 # pylint: disable=too-many-public-methods
 class MetaData(models.Model):
     """MetaData class model."""
@@ -280,7 +318,9 @@ class MetaData(models.Model):
         app_label = "main"
         unique_together = ("object_id", "data_type", "data_value", "content_type")
         indexes = [
-            models.Index(fields=["object_id", "data_type"]),
+            models.Index(
+                fields=["object_id", "data_type"], name="main_metada_object__363d70_idx"
+            ),
         ]
 
     # pylint: disable=arguments-differ
@@ -290,32 +330,33 @@ class MetaData(models.Model):
             self.data_file.storage, FileSystemStorage
         ) and (update_fields is None or "data_file" in update_fields)
         using = kwargs.get("using") or router.db_for_write(MetaData, instance=self)
-        previous_csv = None
-        if self.pk and writes_companion:
-            previous_csv = (
-                MetaData.objects.using(using)
-                .filter(
-                    pk=self.pk,
-                    data_type="media",
-                    content_type__model=XFORM_MODEL_NAME,
-                    data_file_type="text/csv",
+        track_replacement = self.pk and writes_companion
+        with transaction.atomic(using=using) if track_replacement else nullcontext():
+            previous_csv = None
+            if track_replacement:
+                previous_csv = (
+                    MetaData.objects.using(using)
+                    .select_for_update(of=("self",))
+                    .filter(
+                        pk=self.pk,
+                        data_type="media",
+                        content_type__model=XFORM_MODEL_NAME,
+                        data_file_type="text/csv",
+                    )
+                    .values_list("data_file", flat=True)
+                    .first()
                 )
-                .values_list("data_file", flat=True)
-                .first()
+            new_csv = (
+                writes_companion
+                and self.is_uploaded_form_csv
+                and not self.data_file._committed
             )
-        new_csv = (
-            writes_companion
-            and self.is_uploaded_form_csv
-            and not self.data_file._committed
-        )
-        self.set_hash()
-        super().save(*args, **kwargs)
-        if previous_csv and previous_csv != self.data_file.name:
-            transaction.on_commit(
-                partial(self.data_file.storage.delete, f"{previous_csv}.gz"),
-                using=using,
-                robust=True,
-            )
+            self.set_hash()
+            super().save(*args, **kwargs)
+            if previous_csv and previous_csv != self.data_file.name:
+                FormMediaGzipCleanup.objects.using(using).get_or_create(
+                    original_path=previous_csv
+                )
         if new_csv:
             transaction.on_commit(
                 partial(
@@ -352,9 +393,18 @@ class MetaData(models.Model):
             ) as encoded:
                 shutil.copyfileobj(source, encoded)
             output.seek(0)
-            saved_name = storage.save(companion, File(output))
-        if saved_name != companion or not current.exists():
+            saved_name = _save_gzip_companion(storage, companion, File(output))
+        if saved_name != companion:
             storage.delete(saved_name)
+        elif not current.exists():
+            pending = FormMediaGzipCleanup.objects.using(using)
+            if (
+                pending.filter(original_path=name).exists()
+                or MetaData.objects.using(using).filter(pk=self.pk).exists()
+            ):
+                pending.get_or_create(original_path=name)
+            else:
+                storage.delete(saved_name)
 
     @property
     def hash(self):

@@ -9,7 +9,6 @@ import logging
 import os
 import tempfile
 from datetime import datetime
-from functools import partial
 
 from django import forms
 from django.conf import settings
@@ -18,7 +17,7 @@ from django.contrib.sites.models import Site
 from django.core.files.storage import FileSystemStorage, storages
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.validators import URLValidator, ValidationError
-from django.db import transaction
+from django.db import router, transaction
 from django.db.models import Q
 from django.db.utils import IntegrityError
 from django.http import HttpResponseNotFound, HttpResponseRedirect
@@ -49,6 +48,7 @@ from onadata.apps.api.models.organization_profile import (
 from onadata.apps.api.models.team import Team
 from onadata.apps.logger.models import DataView, EntityList, Instance, Project, XForm
 from onadata.apps.main.forms import QuickConverter
+from onadata.apps.main.models.meta_data import FORM_MEDIA_GZIP_URL_TTL, MetaData
 from onadata.apps.viewer.models.parsed_instance import datetime_from_str
 from onadata.libs.baseviewset import DefaultBaseViewset
 from onadata.libs.exceptions import NoRecordsPermission
@@ -82,6 +82,8 @@ from onadata.libs.utils.cache_tools import (
 )
 from onadata.libs.utils.common_tags import XFORM_META_PERMS
 from onadata.libs.utils.logger_tools import (
+    generate_content_disposition_header,
+    get_storages_media_download_url,
     publish_form,
     response_with_mimetype_and_name,
 )
@@ -600,6 +602,40 @@ def _accepts_gzip(request):
     return 0 < preferences.get("gzip", preferences.get("*", 0)) <= 1
 
 
+def _gzip_media_redirect(metadata, storage, file_path, filename, extension):
+    """Return a signed redirect for the current compressed CSV, if available."""
+    companion = f"{file_path}.gz"
+    try:
+        if not storage.exists(companion):
+            return None
+    except Exception:  # pylint: disable=broad-exception-caught
+        logging.getLogger(__name__).exception(
+            "Could not check for a compressed form media file."
+        )
+        return None
+
+    disposition = generate_content_disposition_header(
+        filename, extension, show_date=False
+    )
+    url = get_storages_media_download_url(
+        companion,
+        disposition,
+        metadata.data_file_type,
+        FORM_MEDIA_GZIP_URL_TTL,
+        require_signed=True,
+    )
+    using = router.db_for_write(MetaData, instance=metadata)
+    # A replacement can commit while the storage backend signs the URL.
+    if (
+        url
+        and MetaData.objects.using(using)
+        .filter(pk=metadata.pk, data_file=file_path)
+        .exists()
+    ):
+        return HttpResponseRedirect(url, headers={"X-Content-Type-Options": "nosniff"})
+    return None
+
+
 def get_media_file_response(metadata, request=None, *, negotiate_gzip=False):
     """
     Returns a HTTP response for media files.
@@ -648,35 +684,26 @@ def get_media_file_response(metadata, request=None, *, negotiate_gzip=False):
                 and _accepts_gzip(request)
             )
             stream_gzip = use_gzip and isinstance(dfs, FileSystemStorage)
-            has_companion = False
+            response = None
             if use_gzip and not stream_gzip:
-                try:
-                    has_companion = dfs.exists(f"{file_path}.gz")
-                except Exception:
-                    logging.getLogger(__name__).exception(
-                        "Could not check for a compressed form media file."
-                    )
-            media_response = partial(
-                response_with_mimetype_and_name,
-                metadata.data_file_type,
-                filename,
-                extension=extension,
-                show_date=False,
-                full_mime=True,
-            )
-            response = media_response(
-                file_path=f"{file_path}.gz" if has_companion else file_path
-            )
-            if has_companion and response.status_code == 404:
-                has_companion = False
-                response = media_response(file_path=file_path)
-            if (stream_gzip or has_companion) and response.status_code == 200:
-                if stream_gzip:
-                    response.streaming_content = compress_sequence(
-                        response.streaming_content,
-                        max_random_bytes=GZipMiddleware.max_random_bytes,
-                    )
-                    del response["Content-Length"]
+                response = _gzip_media_redirect(
+                    metadata, dfs, file_path, filename, extension
+                )
+            if response is None:
+                response = response_with_mimetype_and_name(
+                    metadata.data_file_type,
+                    filename,
+                    extension=extension,
+                    show_date=False,
+                    file_path=file_path,
+                    full_mime=True,
+                )
+            if stream_gzip and response.status_code == 200:
+                response.streaming_content = compress_sequence(
+                    response.streaming_content,
+                    max_random_bytes=GZipMiddleware.max_random_bytes,
+                )
+                del response["Content-Length"]
                 response["Content-Encoding"] = "gzip"
             if can_negotiate:
                 patch_vary_headers(response, ("Accept-Encoding", "Range"))
