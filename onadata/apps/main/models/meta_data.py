@@ -5,21 +5,26 @@ MetaData model
 
 from __future__ import unicode_literals
 
+import gzip
 import hashlib
 import importlib
 import logging
 import mimetypes
 import os
+import shutil
 from contextlib import closing
+from functools import partial
+from tempfile import SpooledTemporaryFile
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
+from django.core.files import File
 from django.core.files.temp import NamedTemporaryFile
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.validators import URLValidator
-from django.db import IntegrityError, models
+from django.db import IntegrityError, models, router, transaction
 from django.db.models.signals import post_delete, post_save
 from django.utils import timezone
 
@@ -279,8 +284,72 @@ class MetaData(models.Model):
 
     # pylint: disable=arguments-differ
     def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        writes_file = update_fields is None or "data_file" in update_fields
+        using = kwargs.get("using") or router.db_for_write(MetaData, instance=self)
+        previous_csv = None
+        if self.pk and writes_file:
+            previous_csv = (
+                MetaData.objects.using(using)
+                .filter(
+                    pk=self.pk,
+                    data_type="media",
+                    content_type__model=XFORM_MODEL_NAME,
+                    data_file_type="text/csv",
+                )
+                .values_list("data_file", flat=True)
+                .first()
+            )
+        new_csv = (
+            writes_file and self.is_uploaded_form_csv and not self.data_file._committed
+        )
         self.set_hash()
         super().save(*args, **kwargs)
+        if previous_csv and previous_csv != self.data_file.name:
+            transaction.on_commit(
+                partial(self.data_file.storage.delete, f"{previous_csv}.gz"),
+                using=using,
+                robust=True,
+            )
+        if new_csv:
+            transaction.on_commit(
+                partial(
+                    self._store_gzip_copy,
+                    self.data_file.name,
+                    self.data_file.storage,
+                    using,
+                ),
+                using=using,
+                robust=True,
+            )
+
+    @property
+    def is_uploaded_form_csv(self):
+        """Return whether this file is a CSV attachment on a form."""
+        return (
+            bool(self.data_file)
+            and self.data_type == "media"
+            and self.data_file_type == "text/csv"
+            and self.content_type.model == XFORM_MODEL_NAME
+        )
+
+    def _store_gzip_copy(self, name, storage, using):
+        """Publish a gzip companion after the original and its record commit."""
+        current = MetaData.objects.using(using).filter(pk=self.pk, data_file=name)
+        companion = f"{name}.gz"
+        if not current.exists() or storage.exists(companion):
+            return
+        with storage.open(name, "rb") as source, SpooledTemporaryFile(
+            max_size=settings.FILE_UPLOAD_MAX_MEMORY_SIZE
+        ) as output:
+            with gzip.GzipFile(
+                filename="", fileobj=output, mode="wb", mtime=0
+            ) as encoded:
+                shutil.copyfileobj(source, encoded)
+            output.seek(0)
+            saved_name = storage.save(companion, File(output))
+        if saved_name != companion or not current.exists():
+            storage.delete(saved_name)
 
     @property
     def hash(self):
@@ -642,6 +711,16 @@ def clear_cached_metadata_instance_object(
         safe_cache_delete(f"{ENKETO_SINGLE_SUBMIT_URL_CACHE}{xform_id}")
 
 
+def delete_form_csv_gzip_copy(sender, instance, using, **kwargs):
+    """Remove the companion when its metadata record is permanently deleted."""
+    if instance.is_uploaded_form_csv:
+        transaction.on_commit(
+            partial(instance.data_file.storage.delete, f"{instance.data_file.name}.gz"),
+            using=using,
+            robust=True,
+        )
+
+
 # pylint: disable=unused-argument
 def update_attached_object(sender, instance=None, created=False, **kwargs):
     """
@@ -728,6 +807,7 @@ post_delete.connect(
     sender=MetaData,
     dispatch_uid="clear_cached_metadata_instance_delete",
 )
+post_delete.connect(delete_form_csv_gzip_copy, sender=MetaData)
 post_save.connect(
     generate_linked_dataset,
     sender=MetaData,

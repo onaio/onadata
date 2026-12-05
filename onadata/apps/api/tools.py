@@ -5,9 +5,11 @@ API utility functions.
 
 import importlib
 import json
+import logging
 import os
 import tempfile
 from datetime import datetime
+from functools import partial
 
 from django import forms
 from django.conf import settings
@@ -21,6 +23,8 @@ from django.db.models import Q
 from django.db.utils import IntegrityError
 from django.http import HttpResponseNotFound, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
+from django.utils.cache import patch_vary_headers
+from django.utils.http import parse_header_parameters
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext as _
 
@@ -582,7 +586,19 @@ def add_tags_to_instance(request, instance):
         raise exceptions.ParseError(form.errors)
 
 
-def get_media_file_response(metadata, request=None):
+def _accepts_gzip(request):
+    """Check the explicit gzip preference before the wildcard."""
+    preferences = {}
+    for entry in request.headers.get("Accept-Encoding", "").split(","):
+        encoding, parameters = parse_header_parameters(entry)
+        try:
+            preferences[encoding.lower()] = float(parameters.get("q", "1"))
+        except ValueError:
+            preferences[encoding.lower()] = 0
+    return 0 < preferences.get("gzip", preferences.get("*", 0)) <= 1
+
+
+def get_media_file_response(metadata, request=None, *, negotiate_gzip=False):
     """
     Returns a HTTP response for media files.
 
@@ -622,15 +638,38 @@ def get_media_file_response(metadata, request=None):
         dfs = storages["default"]
 
         if dfs.exists(file_path):
-            response = response_with_mimetype_and_name(
+            can_negotiate = negotiate_gzip and metadata.is_uploaded_form_csv
+            gzipped = False
+            if (
+                can_negotiate
+                and request.method == "GET"
+                and "Range" not in request.headers
+                and _accepts_gzip(request)
+            ):
+                try:
+                    gzipped = dfs.exists(f"{file_path}.gz")
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Could not check for a compressed form media file."
+                    )
+            media_response = partial(
+                response_with_mimetype_and_name,
                 metadata.data_file_type,
                 filename,
                 extension=extension,
                 show_date=False,
-                file_path=file_path,
                 full_mime=True,
             )
-
+            response = media_response(
+                file_path=f"{file_path}.gz" if gzipped else file_path
+            )
+            if gzipped and response.status_code == 404:
+                gzipped = False
+                response = media_response(file_path=file_path)
+            if gzipped and response.status_code == 200:
+                response["Content-Encoding"] = "gzip"
+            if can_negotiate:
+                patch_vary_headers(response, ("Accept-Encoding", "Range"))
             return response
         return HttpResponseNotFound()
     try:
