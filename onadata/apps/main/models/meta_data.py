@@ -21,6 +21,7 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.files import File
+from django.core.files.storage import FileSystemStorage
 from django.core.files.temp import NamedTemporaryFile
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.validators import URLValidator
@@ -285,10 +286,12 @@ class MetaData(models.Model):
     # pylint: disable=arguments-differ
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")
-        writes_file = update_fields is None or "data_file" in update_fields
+        writes_companion = not isinstance(
+            self.data_file.storage, FileSystemStorage
+        ) and (update_fields is None or "data_file" in update_fields)
         using = kwargs.get("using") or router.db_for_write(MetaData, instance=self)
         previous_csv = None
-        if self.pk and writes_file:
+        if self.pk and writes_companion:
             previous_csv = (
                 MetaData.objects.using(using)
                 .filter(
@@ -301,7 +304,9 @@ class MetaData(models.Model):
                 .first()
             )
         new_csv = (
-            writes_file and self.is_uploaded_form_csv and not self.data_file._committed
+            writes_companion
+            and self.is_uploaded_form_csv
+            and not self.data_file._committed
         )
         self.set_hash()
         super().save(*args, **kwargs)
@@ -713,7 +718,10 @@ def clear_cached_metadata_instance_object(
 
 def delete_form_csv_gzip_copy(sender, instance, using, **kwargs):
     """Remove the companion when its metadata record is permanently deleted."""
-    if instance.is_uploaded_form_csv:
+    if (
+        not isinstance(instance.data_file.storage, FileSystemStorage)
+        and instance.is_uploaded_form_csv
+    ):
         transaction.on_commit(
             partial(instance.data_file.storage.delete, f"{instance.data_file.name}.gz"),
             using=using,

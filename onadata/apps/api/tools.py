@@ -15,17 +15,19 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sites.models import Site
-from django.core.files.storage import storages
+from django.core.files.storage import FileSystemStorage, storages
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.validators import URLValidator, ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.db.utils import IntegrityError
 from django.http import HttpResponseNotFound, HttpResponseRedirect
+from django.middleware.gzip import GZipMiddleware
 from django.shortcuts import get_object_or_404
 from django.utils.cache import patch_vary_headers
 from django.utils.http import parse_header_parameters
 from django.utils.module_loading import import_string
+from django.utils.text import compress_sequence
 from django.utils.translation import gettext as _
 
 from guardian.shortcuts import get_perms, get_perms_for_model, remove_perm
@@ -639,15 +641,17 @@ def get_media_file_response(metadata, request=None, *, negotiate_gzip=False):
 
         if dfs.exists(file_path):
             can_negotiate = negotiate_gzip and metadata.is_uploaded_form_csv
-            gzipped = False
-            if (
+            use_gzip = (
                 can_negotiate
                 and request.method == "GET"
                 and "Range" not in request.headers
                 and _accepts_gzip(request)
-            ):
+            )
+            stream_gzip = use_gzip and isinstance(dfs, FileSystemStorage)
+            has_companion = False
+            if use_gzip and not stream_gzip:
                 try:
-                    gzipped = dfs.exists(f"{file_path}.gz")
+                    has_companion = dfs.exists(f"{file_path}.gz")
                 except Exception:
                     logging.getLogger(__name__).exception(
                         "Could not check for a compressed form media file."
@@ -661,12 +665,18 @@ def get_media_file_response(metadata, request=None, *, negotiate_gzip=False):
                 full_mime=True,
             )
             response = media_response(
-                file_path=f"{file_path}.gz" if gzipped else file_path
+                file_path=f"{file_path}.gz" if has_companion else file_path
             )
-            if gzipped and response.status_code == 404:
-                gzipped = False
+            if has_companion and response.status_code == 404:
+                has_companion = False
                 response = media_response(file_path=file_path)
-            if gzipped and response.status_code == 200:
+            if (stream_gzip or has_companion) and response.status_code == 200:
+                if stream_gzip:
+                    response.streaming_content = compress_sequence(
+                        response.streaming_content,
+                        max_random_bytes=GZipMiddleware.max_random_bytes,
+                    )
+                    del response["Content-Length"]
                 response["Content-Encoding"] = "gzip"
             if can_negotiate:
                 patch_vary_headers(response, ("Accept-Encoding", "Range"))
