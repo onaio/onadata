@@ -636,6 +636,51 @@ def _gzip_media_redirect(metadata, storage, file_path, filename, extension):
     return None
 
 
+def _uploaded_media_file_response(metadata, request, negotiate_gzip):
+    """Serve an uploaded file, negotiating gzip for CSV downloads."""
+    file_path = metadata.data_file.name
+    storage = storages["default"]
+    if not storage.exists(file_path):
+        return HttpResponseNotFound()
+
+    filename, extension = os.path.splitext(
+        sanitized_original_filename(metadata.data_value)
+    )
+    extension = extension.strip(".")
+    can_negotiate = negotiate_gzip and metadata.is_uploaded_form_csv
+    use_gzip = (
+        can_negotiate
+        and request.method == "GET"
+        and "Range" not in request.headers
+        and _accepts_gzip(request)
+    )
+    stream_gzip = use_gzip and isinstance(storage, FileSystemStorage)
+    response = None
+    if use_gzip and not stream_gzip:
+        response = _gzip_media_redirect(
+            metadata, storage, file_path, filename, extension
+        )
+    if response is None:
+        response = response_with_mimetype_and_name(
+            metadata.data_file_type,
+            filename,
+            extension=extension,
+            show_date=False,
+            file_path=file_path,
+            full_mime=True,
+        )
+    if stream_gzip and response.status_code == 200:
+        response.streaming_content = compress_sequence(
+            response.streaming_content,
+            max_random_bytes=GZipMiddleware.max_random_bytes,
+        )
+        del response["Content-Length"]
+        response["Content-Encoding"] = "gzip"
+    if can_negotiate:
+        patch_vary_headers(response, ("Accept-Encoding", "Range"))
+    return response
+
+
 def get_media_file_response(metadata, request=None, *, negotiate_gzip=False):
     """
     Returns a HTTP response for media files.
@@ -669,46 +714,7 @@ def get_media_file_response(metadata, request=None, *, negotiate_gzip=False):
         return (None, None)
 
     if metadata.data_file:
-        file_path = metadata.data_file.name
-        original_filename = sanitized_original_filename(metadata.data_value)
-        filename, extension = os.path.splitext(original_filename)
-        extension = extension.strip(".")
-        dfs = storages["default"]
-
-        if dfs.exists(file_path):
-            can_negotiate = negotiate_gzip and metadata.is_uploaded_form_csv
-            use_gzip = (
-                can_negotiate
-                and request.method == "GET"
-                and "Range" not in request.headers
-                and _accepts_gzip(request)
-            )
-            stream_gzip = use_gzip and isinstance(dfs, FileSystemStorage)
-            response = None
-            if use_gzip and not stream_gzip:
-                response = _gzip_media_redirect(
-                    metadata, dfs, file_path, filename, extension
-                )
-            if response is None:
-                response = response_with_mimetype_and_name(
-                    metadata.data_file_type,
-                    filename,
-                    extension=extension,
-                    show_date=False,
-                    file_path=file_path,
-                    full_mime=True,
-                )
-            if stream_gzip and response.status_code == 200:
-                response.streaming_content = compress_sequence(
-                    response.streaming_content,
-                    max_random_bytes=GZipMiddleware.max_random_bytes,
-                )
-                del response["Content-Length"]
-                response["Content-Encoding"] = "gzip"
-            if can_negotiate:
-                patch_vary_headers(response, ("Accept-Encoding", "Range"))
-            return response
-        return HttpResponseNotFound()
+        return _uploaded_media_file_response(metadata, request, negotiate_gzip)
     try:
         URLValidator()(metadata.data_value)
     except ValidationError:

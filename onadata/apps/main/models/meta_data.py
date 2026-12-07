@@ -346,10 +346,11 @@ class MetaData(models.Model):
                     .values_list("data_file", flat=True)
                     .first()
                 )
+            # Django marks uploads as uncommitted until FileField saves them.
             new_csv = (
                 writes_companion
                 and self.is_uploaded_form_csv
-                and not self.data_file._committed
+                and not self.data_file._committed  # pylint: disable=protected-access
             )
             self.set_hash()
             super().save(*args, **kwargs)
