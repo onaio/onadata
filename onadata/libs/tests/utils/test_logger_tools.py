@@ -1495,6 +1495,17 @@ class GetStoragesMediaDownloadUrlTestCase(TestBase):
             expire=3600,
         )
 
+        with patch.object(storage, "querystring_auth", False):
+            mock_storage_url.reset_mock()
+            self.assertIsNone(
+                get_storages_media_download_url(
+                    "test.csv.gz",
+                    'attachment; filename="test.csv"',
+                    require_signed=True,
+                )
+            )
+            mock_storage_url.assert_not_called()
+
         # Content type is application/octet-stream if not provided
         mock_storage_url.reset_mock()
         url = get_storages_media_download_url(
