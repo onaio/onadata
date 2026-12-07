@@ -113,6 +113,28 @@ class TestSubmissionReviewSerializer(TestBase):
         self.assertEqual(len(Note.objects.all()), 1)
         self.assertNotEqual(old_note_text, new_review.note_text)
 
+    def test_approving_review_rejected_after_load(self):
+        """Approving saves the approval even if the review changed after loading"""
+        data = self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+        submission_review.status = SubmissionReview.APPROVED
+        submission_review.save()
+        SubmissionReview.objects.filter(pk=submission_review.pk).update(
+            status=SubmissionReview.REJECTED
+        )
+        data["status"] = SubmissionReview.APPROVED
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review, data=data, context={"request": request}
+        )
+        self.assertTrue(serializer_instance.is_valid())
+
+        serializer_instance.save()
+
+        submission_review.refresh_from_db()
+        self.assertEqual(submission_review.status, SubmissionReview.APPROVED)
+
     def test_approved_and_pending_status_allows_blank_in_note(self):
         self._publish_transportation_form()
         self._make_submissions()
