@@ -906,6 +906,20 @@ class CreateUpdateEntityTestCase(TestBase):
 
         self.assertEqual(self.entity.history.count(), 1)
 
+    def test_instance_permanently_deleted_after_load(self):
+        """An Instance permanently deleted after it was loaded is skipped"""
+        xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        Instance.objects.filter(pk=instance.pk).delete()
+
+        create_or_update_entity_from_instance(instance)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+
     def test_entities_updated_from_repeat_with_empty_instance(self):
         """Each Entity is updated from its own repeat instance
 

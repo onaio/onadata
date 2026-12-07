@@ -165,7 +165,10 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
     # Concurrent saves of the same Instance must not both apply its update,
     # and the caller's copy may be older than the stored row
-    instance = Instance.objects.select_for_update().get(pk=instance.pk)
+    try:
+        instance = Instance.objects.select_for_update().get(pk=instance.pk)
+    except Instance.DoesNotExist:
+        return
 
     if instance.deleted_at is not None:
         return
