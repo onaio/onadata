@@ -5,23 +5,18 @@ MetaData model
 
 from __future__ import unicode_literals
 
-import gzip
 import hashlib
 import importlib
 import logging
 import mimetypes
 import os
-import shutil
 from contextlib import closing, nullcontext
-from copy import copy
 from functools import partial
-from tempfile import SpooledTemporaryFile
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
-from django.core.files import File
 from django.core.files.storage import FileSystemStorage
 from django.core.files.temp import NamedTemporaryFile
 from django.core.files.uploadedfile import InMemoryUploadedFile
@@ -266,34 +261,6 @@ class FormMediaGzipCleanup(models.Model):
     delete_after = models.DateTimeField(null=True, db_index=True)
 
 
-def _save_gzip_companion(storage, name, content):
-    """Apply encoding metadata to this upload only."""
-    # pylint: disable=import-outside-toplevel
-    try:
-        from storages.backends.s3 import S3Storage  # noqa: PLC0415
-    except ImportError:
-        S3Storage = ()  # pylint: disable=invalid-name
-
-    try:
-        from storages.backends.azure_storage import AzureStorage  # noqa: PLC0415
-    except ImportError:
-        AzureStorage = ()  # pylint: disable=invalid-name
-
-    if isinstance(storage, S3Storage):
-        headers = {"ContentType": "text/csv", "ContentEncoding": "gzip"}
-    elif isinstance(storage, AzureStorage):
-        headers = {"content_type": "text/csv", "content_encoding": "gzip"}
-    else:
-        return storage.save(name, content)
-
-    companion_storage = copy(storage)
-    companion_storage.get_object_parameters = lambda key: {
-        **storage.get_object_parameters(key),
-        **headers,
-    }
-    return companion_storage.save(name, content)
-
-
 # pylint: disable=too-many-public-methods
 class MetaData(models.Model):
     """MetaData class model."""
@@ -331,7 +298,17 @@ class MetaData(models.Model):
             self.data_file.storage, FileSystemStorage
         ) and (update_fields is None or "data_file" in update_fields)
         using = kwargs.get("using") or router.db_for_write(MetaData, instance=self)
-        track_replacement = self.pk and writes_companion
+        # Django marks uploads as uncommitted until FileField saves them.
+        new_upload = (
+            writes_companion
+            and self.data_file
+            and not self.data_file._committed  # pylint: disable=protected-access
+        )
+        track_replacement = (
+            self.pk
+            and writes_companion
+            and (self.data_type == "media" or new_upload or update_fields is not None)
+        )
         with transaction.atomic(using=using) if track_replacement else nullcontext():
             previous_csv = None
             if track_replacement:
@@ -347,12 +324,7 @@ class MetaData(models.Model):
                     .values_list("data_file", flat=True)
                     .first()
                 )
-            # Django marks uploads as uncommitted until FileField saves them.
-            new_csv = (
-                writes_companion
-                and self.is_uploaded_form_csv
-                and not self.data_file._committed  # pylint: disable=protected-access
-            )
+            new_csv = new_upload and self.is_uploaded_form_csv
             self.set_hash()
             super().save(*args, **kwargs)
             if previous_csv and previous_csv != self.data_file.name:
@@ -360,12 +332,10 @@ class MetaData(models.Model):
                     original_path=previous_csv
                 )
         if new_csv:
+            tasks = importlib.import_module("onadata.apps.main.tasks")
             transaction.on_commit(
                 partial(
-                    self._store_gzip_copy,
-                    self.data_file.name,
-                    self.data_file.storage,
-                    using,
+                    tasks.store_form_csv_gzip.delay, self.pk, self.data_file.name, using
                 ),
                 using=using,
                 robust=True,
@@ -380,33 +350,6 @@ class MetaData(models.Model):
             and self.data_file_type == "text/csv"
             and self.content_type.model == XFORM_MODEL_NAME
         )
-
-    def _store_gzip_copy(self, name, storage, using):
-        """Publish a gzip companion after the original and its record commit."""
-        current = MetaData.objects.using(using).filter(pk=self.pk, data_file=name)
-        companion = f"{name}.gz"
-        if not current.exists() or storage.exists(companion):
-            return
-        with storage.open(name, "rb") as source, SpooledTemporaryFile(
-            max_size=settings.FILE_UPLOAD_MAX_MEMORY_SIZE
-        ) as output:
-            with gzip.GzipFile(
-                filename="", fileobj=output, mode="wb", mtime=0
-            ) as encoded:
-                shutil.copyfileobj(source, encoded)
-            output.seek(0)
-            saved_name = _save_gzip_companion(storage, companion, File(output))
-        if saved_name != companion:
-            storage.delete(saved_name)
-        elif not current.exists():
-            pending = FormMediaGzipCleanup.objects.using(using)
-            if (
-                pending.filter(original_path=name).exists()
-                or MetaData.objects.using(using).filter(pk=self.pk).exists()
-            ):
-                pending.get_or_create(original_path=name)
-            else:
-                storage.delete(saved_name)
 
     @property
     def hash(self):

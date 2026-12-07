@@ -8,6 +8,7 @@ import os
 from builtins import open
 from datetime import timedelta
 from hashlib import md5
+from unittest import skipIf
 from unittest.mock import Mock, patch
 
 from django.conf import settings
@@ -23,6 +24,12 @@ from django.utils import timezone
 
 from django_digest.test import Client as DigestClient
 from django_digest.test import DigestAuth
+from storages.backends.s3 import S3Storage
+
+try:
+    from storages.backends.azure_storage import AzureStorage
+except ImportError:
+    AzureStorage = None
 
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
@@ -32,8 +39,11 @@ from onadata.apps.api.viewsets.xform_list_viewset import (
 )
 from onadata.apps.logger.models.entity_list import EntityList
 from onadata.apps.main.models import FormMediaGzipCleanup, MetaData
-from onadata.apps.main.models.meta_data import _save_gzip_companion
-from onadata.apps.main.tasks import delete_superseded_form_media_gzip
+from onadata.apps.main.tasks import (
+    _save_gzip_companion,
+    delete_superseded_form_media_gzip,
+    store_form_csv_gzip,
+)
 from onadata.libs.models.share_project import ShareProject
 from onadata.libs.permissions import DataEntryRole, OwnerRole, ReadOnlyRole
 from onadata.libs.serializers.metadata_serializer import MetaDataSerializer
@@ -1127,6 +1137,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_retrieve_form_csv_with_gzip_negotiation(self):
+        """Stream gzip locally when requested while preserving the CSV manifest."""
         content = b"name\nAlice\n"
         with self.captureOnCommitCallbacks(execute=True):
             MetaData.media_upload(
@@ -1185,31 +1196,23 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         }
     )
     def test_form_csv_gzip_companion_for_remote_storage(self):
+        """Queue cloud compression and serve the CSV while the copy is pending."""
         content = b"name\nAlice\n"
-        with self.captureOnCommitCallbacks(execute=True):
-            MetaData.media_upload(
-                self.xform, SimpleUploadedFile("people.csv", content, "text/csv")
-            )
+        with patch.object(store_form_csv_gzip, "delay") as enqueue:
+            with self.captureOnCommitCallbacks(execute=True):
+                with transaction.atomic():
+                    MetaData.media_upload(
+                        self.xform,
+                        SimpleUploadedFile("people.csv", content, "text/csv"),
+                    )
+                    enqueue.assert_not_called()
+            enqueue.assert_called_once()
         metadata = MetaData.objects.get(
             object_id=self.xform.pk, data_value="people.csv"
         )
         storage = metadata.data_file.storage
         companion = f"{metadata.data_file.name}.gz"
-        with storage.open(companion, "rb") as compressed:
-            self.assertEqual(gzip.decompress(compressed.read()), content)
         view = XFormListViewSet.as_view({"get": "media"})
-
-        with patch(
-            "onadata.apps.api.tools.get_storages_media_download_url",
-            return_value="https://storage.example/companion",
-        ) as sign:
-            request = self.factory.get("/", HTTP_ACCEPT_ENCODING="gzip", **self.extra)
-            response = view(
-                request, pk=self.xform.pk, metadata=metadata.pk, format="csv"
-            )
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(sign.call_args.args[0], companion)
-        self.assertNotIn("Content-Encoding", response)
 
         def verify_original():
             request = self.factory.get("/", HTTP_ACCEPT_ENCODING="gzip", **self.extra)
@@ -1222,6 +1225,32 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
             self.assertEqual(b"".join(response.streaming_content), content)
             with patch("django.core.signals.request_finished.send"):
                 response.close()
+
+        self.assertFalse(storage.exists(companion))
+        verify_original()
+        args = (metadata.pk, metadata.data_file.name, "default")
+        self.assertEqual(enqueue.call_args.args, args)
+        with patch.object(
+            storage, "open", side_effect=[OSError(), storage.open(args[1])]
+        ):
+            store_form_csv_gzip.apply(args=args, throw=False).get()
+        with patch.object(storage, "open") as open_file:
+            store_form_csv_gzip(*args)
+            open_file.assert_not_called()
+        with storage.open(companion, "rb") as compressed:
+            self.assertEqual(gzip.decompress(compressed.read()), content)
+
+        with patch(
+            "onadata.apps.api.tools.get_storages_media_download_url",
+            return_value="https://storage.example/companion",
+        ) as sign:
+            request = self.factory.get("/", HTTP_ACCEPT_ENCODING="gzip", **self.extra)
+            response = view(
+                request, pk=self.xform.pk, metadata=metadata.pk, format="csv"
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(sign.call_args.args[0], companion)
+        self.assertNotIn("Content-Encoding", response)
 
         exists = storage.exists
 
@@ -1247,9 +1276,11 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
                 self.xform, SimpleUploadedFile("people.csv", b"name\nBob\n", "text/csv")
             )
 
-        with transaction.atomic():
-            replace_csv()
-            transaction.set_rollback(True)
+        with patch.object(store_form_csv_gzip, "delay") as enqueue:
+            with self.captureOnCommitCallbacks(execute=True), transaction.atomic():
+                replace_csv()
+                transaction.set_rollback(True)
+            enqueue.assert_not_called()
         self.assertFalse(FormMediaGzipCleanup.objects.exists())
         self.assertTrue(storage.exists(companion))
 
@@ -1265,6 +1296,9 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
             verify_original()
 
         metadata.refresh_from_db()
+        with patch.object(storage, "open") as open_file:
+            store_form_csv_gzip(*args)
+            open_file.assert_not_called()
         self.assertTrue(storage.exists(companion))
         job = FormMediaGzipCleanup.objects.get(original_path=original_path)
         self.assertIsNotNone(job.date_created)
@@ -1301,6 +1335,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         }
     )
     def test_supersede_csv_while_saving_gzip_copy(self):
+        """Queue cleanup when a replacement commits during compression."""
         storage = storages["default"]
         save = storage.save
         superseded = []
@@ -1328,11 +1363,48 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         )
         self.assertTrue(storage.exists(superseded[0]))
 
-    def test_cloud_gzip_upload_sets_encoding_explicitly(self):
-        # pylint: disable=import-outside-toplevel
-        from storages.backends.azure_storage import AzureStorage  # noqa: PLC0415
-        from storages.backends.s3 import S3Storage  # noqa: PLC0415
+    @override_settings(
+        STORAGES={
+            "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        }
+    )
+    def test_gzip_cleanup_queries_and_referenced_csv(self):
+        """Skip unrelated saves and check references together before cleanup."""
+        metadata = MetaData.objects.create(
+            data_type="public_link", data_value="True", content_object=self.xform
+        )
+        with CaptureQueriesContext(connection) as queries:
+            metadata.save()
+        self.assertFalse(any("FOR UPDATE" in query["sql"] for query in queries))
 
+        MetaData.media_upload(
+            self.xform,
+            SimpleUploadedFile("people.csv", b"name\nAlice\n", "text/csv"),
+        )
+        csv = MetaData.objects.get(object_id=self.xform.pk, data_value="people.csv")
+        jobs = FormMediaGzipCleanup.objects
+        jobs.create(original_path=csv.data_file.name)
+        jobs.create(original_path="old.csv")
+
+        with CaptureQueriesContext(connection) as queries:
+            delete_superseded_form_media_gzip()
+        self.assertEqual(
+            sum('UPDATE "main_formmediagzipcleanup"' in q["sql"] for q in queries), 1
+        )
+        jobs.update(delete_after=timezone.now())
+        with (
+            CaptureQueriesContext(connection) as queries,
+            patch.object(csv.data_file.storage, "delete") as delete,
+        ):
+            delete_superseded_form_media_gzip()
+        self.assertEqual(
+            sum('"main_metadata"."data_file" IN' in q["sql"] for q in queries), 1
+        )
+        delete.assert_called_once_with("old.csv.gz")
+        self.assertFalse(jobs.exists())
+
+    def test_s3_gzip_upload_sets_encoding_explicitly(self):
+        """Set CSV and gzip headers on S3 without double compression."""
         data = gzip.compress(b"name\nAlice\n")
         name = "form-media/people.csv.gz"
         s3_parameters = {
@@ -1357,6 +1429,11 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         )
         self.assertEqual(s3.object_parameters, s3_parameters)
 
+    @skipIf(AzureStorage is None, "Azure storage SDK is unavailable")
+    def test_azure_gzip_upload_sets_encoding_explicitly(self):
+        """Set CSV and gzip headers on Azure while preserving other metadata."""
+        data = gzip.compress(b"name\nAlice\n")
+        name = "form-media/people.csv.gz"
         azure_parameters = {"content_encoding": None, "cache_control": "private"}
         azure = AzureStorage(object_parameters=azure_parameters)
         client = Mock()
