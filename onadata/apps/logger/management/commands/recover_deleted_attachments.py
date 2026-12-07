@@ -49,7 +49,7 @@ def recover_deleted_attachments(form_id: str, stdout=None, name=None):
                     stdout.write(f"Recovered {attachment.name} ID: {attachment.id}")
             # Regenerate instance JSON
             instance.json = instance.get_full_dict()
-            instance.save()
+            instance.save(update_fields=["json", "date_modified"])
 
 
 class Command(BaseCommand):
