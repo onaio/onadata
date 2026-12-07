@@ -23,6 +23,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("original_path", models.CharField(max_length=255, unique=True)),
+                ("date_created", models.DateTimeField(auto_now_add=True)),
                 ("delete_after", models.DateTimeField(db_index=True, null=True)),
             ],
         ),

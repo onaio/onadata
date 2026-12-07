@@ -262,6 +262,7 @@ class FormMediaGzipCleanup(models.Model):
     """A superseded CSV whose gzip copy can be removed after signed URLs expire."""
 
     original_path = models.CharField(max_length=255, unique=True)
+    date_created = models.DateTimeField(auto_now_add=True)
     delete_after = models.DateTimeField(null=True, db_index=True)
 
 

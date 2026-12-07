@@ -1267,6 +1267,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         metadata.refresh_from_db()
         self.assertTrue(storage.exists(companion))
         job = FormMediaGzipCleanup.objects.get(original_path=original_path)
+        self.assertIsNotNone(job.date_created)
         self.assertIsNone(job.delete_after)
         now = timezone.now()
         clock = "onadata.apps.main.tasks.timezone.now"
