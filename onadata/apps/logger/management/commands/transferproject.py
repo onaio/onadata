@@ -51,6 +51,14 @@ class Command(BaseCommand):
             help="Id of the project to be transferred.",
         )
         parser.add_argument(
+            "--project-name",
+            dest="project_name",
+            type=str,
+            help="New name of the project given by --project-id. The first "
+            "save in the new account writes it, so the old name cannot clash "
+            "there.",
+        )
+        parser.add_argument(
             "--all-projects",
             dest="all_projects",
             action="store_true",
@@ -90,10 +98,12 @@ class Command(BaseCommand):
             form.save()
             set_project_perms_to_xform(form, project)
 
-    def transfer_project(self, project, to_user):
-        """Transfer Project to the new owner."""
+    def transfer_project(self, project, to_user, name=None):
+        """Transfer Project to the new owner, renamed to ``name`` if given."""
         project.organization = to_user
         project.created_by = to_user
+        if name:
+            project.name = name
         project.save()
 
         set_project_permissions(Project, project, created=True)
@@ -148,7 +158,8 @@ class Command(BaseCommand):
         else:
             projects = Project.objects.filter(id=project_id, organization=from_user)
 
+        name = None if transfer_all_projects else options.get("project_name")
         for project in projects:
-            self.transfer_project(project, to_user)
+            self.transfer_project(project, to_user, name)
 
         self.stdout.write("Projects transferred successfully")

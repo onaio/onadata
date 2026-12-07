@@ -6438,6 +6438,64 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                 ).exists()
             )
 
+    def test_xml_without_a_key_cannot_replace_a_managed_xml_form(self):
+        """The replacement would turn encryption off, so it gets a 400 that
+        names the encryption setting and the form stays encrypted."""
+        path = os.path.join(
+            settings.PROJECT_ROOT,
+            "apps",
+            "main",
+            "tests",
+            "fixtures",
+            "transportation",
+            "transportation.xml",
+        )
+        with open(path, encoding="utf-8") as xml_file:
+            keyed_xml = xml_file.read().replace(
+                "</model>",
+                '<submission base64RsaPublicKey="fake-public-key"/></model>',
+                1,
+            )
+        with HTTMock(enketo_mock):
+            # The key goes in the XML. A save with ``public_key`` set and no
+            # submissions rebuilds the XML from an XLSForm, which this form
+            # lacks.
+            request = self.factory.post(
+                "/",
+                data={
+                    "xml_file": SimpleUploadedFile(
+                        "transportation.xml",
+                        keyed_xml.encode(),
+                        content_type="text/xml",
+                    )
+                },
+                **self.extra,
+            )
+            response = XFormViewSet.as_view({"post": "create"})(request)
+            self.assertEqual(response.status_code, 201, response.data)
+            XForm.objects.filter(pk=response.data["formid"]).update(
+                public_key="fake-public-key", is_managed=True, num_of_submissions=1
+            )
+            xform = XForm.objects.get(pk=response.data["formid"])
+            self.assertFalse(xform.xls)
+            self.assertTrue(xform.encrypted)
+            self.assertTrue(xform.is_managed)
+            version = xform.version
+
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = XFormViewSet.as_view({"patch": "partial_update"})(
+                    request, pk=xform.pk
+                )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("encryption setting", response.data["text"])
+        xform.refresh_from_db()
+        self.assertTrue(xform.encrypted)
+        self.assertEqual(xform.version, version)
+
 
 class ExportAsyncTestCase(XFormViewSetBaseTestCase):
     """Tests for exporting form data asynchronously"""

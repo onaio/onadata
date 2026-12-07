@@ -1,12 +1,15 @@
 """Tests for module onadata.apps.api.tasks"""
 
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import DatabaseError, OperationalError
 from django.utils import timezone
+
+from guardian.shortcuts import get_user_perms
+from multidb.pinning import use_master
 
 from onadata.apps.api.tasks import (
     ShareProject,
@@ -17,7 +20,7 @@ from onadata.apps.api.tasks import (
 )
 from onadata.apps.logger.models import Instance, ProjectInvitation, XForm
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.permissions import ManagerRole
+from onadata.libs.permissions import ManagerRole, ReadOnlyRole
 from onadata.libs.serializers.organization_serializer import OrganizationSerializer
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.cache_tools import ORG_PROFILE_CACHE
@@ -150,6 +153,49 @@ class ShareProjectAsyncTestCase(TestBase):
         share_project_async.delay(self.project.id, "alice", "manager", True)
 
         self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+
+    def test_a_repeat_checks_the_role_under_the_project_shares_lock(self):
+        """A repeat share locks the shares of the project before it checks the
+        role, so a role change cannot commit between the check and the share."""
+        calls = Mock()
+        calls.holds_roles.return_value = False
+        with patch(
+            "onadata.apps.api.tasks.lock_project_shares", calls.lock_project_shares
+        ), patch("onadata.apps.api.tasks.holds_roles", calls.holds_roles):
+            share_project_async.delay(
+                self.project.id, "alice", "manager", repeat_only=True
+            )
+
+        self.assertEqual(
+            [mock_call[0] for mock_call in calls.mock_calls],
+            ["lock_project_shares", "holds_roles"],
+        )
+        calls.lock_project_shares.assert_called_once_with(self.project.id)
+
+    def test_a_repeat_reads_the_role_from_the_primary(self):
+        """A downgrade that a lagging replica has not replayed still stops a
+        repeat share of the old role."""
+        ShareProject(self.project, "alice", ManagerRole.name).save()
+
+        with lagging_replica():
+            # The eager propagate task enters its own use_master; nested, it
+            # leaves this thread pinned to the primary.
+            with use_master, patch(
+                "onadata.libs.models.share_project."
+                "propagate_project_permissions_async"
+            ):
+                ShareProject(self.project, "alice", ReadOnlyRole.name).save()
+            self.assertTrue(
+                ManagerRole.has_role(
+                    get_user_perms(self.alice, self.project), self.project
+                )
+            )
+            share_project_async.delay(
+                self.project.id, "alice", ManagerRole.name, repeat_only=True
+            )
+
+        self.assertFalse(ManagerRole.user_has_role(self.alice, self.project))
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.project))
 
     @patch("onadata.apps.api.tasks.logger.exception")
     def test_invalid_project_id(self, mock_log):

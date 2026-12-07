@@ -12,7 +12,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import TemporaryUploadedFile
-from django.db import DatabaseError, OperationalError
+from django.db import DatabaseError, OperationalError, transaction
 from django.utils import timezone
 from django.utils.datastructures import MultiValueDict
 
@@ -22,7 +22,8 @@ from multidb.pinning import use_master
 from onadata.apps.api import tools
 from onadata.apps.logger.models import Instance, Project, ProjectInvitation, XForm
 from onadata.celeryapp import app
-from onadata.libs.models.share_project import ShareProject
+from onadata.libs.models.share_project import ShareProject, lock_project_shares
+from onadata.libs.stepup.sharing import holds_roles, project_admin_roles_granted
 from onadata.libs.utils.cache_tools import (
     XFORM_REGENERATE_INSTANCE_JSON_TASK,
     safe_cache_delete,
@@ -217,8 +218,13 @@ def regenerate_form_instance_json(xform_id: int):
 
 
 @app.task(base=AutoRetryTask)
-def share_project_async(project_id, username, role, remove=False):
-    """Share project asynchronously"""
+def share_project_async(project_id, username, role, remove=False, repeat_only=False):
+    """Share project asynchronously.
+
+    ``repeat_only`` marks a share that the gate let through without a
+    step-up grant, because it gave the user no owner or manager role that
+    they lacked. The task skips it if it would now give one: a role was
+    revoked since, or a form's meta permissions now raise the role."""
     try:
         project = Project.objects.get(pk=project_id)
 
@@ -226,8 +232,35 @@ def share_project_async(project_id, username, role, remove=False):
         logger.exception(err)
 
     else:
-        share = ShareProject(project, username, role, remove)
-        share.save()
+        if repeat_only:
+            _repeat_project_share(project, username, role)
+        else:
+            share = ShareProject(project, username, role, remove)
+            share.save()
+
+
+# A replica can lag behind a role change that the lock has already ordered
+# before this check, so the check reads the primary.
+@use_master
+@transaction.atomic
+def _repeat_project_share(project, username, role):
+    lock_project_shares(project.pk)
+    user = User.objects.filter(username=username).first()
+    if user is None:
+        logger.warning(
+            "Skipped a repeat share of project %s: the user does not exist.",
+            project.pk,
+        )
+        return
+    if not holds_roles(user, project_admin_roles_granted(project, role)):
+        logger.warning(
+            "Skipped a repeat share of project %s: the %s role would give the "
+            "user an owner or manager role that they lack.",
+            project.pk,
+            role,
+        )
+        return
+    ShareProject(project, username, role).save()
 
 
 @app.task(base=AutoRetryTask)

@@ -21,6 +21,7 @@ from six.moves.urllib.parse import urlparse
 
 from onadata.apps.logger.models import DataView, Instance, Project, XForm
 from onadata.apps.main.models import MetaData
+from onadata.apps.main.models.meta_data import LINKED_DATASET_MODELS
 from onadata.libs.permissions import ROLES, ManagerRole
 from onadata.libs.serializers.fields.instance_related_field import InstanceRelatedField
 from onadata.libs.serializers.fields.json_field import JsonField
@@ -79,7 +80,7 @@ PROJECT_METADATA_TYPES = (
 
 
 def get_linked_object(parts):
-    """Returns an XForm or DataView object
+    """Returns the XForm, DataView or EntityList object that ``parts`` link to
 
     Raises 404 Exception if object  is not found.
     Raises serializers.ValidationError if the format of the linked
@@ -89,7 +90,7 @@ def get_linked_object(parts):
         obj_type = parts[0]
         if "geojson" in obj_type:
             obj_type = obj_type.split("_")[0]
-        if obj_type in [DATAVIEW_TAG, XFORM_TAG] and len(parts) > 1:
+        if obj_type in LINKED_DATASET_MODELS and len(parts) > 1:
             obj_pk = parts[1]
             try:
                 obj_pk = int(obj_pk)
@@ -102,9 +103,7 @@ def get_linked_object(parts):
                         )
                     }
                 ) from error
-            model = DataView if obj_type == DATAVIEW_TAG else XForm
-
-            return get_object_or_404(model, pk=obj_pk)
+            return get_object_or_404(LINKED_DATASET_MODELS[obj_type], pk=obj_pk)
     return None
 
 
@@ -233,10 +232,15 @@ class MetaDataSerializer(serializers.HyperlinkedModelSerializer):
     def validate(self, attrs):
         """
         Validate url if we are adding a media uri instead of a media file
+
+        A partial update can leave out the type or the value. The row then
+        keeps its stored one, so validate against that.
         """
-        value = attrs.get("data_value")
-        data_type = attrs.get("data_type")
+        instance = self.instance if isinstance(self.instance, MetaData) else None
+        value = attrs.get("data_value", getattr(instance, "data_value", None))
+        data_type = attrs.get("data_type", getattr(instance, "data_type", None))
         data_file = attrs.get("data_file")
+        stored_file = getattr(instance, "data_file", None)
 
         if not ("project" in attrs or "xform" in attrs or "instance" in attrs):
             raise serializers.ValidationError(
@@ -250,7 +254,7 @@ class MetaDataSerializer(serializers.HyperlinkedModelSerializer):
         if data_file:
             self._validate_data_file(attrs, data_type, data_file)
 
-        if data_type == "media" and data_file is None:
+        if data_type == MEDIA_TYPE and data_file is None and not stored_file:
             try:
                 URLValidator()(value)
             except ValidationError as error:
@@ -270,9 +274,9 @@ class MetaDataSerializer(serializers.HyperlinkedModelSerializer):
                     xform = obj.xform if isinstance(obj, DataView) else obj
                     request = self.context["request"]
                     user_has_role = ManagerRole.user_has_role
-                    has_perm = user_has_role(request.user, xform) or user_has_role(
-                        request.user, obj.project
-                    )
+                    has_perm = (
+                        isinstance(xform, XForm) and user_has_role(request.user, xform)
+                    ) or user_has_role(request.user, obj.project)
                     if not has_perm:
                         raise serializers.ValidationError(
                             {"data_value": _("User has no permission to the dataview.")}

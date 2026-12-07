@@ -13,7 +13,11 @@ import socket
 from django import forms
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
-from django.contrib.auth.forms import AuthenticationForm, PasswordResetForm
+from django.contrib.auth.forms import (
+    AuthenticationForm,
+    PasswordChangeForm,
+    PasswordResetForm,
+)
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.validators import URLValidator
@@ -338,10 +342,14 @@ class UserProfileFormRegister(forms.Form):
     """
 
     first_name = forms.CharField(
-        widget=forms.TextInput(), required=True, max_length=255
+        widget=forms.TextInput(attrs={"autocomplete": "given-name"}),
+        required=True,
+        max_length=255,
     )
     last_name = forms.CharField(
-        widget=forms.TextInput(), required=False, max_length=255
+        widget=forms.TextInput(attrs={"autocomplete": "family-name"}),
+        required=False,
+        max_length=255,
     )
     city = forms.CharField(widget=forms.TextInput(), required=False, max_length=255)
     country = forms.ChoiceField(
@@ -380,8 +388,17 @@ class RegistrationFormUserProfile(RegistrationFormUniqueEmail, UserProfileFormRe
     """
 
     RESERVED_USERNAMES = settings.RESERVED_USERNAMES
-    username = forms.CharField(widget=forms.TextInput(), max_length=30)
-    email = forms.EmailField(widget=forms.TextInput())
+    username = forms.CharField(
+        widget=forms.TextInput(
+            attrs={
+                "autocomplete": "username",
+                "autocapitalize": "none",
+                "spellcheck": "false",
+            }
+        ),
+        max_length=30,
+    )
+    email = forms.EmailField(widget=forms.EmailInput(attrs={"autocomplete": "email"}))
     legal_usernames_re = re.compile(USERNAME_VALIDATION_REGEX)
 
     def clean_username(self):
@@ -740,6 +757,42 @@ class LoginLockoutAuthenticationForm(AuthenticationForm):
             self.confirm_login_allowed(self.user_cache)
 
         return self.cleaned_data
+
+
+class LockoutPasswordChangeForm(PasswordChangeForm):
+    """Password change form whose old-password check spends the login form's
+    allowance and honours its lockout."""
+
+    def __init__(self, user, *args, request=None, **kwargs):
+        super().__init__(user, *args, **kwargs)
+        self.request = request
+
+    @sensitive_variables("old_password")
+    def clean_old_password(self):
+        # Avoid circular import
+        authentication = importlib.import_module("onadata.libs.authentication")
+
+        old_password = self.cleaned_data["old_password"]
+        try:
+            if authentication.check_password_with_lockout(
+                self.request, self.user, old_password
+            ):
+                return old_password
+        except AuthenticationFailed as exc:
+            raise lockout_validation_error() from exc
+        raise forms.ValidationError(
+            self.error_messages["password_incorrect"], code="password_incorrect"
+        )
+
+    def save(self, commit=True):
+        """Set the new password and save only that column.
+
+        ``self.user`` was loaded when the request started. A full save would
+        write back an email or another value that changed since then."""
+        user = self.set_password_and_save(self.user, "new_password1", commit=False)
+        if commit:
+            user.save(update_fields=["password"])
+        return user
 
 
 class RecoveryCodeForm(BackupTokenForm):
