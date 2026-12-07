@@ -41,8 +41,8 @@ from onadata.apps.logger.models.entity_list import EntityList
 from onadata.apps.main.models import FormMediaGzipCleanup, MetaData
 from onadata.apps.main.tasks import (
     _save_gzip_companion,
-    delete_superseded_form_media_gzip,
-    store_form_csv_gzip,
+    delete_superseded_form_media_gzip_async,
+    store_form_csv_gzip_async,
 )
 from onadata.libs.models.share_project import ShareProject
 from onadata.libs.permissions import DataEntryRole, OwnerRole, ReadOnlyRole
@@ -1198,7 +1198,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
     def test_form_csv_gzip_companion_for_remote_storage(self):
         """Queue cloud compression and serve the CSV while the copy is pending."""
         content = b"name\nAlice\n"
-        with patch.object(store_form_csv_gzip, "delay") as enqueue:
+        with patch.object(store_form_csv_gzip_async, "delay") as enqueue:
             with self.captureOnCommitCallbacks(execute=True):
                 with transaction.atomic():
                     MetaData.media_upload(
@@ -1233,9 +1233,9 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         with patch.object(
             storage, "open", side_effect=[OSError(), storage.open(args[1])]
         ):
-            store_form_csv_gzip.apply(args=args, throw=False).get()
+            store_form_csv_gzip_async.apply(args=args, throw=False).get()
         with patch.object(storage, "open") as open_file:
-            store_form_csv_gzip(*args)
+            store_form_csv_gzip_async(*args)
             open_file.assert_not_called()
         with storage.open(companion, "rb") as compressed:
             self.assertEqual(gzip.decompress(compressed.read()), content)
@@ -1276,7 +1276,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
                 self.xform, SimpleUploadedFile("people.csv", b"name\nBob\n", "text/csv")
             )
 
-        with patch.object(store_form_csv_gzip, "delay") as enqueue:
+        with patch.object(store_form_csv_gzip_async, "delay") as enqueue:
             with self.captureOnCommitCallbacks(execute=True), transaction.atomic():
                 replace_csv()
                 transaction.set_rollback(True)
@@ -1297,7 +1297,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
 
         metadata.refresh_from_db()
         with patch.object(storage, "open") as open_file:
-            store_form_csv_gzip(*args)
+            store_form_csv_gzip_async(*args)
             open_file.assert_not_called()
         self.assertTrue(storage.exists(companion))
         job = FormMediaGzipCleanup.objects.get(original_path=original_path)
@@ -1306,20 +1306,20 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         now = timezone.now()
         clock = "onadata.apps.main.tasks.timezone.now"
         with patch(clock, return_value=now):
-            delete_superseded_form_media_gzip()
+            delete_superseded_form_media_gzip_async()
         job.refresh_from_db()
         self.assertEqual(job.delete_after, now + timedelta(hours=1))
         with patch(clock, return_value=job.delete_after - timedelta(seconds=1)):
-            delete_superseded_form_media_gzip()
+            delete_superseded_form_media_gzip_async()
         self.assertTrue(storage.exists(companion))
         with patch(clock, return_value=job.delete_after):
             with patch.object(
                 storage, "delete", side_effect=OSError("Storage unavailable")
             ):
                 with self.assertLogs("onadata.apps.main.tasks", level="ERROR"):
-                    delete_superseded_form_media_gzip()
+                    delete_superseded_form_media_gzip_async()
             self.assertTrue(FormMediaGzipCleanup.objects.filter(pk=job.pk).exists())
-            delete_superseded_form_media_gzip()
+            delete_superseded_form_media_gzip_async()
         self.assertFalse(storage.exists(companion))
         self.assertFalse(FormMediaGzipCleanup.objects.filter(pk=job.pk).exists())
 
@@ -1387,7 +1387,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
         jobs.create(original_path="old.csv")
 
         with CaptureQueriesContext(connection) as queries:
-            delete_superseded_form_media_gzip()
+            delete_superseded_form_media_gzip_async()
         self.assertEqual(
             sum('UPDATE "main_formmediagzipcleanup"' in q["sql"] for q in queries), 1
         )
@@ -1396,7 +1396,7 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
             CaptureQueriesContext(connection) as queries,
             patch.object(csv.data_file.storage, "delete") as delete,
         ):
-            delete_superseded_form_media_gzip()
+            delete_superseded_form_media_gzip_async()
         self.assertEqual(
             sum('"main_metadata"."data_file" IN' in q["sql"] for q in queries), 1
         )

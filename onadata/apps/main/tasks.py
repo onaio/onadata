@@ -70,7 +70,7 @@ def _save_gzip_companion(storage, name, content):
     retry_backoff=True,
     retry_backoff_max=5,
 )
-def store_form_csv_gzip(metadata_id, name, using):
+def store_form_csv_gzip_async(metadata_id, name, using):
     """Publish a gzip companion for the current cloud CSV."""
     records = MetaData.objects.using(using)
     current = records.filter(pk=metadata_id, data_file=name)
@@ -103,7 +103,7 @@ def store_form_csv_gzip(metadata_id, name, using):
 
 
 @app.task(ignore_result=True)
-def delete_superseded_form_media_gzip():
+def delete_superseded_form_media_gzip_async():
     """Keep superseded gzip copies until their signed URLs have expired."""
     if isinstance(default_storage, FileSystemStorage):
         return

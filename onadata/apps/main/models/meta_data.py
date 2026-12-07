@@ -335,7 +335,10 @@ class MetaData(models.Model):
             tasks = importlib.import_module("onadata.apps.main.tasks")
             transaction.on_commit(
                 partial(
-                    tasks.store_form_csv_gzip.delay, self.pk, self.data_file.name, using
+                    tasks.store_form_csv_gzip_async.delay,
+                    self.pk,
+                    self.data_file.name,
+                    using,
                 ),
                 using=using,
                 robust=True,
