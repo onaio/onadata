@@ -82,8 +82,12 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
         note.note = note_data["note"]
         note.save()
 
-        instance.status = validated_data.get("status", instance.status)
+        status = validated_data.get("status", instance.status)
 
-        instance.save()
+        if status == instance.status:
+            instance.save(update_fields=["date_modified"])
+        else:
+            instance.status = status
+            instance.save()
 
         return instance

@@ -1,6 +1,7 @@
 """
 Submission Review ViewSet Tests Module
 """
+
 from __future__ import unicode_literals
 
 from unittest.mock import patch
@@ -8,7 +9,8 @@ from unittest.mock import patch
 from rest_framework.test import APIRequestFactory
 
 from onadata.apps.api.viewsets.submission_review_viewset import SubmissionReviewViewSet
-from onadata.apps.logger.models import Instance, SubmissionReview
+from onadata.apps.logger.models import Instance, Note, SubmissionReview
+from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.apps.messaging.constants import SUBMISSION_REVIEWED, XFORM
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole, ReadOnlyRole
@@ -267,6 +269,30 @@ class TestSubmissionReviewViewSet(TestBase):
         response = view(request=request, pk=data["id"])
 
         self.assertEqual(200, response.status_code)
+
+    def test_editing_approved_review_comment(self):
+        """Editing an approved review's comment does not re-apply its Entity update"""
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        note = Note.objects.create(instance=instance, note="Looks good")
+        review = SubmissionReview.objects.create(
+            instance=instance, note=note, status=SubmissionReview.APPROVED
+        )
+        self._simulate_existing_entity()
+        view = SubmissionReviewViewSet.as_view({"patch": "partial_update"})
+        request = self.factory.patch("/", data={"note": "Measured twice"}, **self.extra)
+
+        response = view(request=request, pk=review.pk)
+
+        self.assertEqual(response.status_code, 200)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
+        instance.refresh_from_db()
+        self.assertEqual(instance.json[REVIEW_COMMENT], "Measured twice")
 
     def test_submission_review_permission(self):
         """

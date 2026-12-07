@@ -25,8 +25,13 @@ def update_instance_json_on_save(sender, instance, **kwargs):
     submission_instance.save(update_fields=["has_a_review", "date_modified"])
 
 
-def create_or_update_entity(sender, instance, created=False, **kwargs):
+def create_or_update_entity(
+    sender, instance, created=False, update_fields=None, **kwargs
+):
     """Signal handler to create/update Entity if submission is approved"""
+    if update_fields is not None and "status" not in update_fields:
+        return
+
     module = importlib.import_module("onadata.libs.utils.entities_utils")
 
     submission_instance = instance.instance
