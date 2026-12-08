@@ -127,7 +127,6 @@ def _update_entity_from_instance(
     patch_data = get_entity_json_from_instance(instance, registration_form, entity_node)
     updated_json = {**entity.json, **patch_data}
 
-    # A blank field clears its property
     for key, value in patch_data.items():
         if value == "":
             del updated_json[key]
