@@ -109,6 +109,39 @@ def _create_entity_from_instance(
     return entity
 
 
+def _get_applied_entity_json(
+    applied_xml: str | None,
+    instance: Instance,
+    registration_form: RegistrationForm,
+    entity_node,
+) -> dict:
+    """Return the Entity json from an earlier applied version of a submission
+
+    :param applied_xml: The submission XML that was applied to the Entity
+    :param instance: The submission
+    :param registration_form: RegistrationForm updating the Entity
+    :param entity_node: The current submission's entity XML node
+    :return: Entity json from the matching entity node, empty if none matches
+    """
+    if not applied_xml:
+        return {}
+
+    node_key = (entity_node.getAttribute("id"), entity_node.getAttribute("dataset"))
+
+    for applied_node in get_entity_nodes_from_xml(applied_xml):
+        applied_key = (
+            applied_node.getAttribute("id"),
+            applied_node.getAttribute("dataset"),
+        )
+
+        if applied_key == node_key:
+            return get_entity_json_from_instance(
+                instance, registration_form, applied_node
+            )
+
+    return {}
+
+
 def _update_entity_from_instance(
     entity: Entity,
     instance: Instance,
@@ -124,6 +157,23 @@ def _update_entity_from_instance(
     :return: updated Entity if uuid valid, else None
     """
     patch_data = get_entity_json_from_instance(instance, registration_form, entity_node)
+    applied_history = entity.history.filter(instance=instance).order_by("-pk").first()
+
+    # An edited submission changes only the values its edit changed, so it
+    # does not overwrite newer updates from other sources
+    if applied_history is not None:
+        applied_data = _get_applied_entity_json(
+            applied_history.xml, instance, registration_form, entity_node
+        )
+        patch_data = {
+            key: value
+            for key, value in patch_data.items()
+            if applied_data.get(key) != value
+        }
+
+        if not patch_data:
+            return entity
+
     entity.json = {**entity.json, **patch_data}
     entity.save()
     entity.history.create(

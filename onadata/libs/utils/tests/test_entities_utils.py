@@ -248,6 +248,81 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertDictEqual(entity.json, entity_json)
         self.assertEqual(entity.history.count(), 0)
 
+    def _get_tree_update_xml(self, circumference, today, notes="none"):
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
+            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            f"<circumference>{circumference}</circumference>"
+            f"<today>{today}</today>"
+            f"<notes>{notes}</notes>"
+            "<meta>"
+            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+            ' update="1" baseVersion=""/>'
+            "</meta>"
+            "</data>"
+        )
+
+    def _create_updated_tree_entity(self):
+        """Create an Entity, update it from a submission, then update it again"""
+        entity_list = EntityList.objects.get(name="trees", project=self.project)
+        entity = Entity.objects.create(
+            entity_list=entity_list,
+            json={
+                "species": "purpleheart",
+                "circumference_cm": 300,
+                "label": "300cm purpleheart",
+            },
+            uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        )
+        update_xform = self._publish_entity_update_form(self.user)
+        update_instance = Instance.objects.create(
+            xml=self._get_tree_update_xml(30, "2024-05-28"),
+            user=self.user,
+            xform=update_xform,
+        )
+        create_or_update_entity_from_instance(update_instance)
+        # A later update from another source
+        entity.refresh_from_db()
+        entity.json = {**entity.json, "circumference_cm": 40}
+        entity.save()
+
+        return entity, update_instance
+
+    def test_edit_applies_only_changed_answers(self):
+        """Editing a submission applies only the answers the edit changed"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(30, "2024-06-01")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        expected_json = {
+            "species": "purpleheart",
+            "circumference_cm": 40,
+            "latest_visit": "2024-06-01",
+            "label": "300cm purpleheart",
+        }
+        self.assertDictEqual(entity.json, expected_json)
+        self.assertEqual(entity.history.count(), 2)
+        self.assertDictEqual(entity.history.order_by("-pk").first().json, expected_json)
+
+    def test_edit_of_unmapped_answer_leaves_entity_unchanged(self):
+        """Editing only answers not saved to the Entity leaves it unchanged"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28", "pruned")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self.assertEqual(entity.history.count(), 1)
+
     def test_entity_updated_with_cdata_property(self):
         """Entity property stored as CDATA is updated"""
         entity_list = EntityList.objects.get(name="trees", project=self.project)
