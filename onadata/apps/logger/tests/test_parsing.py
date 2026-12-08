@@ -449,8 +449,8 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
             {"tree/tree_id": "2"},
         )
 
-    def test_empty_fields_omitted(self):
-        """A repeat instance's empty fields are omitted"""
+    def test_empty_fields_blank(self):
+        """A repeat instance's empty fields are returned blank"""
         xml = (
             "<data>"
             "<tree>"
@@ -472,7 +472,10 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
         entity_nodes = get_entity_nodes_from_xml(xml)
 
         # The first repeat instance is entirely empty
-        self.assertEqual(get_entity_group_data(entity_nodes[0]), {})
+        self.assertEqual(
+            get_entity_group_data(entity_nodes[0]),
+            {"tree/tree_id": "", "tree/year_planted": ""},
+        )
         self.assertEqual(
             get_entity_group_data(entity_nodes[1]),
             {"tree/tree_id": "2", "tree/year_planted": "2016"},

@@ -248,6 +248,97 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertDictEqual(entity.json, entity_json)
         self.assertEqual(entity.history.count(), 0)
 
+    def _submit_entity_update(self, fields_xml, entity_xml=None):
+        """Submit an update to the existing tree Entity and apply it"""
+        update_xform = self._publish_entity_update_form(self.user)
+        entity_xml = entity_xml or (
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+            ' update="1" baseVersion=""/>'
+        )
+        update_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
+            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            f"{fields_xml}"
+            "<meta>"
+            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
+            f"{entity_xml}"
+            "</meta>"
+            "</data>"
+        )
+        update_instance = Instance.objects.create(
+            xml=update_xml, user=self.user, xform=update_xform
+        )
+        create_or_update_entity_from_instance(update_instance)
+
+    def _create_tree_entity(self):
+        entity_list = EntityList.objects.get(name="trees", project=self.project)
+
+        return Entity.objects.create(
+            entity_list=entity_list,
+            json={
+                "species": "purpleheart",
+                "circumference_cm": 300,
+                "latest_visit": "2024-05-01",
+                "label": "300cm purpleheart",
+            },
+            uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        )
+
+    def test_entity_property_cleared_by_blank_field(self):
+        """A blank field in an update submission clears its property"""
+        entity = self._create_tree_entity()
+
+        self._submit_entity_update("<circumference /><today>2024-05-28</today>")
+
+        entity.refresh_from_db()
+        expected_json = {
+            "species": "purpleheart",
+            "latest_visit": "2024-05-28",
+            "label": "300cm purpleheart",
+        }
+        self.assertDictEqual(entity.json, expected_json)
+        self.assertDictEqual(entity.history.first().json, expected_json)
+
+    def test_entity_property_unchanged_if_field_absent(self):
+        """A field absent from an update submission leaves its property unchanged"""
+        entity = self._create_tree_entity()
+
+        self._submit_entity_update("<today>2024-05-28</today>")
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 300)
+        self.assertEqual(entity.json["latest_visit"], "2024-05-28")
+
+    def test_entity_label_unchanged_if_blank(self):
+        """A blank label in an update submission leaves the label unchanged"""
+        entity = self._create_tree_entity()
+
+        self._submit_entity_update(
+            "<circumference>30</circumference><today>2024-05-28</today>",
+            entity_xml=(
+                '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+                ' update="1" baseVersion=""><label /></entity>'
+            ),
+        )
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["label"], "300cm purpleheart")
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
+    def test_entity_created_without_blank_properties(self):
+        """A blank field in a create submission sets no property"""
+        xml = self.xml.replace("<species>purpleheart</species>", "<species />")
+        self.instance.xml = xml
+        self.instance.save()
+
+        create_or_update_entity_from_instance(self.instance)
+
+        entity = Entity.objects.get(uuid="dbee4c32-a922-451c-9df7-42f40bf78f48")
+        self.assertNotIn("species", entity.json)
+
     def test_entity_updated_with_cdata_property(self):
         """Entity property stored as CDATA is updated"""
         entity_list = EntityList.objects.get(name="trees", project=self.project)
@@ -986,9 +1077,9 @@ class CreateUpdateEntityTestCase(TestBase):
         # The populated instance updates its own Entity
         second_entity.refresh_from_db()
         self.assertDictEqual(second_entity.json, {"year_planted": "2016", "label": "2"})
-        # The blank instance leaves its own Entity's saved value in place
+        # The blank instance clears its own Entity's property
         first_entity.refresh_from_db()
-        self.assertDictEqual(first_entity.json, {"year_planted": "2014", "label": "1"})
+        self.assertDictEqual(first_entity.json, {"label": "1"})
 
     def test_entities_created_from_nested_repeat(self):
         """A nested repeat creates multiple Entities in the same EntityList"""
