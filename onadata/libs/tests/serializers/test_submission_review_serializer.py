@@ -4,6 +4,7 @@ Submission Review Serializer Test Module
 """
 from __future__ import unicode_literals
 
+from django.db.models.signals import post_save
 from django.http import HttpRequest
 from rest_framework.exceptions import ValidationError
 
@@ -155,6 +156,35 @@ class TestSubmissionReviewSerializer(TestBase):
         serializer_instance.save()
 
         self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
+
+    def test_comment_edit_returns_rejection_saved_meanwhile(self):
+        """Editing only the comment returns a rejection's status and reason together"""
+        self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+
+        def reject(sender, instance, update_fields=None, **kwargs):
+            if update_fields and "status" not in update_fields:
+                Note.objects.filter(pk=instance.note_id).update(note="Missing evidence")
+                SubmissionReview.objects.filter(pk=instance.pk).update(
+                    status=SubmissionReview.REJECTED
+                )
+
+        post_save.connect(reject, sender=SubmissionReview)
+        self.addCleanup(post_save.disconnect, reject, sender=SubmissionReview)
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review,
+            data={"note": "Looks good"},
+            partial=True,
+            context={"request": request},
+        )
+        self.assertTrue(serializer_instance.is_valid())
+
+        serializer_instance.save()
+
+        self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
+        self.assertEqual(serializer_instance.data["note"], "Missing evidence")
 
     def test_approved_and_pending_status_allows_blank_in_note(self):
         self._publish_transportation_form()

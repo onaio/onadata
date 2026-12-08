@@ -89,6 +89,8 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
         else:
             instance.save(update_fields=["date_modified"])
             with use_master:
-                instance.refresh_from_db(fields=["status"])
+                instance = SubmissionReview.objects.select_related("note").get(
+                    pk=instance.pk
+                )
 
         return instance
