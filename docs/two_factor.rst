@@ -657,3 +657,6 @@ Deployment settings
 The cache holds the grants, the lockout counters and the repeated-failure
 counters. Thus, the deployment must use a cache that all workers share (Redis
 or memcached). A per-process cache splits all three and makes them weaker.
+Do not use the database cache. The gated actions spend a grant inside
+``transaction.atomic()``, and ona-oidc refuses a grant that the database
+cache would spend in a transaction.
