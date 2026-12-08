@@ -21,10 +21,13 @@ COPY requirements/ /srv/onadata/requirements/
 # Install service requirements
 WORKDIR /srv/onadata
 
+# Stage the OpenSSL security packages for the runtime, which has no package manager.
 # ca-certificates-java uses which to find the JRE and generate its trust store.
-# hadolint ignore=DL3008
+# hadolint ignore=DL3008,DL3003
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates gnu-which git-core gcc libc6-dev build-essential libgdal-dev libmemcached-dev zlib1g-dev default-jre-headless \
+  && install -d -o _apt /tmp/openssl-debs \
+  && (cd /tmp/openssl-debs && apt-get download libssl3t64 openssl-provider-legacy openssl) \
+  && apt-get install -y --no-install-recommends ca-certificates gnu-which git-core gcc libc6-dev build-essential libgdal-dev libmemcached-dev zlib1g-dev default-jre-headless /tmp/openssl-debs/*.deb \
   && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge '20250419+deb13u1' \
   && update-ca-certificates --fresh \
   && test -s /etc/ssl/certs/java/cacerts \
@@ -105,7 +108,6 @@ USER 0
 RUN ["python", "-c", "import shutil; shutil.rmtree('/etc/ssl/certs')"]
 COPY --from=base /etc/ssl/certs/ /etc/ssl/certs/
 COPY --from=base /usr/share/ca-certificates/ /usr/share/ca-certificates/
-USER 65532
 
 # Copy runtime shared libraries from the build stage (GDAL, libmemcached,
 # libxml2 and their transitive dependencies).
@@ -120,6 +122,20 @@ COPY --from=base /usr/bin/env /usr/bin/env
 COPY --from=base /usr/bin/bash /usr/bin/bash
 COPY --from=base /usr/bin/bash /bin/bash
 COPY --from=base /usr/bin/bash /bin/sh
+
+# Apply Debian's OpenSSL fix using the build stage's tools for this step only.
+# Refresh the per-package records DHI ships alongside dpkg's status file.
+RUN --mount=from=base,source=/usr/bin,target=/runtime-tools/bin \
+  --mount=from=base,source=/usr/sbin,target=/runtime-tools/sbin \
+  --mount=from=base,source=/tmp/openssl-debs,target=/tmp/openssl-debs \
+  export PATH="/runtime-tools/bin:/runtime-tools/sbin:$PATH" \
+  && dpkg --force-confdef --force-confold --install /tmp/openssl-debs/*.deb \
+  && for package in libssl3t64 openssl-provider-legacy openssl; do \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1' \
+      && dpkg-query -s "$package" > "/var/lib/dpkg/status.d/$package" || exit 1; \
+  done \
+  && rm -f /var/lib/dpkg/status-old
+USER 65532
 
 # Java is required by pyxform's ODK Validate for XForm validation.
 # The JRE lives under /usr/lib/jvm/ (already covered by /usr/lib/ copy above)
