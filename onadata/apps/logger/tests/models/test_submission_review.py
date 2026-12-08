@@ -243,3 +243,23 @@ class TestSubmissionReview(TestBase):
         self.entity.refresh_from_db()
         self.assertEqual(self.entity.json["circumference_cm"], 30)
         self.assertEqual(self.entity.history.count(), 1)
+
+    def test_reviewing_after_form_upgrade_keeps_version(self):
+        """Reviewing keeps the submission's stored version in its JSON"""
+        self._publish_transportation_form_and_submit_instance()
+        instance = Instance.objects.first()
+        original_version = instance.version
+        Instance.objects.filter(pk=instance.pk).update(
+            xml=instance.xml.replace(f' version="{original_version}"', "")
+        )
+        self.xform.version = "202612080000"
+        self.xform.save()
+        instance = Instance.objects.get(pk=instance.pk)
+
+        SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.PENDING
+        )
+
+        instance.refresh_from_db()
+        self.assertEqual(instance.version, original_version)
+        self.assertEqual(instance.json["_version"], original_version)

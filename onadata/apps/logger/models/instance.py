@@ -883,7 +883,9 @@ class Instance(models.Model, InstanceBaseClass):
     def save(self, *args, **kwargs):
         force = kwargs.get("force")
         self.date_modified = now()
-        self.version = self.get_dict().get(VERSION, self.xform.version)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None or "version" in update_fields:
+            self.version = self.get_dict().get(VERSION, self.xform.version)
 
         if force:
             del kwargs["force"]
