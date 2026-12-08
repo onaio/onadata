@@ -4,6 +4,7 @@ Submission Review Serializer Module
 """
 from __future__ import unicode_literals
 
+from multidb.pinning import use_master
 from rest_framework import exceptions, serializers
 
 from onadata.apps.logger.models import Note, SubmissionReview
@@ -87,5 +88,7 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
             instance.save()
         else:
             instance.save(update_fields=["date_modified"])
+            with use_master:
+                instance.refresh_from_db(fields=["status"])
 
         return instance

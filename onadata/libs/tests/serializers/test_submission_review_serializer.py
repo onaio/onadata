@@ -135,6 +135,27 @@ class TestSubmissionReviewSerializer(TestBase):
         submission_review.refresh_from_db()
         self.assertEqual(submission_review.status, SubmissionReview.APPROVED)
 
+    def test_comment_edit_returns_status_rejected_after_load(self):
+        """Editing only the comment returns the review's current status"""
+        self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+        SubmissionReview.objects.filter(pk=submission_review.pk).update(
+            status=SubmissionReview.REJECTED
+        )
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review,
+            data={"note": "Goodbye"},
+            partial=True,
+            context={"request": request},
+        )
+        self.assertTrue(serializer_instance.is_valid())
+
+        serializer_instance.save()
+
+        self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
+
     def test_approved_and_pending_status_allows_blank_in_note(self):
         self._publish_transportation_form()
         self._make_submissions()
