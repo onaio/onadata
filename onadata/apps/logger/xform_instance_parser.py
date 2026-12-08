@@ -541,7 +541,7 @@ def get_entity_group_data(entity_node):
     from the parsed submission dictionary.
 
     :param entity_node: The submission's entity XML node
-    :return: A mapping of field xpath to its string value
+    :return: A mapping of field xpath to its string value, empty if blank
     """
     # entity -> meta -> group holding the entity
     group_node = entity_node.parentNode.parentNode
@@ -561,6 +561,8 @@ def get_entity_group_data(entity_node):
                 Node.CDATA_SECTION_NODE,
             ):
                 group_data[xpath_from_xml_node(child)] = child.childNodes[0].nodeValue
+            elif not child.childNodes:
+                group_data[xpath_from_xml_node(child)] = ""
             else:
                 collect(child)
 
