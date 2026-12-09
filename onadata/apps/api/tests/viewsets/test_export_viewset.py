@@ -346,7 +346,7 @@ class TestExportViewSet(TestBase):
         self.assertEqual(single_export_queries, three_export_queries)
 
     def test_export_list_loads_only_needed_form_fields(self):
-        """Listing exports loads only the form fields that permissions read."""
+        """Listing exports loads only the form fields the list reads."""
         self._create_user_and_login()
         self._publish_transportation_form()
         export = self._create_export()
@@ -369,7 +369,7 @@ class TestExportViewSet(TestBase):
         for sql in export_queries:
             selected = sql.split(" FROM ", 1)[0]
             self.assertEqual(
-                {"id", "shared_data", "deleted_at"},
+                {"id", "shared_data"},
                 set(re.findall(r'"logger_xform"\."(\w+)"', selected)),
             )
 
