@@ -333,6 +333,23 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["circumference_cm"], 40)
         self.assertEqual(entity.history.count(), 1)
 
+    def test_edit_reentering_cleared_answer_applies_it(self):
+        """Re-entering a cleared answer in a later edit applies the answer"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml("", "2024-05-28")
+        update_instance.save()
+        create_or_update_entity_from_instance(update_instance)
+        entity.refresh_from_db()
+        # Clearing the answer leaves the property unchanged
+        self.assertEqual(entity.json["circumference_cm"], 40)
+
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28")
+        update_instance.save()
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
     def test_edit_after_question_renamed(self):
         """An edit made after a question is renamed applies only changed values"""
         entity, update_instance = self._create_updated_tree_entity()

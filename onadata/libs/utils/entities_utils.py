@@ -217,14 +217,16 @@ def _update_entity_from_instance(
         applied_data = _get_applied_entity_json(
             applied_history, instance, registration_form, entity_node
         )
+        if patch_data == applied_data:
+            return entity
+
+        # An edit that only clears answers is still recorded, so a later edit
+        # is compared with the cleared answers
         patch_data = {
             key: value
             for key, value in patch_data.items()
             if applied_data.get(key) != value
         }
-
-        if not patch_data:
-            return entity
 
     entity.json = {**entity.json, **patch_data}
     entity.save()
