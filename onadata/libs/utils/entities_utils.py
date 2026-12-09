@@ -187,7 +187,10 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
                 _create_entity_from_instance(instance, registration_form, entity_node)
 
         else:
-            if entity_node.getAttribute("update") in mutation_success_checks:
+            if (
+                entity.deleted_at is None
+                and entity_node.getAttribute("update") in mutation_success_checks
+            ):
                 # Update Entity
                 _update_entity_from_instance(
                     entity, instance, registration_form, entity_node

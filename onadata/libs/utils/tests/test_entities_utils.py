@@ -206,6 +206,47 @@ class CreateUpdateEntityTestCase(TestBase):
             entity_history.mutation_type, EntityHistory.MutationType.UPDATE
         )
 
+    def test_soft_deleted_entity_not_updated(self):
+        """An update submission does not change a soft-deleted Entity"""
+        entity_list = EntityList.objects.get(name="trees", project=self.project)
+        entity_json = {
+            "species": "purpleheart",
+            "circumference_cm": 300,
+            "label": "300cm purpleheart",
+        }
+        entity = Entity.objects.create(
+            entity_list=entity_list,
+            json=entity_json,
+            uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        )
+        entity.soft_delete(self.user)
+        update_xform = self._publish_entity_update_form(self.user)
+        update_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
+            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            "<circumference>30</circumference>"
+            "<today>2024-05-28</today>"
+            "<meta>"
+            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+            ' update="1" baseVersion=""/>'
+            "</meta>"
+            "</data>"
+        )
+        update_instance = Instance.objects.create(
+            xml=update_xml, user=self.user, xform=update_xform
+        )
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertIsNotNone(entity.deleted_at)
+        self.assertDictEqual(entity.json, entity_json)
+        self.assertEqual(entity.history.count(), 0)
+
     def test_entity_updated_with_cdata_property(self):
         """Entity property stored as CDATA is updated"""
         entity_list = EntityList.objects.get(name="trees", project=self.project)
