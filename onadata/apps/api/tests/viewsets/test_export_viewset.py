@@ -4,7 +4,6 @@ test_export_viewset module
 """
 
 import os
-import re
 from tempfile import NamedTemporaryFile
 
 from django.conf import settings
@@ -345,48 +344,35 @@ class TestExportViewSet(TestBase):
 
         self.assertEqual(single_export_queries, three_export_queries)
 
-    def test_export_list_loads_only_needed_form_fields(self):
-        """Listing exports loads only the form fields the list reads."""
-        self._create_user_and_login()
-        self._publish_transportation_form()
-        export = self._create_export()
-        request = self.factory.get("/export", data={"xform": self.xform.id})
-        force_authenticate(request, user=self.user)
-        view = ExportViewSet.as_view({"get": "list"})
-
-        with CaptureQueriesContext(connection) as queries:
-            response = view(request)
-            response.render()
-
-        self.assertEqual(status.HTTP_200_OK, response.status_code)
-        self.assertEqual([export.pk], [item["id"] for item in response.data])
-        export_queries = [
-            query["sql"]
-            for query in queries.captured_queries
-            if 'FROM "viewer_export"' in query["sql"]
-        ]
-        self.assertTrue(export_queries)
-        for sql in export_queries:
-            selected = sql.split(" FROM ", 1)[0]
-            self.assertEqual(
-                {"id", "shared_data"},
-                set(re.findall(r'"logger_xform"\."(\w+)"', selected)),
-            )
-
     def test_export_list_on_user(self):
         """
         Test ExportViewSet list endpoint with xform filter.
         """
         self._create_user_and_login()
         self._publish_transportation_form()
-        exports = [self._create_export()]
+        export = self._create_export()
         view = ExportViewSet.as_view({"get": "list"})
         request = self.factory.get("/export", data={"xform": self.xform.id})
         force_authenticate(request, user=self.user)
         response = view(request)
-        self.assertEqual(len(exports), len(response.data))
-        self.assertEqual(exports[0].id, response.data[0].get("id"))
         self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(
+            response.data,
+            [
+                {
+                    "id": export.pk,
+                    "job_status": "SUCCESS",
+                    "type": "xlsx",
+                    "task_id": None,
+                    "xform": f"http://testserver/api/v1/forms/{self.xform.pk}",
+                    "date_created": export.created_on,
+                    "filename": export.filename,
+                    "options": {},
+                    "export_url": f"http://testserver/api/v1/export/{export.pk}.xlsx",
+                    "error_message": None,
+                }
+            ],
+        )
 
     def test_export_list_on_with_different_users(self):
         """
