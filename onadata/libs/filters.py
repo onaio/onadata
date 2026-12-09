@@ -56,6 +56,9 @@ def _can_view_dataview_project(request, dataview):
 
 
 def _public_xform_id_or_none(export_id: int):
+    if export_id is None:
+        return None
+
     export = (
         Export.objects.select_related("xform__project__organization")
         .filter(pk=export_id)

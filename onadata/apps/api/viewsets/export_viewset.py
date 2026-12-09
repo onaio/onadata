@@ -31,9 +31,28 @@ class ExportViewSet(DestroyModelMixin, ReadOnlyModelViewSet):
     authentication_classes = api_settings.DEFAULT_AUTHENTICATION_CLASSES + [
         TempTokenURLParameterAuthentication
     ]
-    queryset = Export.objects.select_related("xform").filter(
-        xform__deleted_at__isnull=True,
-        xform__project__organization__is_active=True,
+    # A form's JSON and XML can be megabytes, loaded again for each of its exports.
+    queryset = (
+        Export.objects.select_related("xform")
+        .only(
+            "id",
+            "export_type",
+            "created_on",
+            "filename",
+            "filedir",
+            "task_id",
+            "internal_status",
+            "export_url",
+            "options",
+            "error_message",
+            "xform__id",
+            "xform__shared_data",
+            "xform__deleted_at",
+        )
+        .filter(
+            xform__deleted_at__isnull=True,
+            xform__project__organization__is_active=True,
+        )
     )
     renderer_classes = api_settings.DEFAULT_RENDERER_CLASSES + [
         renderers.CSVRenderer,
