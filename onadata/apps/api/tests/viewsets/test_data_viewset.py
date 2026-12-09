@@ -2100,6 +2100,7 @@ class TestDataViewSet(SerializeMixin, TestBase):
         request = self.factory.delete(
             "/", **self.extra, data={"permanent_delete": True}
         )
+        deleted_at = timezone.now()
         response = view(request, pk=formid, dataid=dataid)
         self.assertEqual(response.status_code, 204)
 
@@ -2109,10 +2110,7 @@ class TestDataViewSet(SerializeMixin, TestBase):
         self.assertEqual(self.xform.instances.count(), 3)
 
         # Test project details updated successfully
-        self.assertEqual(
-            self.xform.project.date_modified.strftime("%Y-%m-%d %H:%M:%S"),
-            timezone.now().strftime("%Y-%m-%d %H:%M:%S"),
-        )
+        self.assertGreaterEqual(self.xform.project.date_modified, deleted_at)
 
         # message sent upon delete
         self.assertTrue(send_message_mock.called)
