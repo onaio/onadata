@@ -333,6 +333,72 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["circumference_cm"], 40)
         self.assertEqual(entity.history.count(), 1)
 
+    def test_edit_with_repeat_rows_updating_same_entity(self):
+        """An edit applies only changes when repeat rows update the same Entity"""
+        md = """
+        | survey   |
+        |          | type         | name         | label        | save_to      |
+        |          | begin_repeat | tree         | Tree         |              |
+        |          | barcode      | tree_id      | Tree ID      |              |
+        |          | text         | year_planted | Year planted | year_planted |
+        |          | end_repeat   |              |              |              |
+        | settings |              |              |              |              |
+        |          | form_title   | form_id      | version      |              |
+        |          | Trees        | trees        | 202607241130 |              |
+        | entities |              |              |              |              |
+        |          | list_name    | label        |              |              |
+        |          | trees_repeat | ${tree_id}   |              |              |
+        """
+        xform = self._publish_markdown(md, self.user)
+        entity = Entity.objects.create(
+            entity_list=EntityList.objects.get(name="trees_repeat"),
+            json={"year_planted": "2014", "label": "1"},
+            uuid="e02dc9a9-0451-419d-934d-6d5621e4c5d6",
+        )
+
+        def get_xml(tree_id):
+            rows = "".join(
+                "<tree>"
+                f"<tree_id>{tree_id}</tree_id>"
+                f"<year_planted>{year_planted}</year_planted>"
+                "<meta>"
+                '<entity dataset="trees_repeat" update="1" '
+                'id="e02dc9a9-0451-419d-934d-6d5621e4c5d6" baseVersion="1"/>'
+                "</meta>"
+                "</tree>"
+                for year_planted in ("2015", "2016")
+            )
+
+            return (
+                '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+                '"http://openrosa.org/xforms" id="trees" version="202607241130">'
+                "<formhub><uuid>080c4868778a4c9fa20e71f6dc3ef285</uuid></formhub>"
+                f"{rows}"
+                "<meta>"
+                "<instanceID>uuid:86d21baf-75a2-4907-be8d-84dbacae2ebd</instanceID>"
+                "</meta>"
+                "</data>"
+            )
+
+        instance = Instance.objects.create(
+            xml=get_xml("1"), user=self.user, xform=xform
+        )
+        create_or_update_entity_from_instance(instance)
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["year_planted"], "2016")
+        # A later update from another source
+        entity.json = {**entity.json, "year_planted": "2020"}
+        entity.save()
+        history_count = entity.history.count()
+        instance.xml = get_xml("2")
+        instance.save()
+
+        create_or_update_entity_from_instance(instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["year_planted"], "2020")
+        self.assertEqual(entity.history.count(), history_count)
+
     def test_edit_reentering_cleared_answer_applies_it(self):
         """Re-entering a cleared answer in a later edit applies the answer"""
         entity, update_instance = self._create_updated_tree_entity()

@@ -155,67 +155,98 @@ def _parse_entity_uuid(value: str) -> UUID | None:
         return None
 
 
+def _is_mutation(entity_node, mutation: str) -> bool:
+    """Return True if an entity node requests a create or update"""
+    return entity_node.getAttribute(mutation) in ("1", "true")
+
+
+def _get_entity_patch(
+    instance: Instance,
+    registration_form: RegistrationForm,
+    entity_nodes: list,
+    version: str | None = None,
+) -> dict:
+    """Return the Entity json of entity nodes updating the same Entity
+
+    Repeat rows can update the same Entity, so their values are merged in
+    document order.
+
+    :param instance: The submission
+    :param registration_form: RegistrationForm updating the Entity
+    :param entity_nodes: The entity XML nodes updating the Entity
+    :param version: Form version the entity nodes' XML was submitted with
+    :return: Entity json
+    """
+    patch_data: dict[str, Any] = {}
+
+    for entity_node in entity_nodes:
+        patch_data.update(
+            get_entity_json_from_instance(
+                instance, registration_form, entity_node, version
+            )
+        )
+
+    return patch_data
+
+
 def _get_applied_entity_json(
     applied_history: EntityHistory,
     instance: Instance,
     registration_form: RegistrationForm,
-    entity_node,
+    entity: Entity,
 ) -> dict:
     """Return the Entity json from an earlier applied version of a submission
 
     :param applied_history: The Entity history of the applied submission
     :param instance: The submission
     :param registration_form: RegistrationForm updating the Entity
-    :param entity_node: The current submission's entity XML node
-    :return: Entity json from the matching entity node, empty if none matches
+    :param entity: The Entity being updated
+    :return: Entity json from the applied entity nodes, empty if none match
     """
     if not applied_history.xml:
         return {}
 
-    node_key = (
-        _parse_entity_uuid(entity_node.getAttribute("id")),
-        entity_node.getAttribute("dataset"),
+    applied_nodes = [
+        applied_node
+        for applied_node in get_entity_nodes_from_xml(applied_history.xml)
+        if _parse_entity_uuid(applied_node.getAttribute("id")) == entity.uuid
+        and applied_node.getAttribute("dataset") == registration_form.entity_list.name
+        and _is_mutation(applied_node, "update")
+    ]
+
+    return _get_entity_patch(
+        instance, registration_form, applied_nodes, applied_history.form_version
     )
-
-    for applied_node in get_entity_nodes_from_xml(applied_history.xml):
-        applied_uuid = _parse_entity_uuid(applied_node.getAttribute("id"))
-
-        if applied_uuid is None:
-            continue
-
-        if (applied_uuid, applied_node.getAttribute("dataset")) == node_key:
-            return get_entity_json_from_instance(
-                instance,
-                registration_form,
-                applied_node,
-                applied_history.form_version,
-            )
-
-    return {}
 
 
 def _update_entity_from_instance(
     entity: Entity,
     instance: Instance,
     registration_form: RegistrationForm,
-    entity_node,
+    entity_nodes: list,
+    created: bool = False,
 ) -> Entity:
     """Updates Entity
 
     :param entity: Entity to be updated
     :param instance: Submission that updates an Entity
     :param registration_form: RegistrationForm updating the Entity
-    :param entity_node: The submission's entity XML node
-    :return: updated Entity if uuid valid, else None
+    :param entity_nodes: The submission's entity XML nodes updating the Entity
+    :param created: Whether the submission has just created the Entity
+    :return: updated Entity
     """
-    patch_data = get_entity_json_from_instance(instance, registration_form, entity_node)
-    applied_history = entity.history.filter(instance=instance).order_by("-pk").first()
+    patch_data = _get_entity_patch(instance, registration_form, entity_nodes)
+    applied_history = (
+        None
+        if created
+        else entity.history.filter(instance=instance).order_by("-pk").first()
+    )
 
     # An edited submission changes only the values its edit changed, so it
     # does not overwrite newer updates from other sources
     if applied_history is not None:
         applied_data = _get_applied_entity_json(
-            applied_history, instance, registration_form, entity_node
+            applied_history, instance, registration_form, entity
         )
         if patch_data == applied_data:
             return entity
@@ -282,20 +313,25 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     if not entity_nodes:
         return
 
-    mutation_success_checks = ["1", "true"]
-
     applied_entity_ids = set(
         EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
             "entity_id", flat=True
         )
     )
 
-    # A repeat can create multiple Entities in the same EntityList
-    for entity_node in entity_nodes:
-        entity_uuid = entity_node.getAttribute("id")
+    # A repeat can create multiple Entities or update the same Entity more
+    # than once, so entity nodes are grouped by the Entity they target
+    entity_node_groups: dict[tuple[RegistrationForm, UUID], list] = {}
 
-        if not entity_uuid:
+    for entity_node in entity_nodes:
+        entity_id = entity_node.getAttribute("id")
+
+        if not entity_id:
             continue
+
+        # An invalid id raises ValidationError, rolling back the submission's
+        # other Entity mutations
+        entity_uuid = Entity._meta.get_field("uuid").to_python(entity_id)
 
         registration_form = registration_form_qs.filter(
             entity_list__name=entity_node.getAttribute("dataset")
@@ -304,26 +340,51 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         if registration_form is None:
             continue
 
+        entity_node_groups.setdefault((registration_form, entity_uuid), []).append(
+            entity_node
+        )
+
+    for (registration_form, entity_uuid), group_nodes in entity_node_groups.items():
+        created = False
+
         try:
             entity = Entity.objects.get(
                 uuid=entity_uuid, entity_list=registration_form.entity_list
             )
         except Entity.DoesNotExist:
-            if entity_node.getAttribute("create") in mutation_success_checks:
-                # Create Entity
-                _create_entity_from_instance(instance, registration_form, entity_node)
+            create_index = next(
+                (
+                    index
+                    for index, entity_node in enumerate(group_nodes)
+                    if _is_mutation(entity_node, "create")
+                ),
+                None,
+            )
 
-        else:
-            # Re-saving an unchanged submission must not overwrite later updates
-            if (
-                entity.deleted_at is None
-                and entity.pk not in applied_entity_ids
-                and entity_node.getAttribute("update") in mutation_success_checks
-            ):
-                # Update Entity
-                _update_entity_from_instance(
-                    entity, instance, registration_form, entity_node
-                )
+            if create_index is None:
+                continue
+
+            entity = _create_entity_from_instance(
+                instance, registration_form, group_nodes[create_index]
+            )
+            group_nodes = group_nodes[create_index + 1 :]
+            created = True
+
+        update_nodes = [
+            entity_node
+            for entity_node in group_nodes
+            if _is_mutation(entity_node, "update")
+        ]
+
+        # Re-saving an unchanged submission must not overwrite later updates
+        if (
+            update_nodes
+            and entity.deleted_at is None
+            and entity.pk not in applied_entity_ids
+        ):
+            _update_entity_from_instance(
+                entity, instance, registration_form, update_nodes, created
+            )
 
 
 def adjust_elist_num_entities(entity_list: EntityList, delta: int) -> None:
