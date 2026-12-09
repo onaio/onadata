@@ -47,7 +47,6 @@ class ExportViewSet(DestroyModelMixin, ReadOnlyModelViewSet):
             "error_message",
             "xform__id",
             "xform__shared_data",
-            "xform__deleted_at",
         )
         .filter(
             xform__deleted_at__isnull=True,
