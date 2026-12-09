@@ -55,10 +55,7 @@ def _can_view_dataview_project(request, dataview):
     )
 
 
-def _public_xform_id_or_none(export_id: str | None):
-    if export_id is None:
-        return None
-
+def _public_xform_id_or_none(export_id: str):
     export = (
         Export.objects.select_related("xform__project__organization")
         .filter(pk=export_id)
@@ -1103,7 +1100,8 @@ class ExportFilter(XFormPermissionFilterMixin, ObjectPermissionsFilter):
                 request, queryset, view, "xform_id"
             ).exclude(*has_submitted_by_key)
 
-        public_xform_id = _public_xform_id_or_none(view.kwargs.get("pk"))
+        export_id = view.kwargs.get("pk")
+        public_xform_id = export_id and _public_xform_id_or_none(export_id)
         if public_xform_id:
             form_exports = queryset.filter(xform_id=public_xform_id)
             current_user_form_exports = form_exports.filter(
