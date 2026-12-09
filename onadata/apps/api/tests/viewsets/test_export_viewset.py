@@ -354,18 +354,8 @@ class TestExportViewSet(TestBase):
         view = ExportViewSet.as_view({"get": "list"})
         request = self.factory.get("/export", data={"xform": self.xform.id})
         force_authenticate(request, user=self.user)
-        with CaptureQueriesContext(connection) as queries:
-            response = view(request)
+        response = view(request)
         self.assertEqual(status.HTTP_200_OK, response.status_code)
-        export_sql = [
-            query["sql"]
-            for query in queries.captured_queries
-            if 'FROM "viewer_export"' in query["sql"]
-        ]
-        self.assertTrue(export_sql)
-        for sql in export_sql:
-            self.assertNotIn('"logger_xform"."json"', sql)
-            self.assertNotIn('"logger_xform"."xml"', sql)
         self.assertEqual(
             response.data,
             [
@@ -383,6 +373,29 @@ class TestExportViewSet(TestBase):
                 }
             ],
         )
+
+    def test_export_list_defers_form_definition(self):
+        """Listing exports doesn't load the form's JSON and XML."""
+        self._create_user_and_login()
+        self._publish_transportation_form()
+        self._create_export()
+        view = ExportViewSet.as_view({"get": "list"})
+        request = self.factory.get("/export", data={"xform": self.xform.id})
+        force_authenticate(request, user=self.user)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = view(request)
+
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        export_sql = [
+            query["sql"]
+            for query in queries.captured_queries
+            if 'FROM "viewer_export"' in query["sql"]
+        ]
+        self.assertTrue(export_sql)
+        for sql in export_sql:
+            self.assertNotIn('"logger_xform"."json"', sql)
+            self.assertNotIn('"logger_xform"."xml"', sql)
 
     def test_export_list_on_with_different_users(self):
         """
