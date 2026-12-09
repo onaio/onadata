@@ -1,5 +1,6 @@
 import csv
 import importlib
+import json
 import logging
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 
 from multidb.pinning import use_master
+from pyxform.builder import SurveyElementBuilder
 
 from onadata.apps.logger.models import (
     Entity,
@@ -19,12 +21,15 @@ from onadata.apps.logger.models import (
     EntityList,
     Instance,
     RegistrationForm,
+    XForm,
+    XFormVersion,
 )
 from onadata.apps.logger.xform_instance_parser import (
     get_entity_group_data,
     get_entity_label_from_node,
     get_entity_nodes_from_xml,
 )
+from onadata.libs.data.query import get_numeric_fields
 from onadata.libs.exceptions import CSVImportError
 from onadata.libs.utils.cache_tools import (
     ELIST_FAILOVER_REPORT_SENT,
@@ -33,6 +38,7 @@ from onadata.libs.utils.cache_tools import (
     ELIST_NUM_ENTITIES_IDS,
     ELIST_NUM_ENTITIES_LOCK,
 )
+from onadata.libs.utils.common_tools import get_abbreviated_xpath
 from onadata.libs.utils.model_tools import (
     adjust_counter,
     commit_cached_counters,
@@ -42,8 +48,33 @@ from onadata.libs.utils.model_tools import (
 logger = logging.getLogger(__name__)
 
 
+def _get_numeric_fields(xform: XForm, version: str | None) -> list[str]:
+    """Return the xpaths of the numeric fields in a version of a form
+
+    :param xform: The form
+    :param version: The form version, defaults to the current version
+    :return: Numeric field xpaths
+    """
+    if not version or version == xform.version:
+        return get_numeric_fields(xform)
+
+    xform_version = XFormVersion.objects.get(version=version, xform=xform)
+    survey = SurveyElementBuilder().create_survey_element_from_dict(
+        json.loads(xform_version.json)
+    )
+
+    return [
+        get_abbreviated_xpath(element.get_xpath())
+        for element in survey.iter_descendants()
+        if getattr(element, "type", None) in ("decimal", "integer")
+    ]
+
+
 def get_entity_json_from_instance(
-    instance: Instance, registration_form: RegistrationForm, entity_node
+    instance: Instance,
+    registration_form: RegistrationForm,
+    entity_node,
+    version: str | None = None,
 ) -> dict:
     """Parses Instance data and returns Entity json for a single entity node
 
@@ -54,15 +85,21 @@ def get_entity_json_from_instance(
     :param instance: Instance to create Entity from
     :param registration_form: RegistrationForm to create Entity from
     :param entity_node: The submission's entity XML node
+    :param version: Form version the entity node's XML was submitted with,
+        defaults to the submission's version
     :return: Entity properties
     """
+    version = version or instance.version
     # Getting a mapping of save_to field to the field xpath
-    mapped_properties = registration_form.get_save_to(instance.version)
+    mapped_properties = registration_form.get_save_to(version)
     # Field xpaths with an alias defined mapped to the alias
     field_alias = {field: alias for alias, field in mapped_properties.items()}
     # Field values are read from the submission XML and numeric fields
     # converted to match the parsed submission dictionary
-    group_data = instance.numeric_converter(get_entity_group_data(entity_node))
+    group_data = instance.numeric_converter(
+        get_entity_group_data(entity_node),
+        _get_numeric_fields(registration_form.xform, version),
+    )
     entity_json: dict[str, Any] = {}
 
     for field_xpath, field_data in group_data.items():
@@ -119,20 +156,20 @@ def _parse_entity_uuid(value: str) -> UUID | None:
 
 
 def _get_applied_entity_json(
-    applied_xml: str | None,
+    applied_history: EntityHistory,
     instance: Instance,
     registration_form: RegistrationForm,
     entity_node,
 ) -> dict:
     """Return the Entity json from an earlier applied version of a submission
 
-    :param applied_xml: The submission XML that was applied to the Entity
+    :param applied_history: The Entity history of the applied submission
     :param instance: The submission
     :param registration_form: RegistrationForm updating the Entity
     :param entity_node: The current submission's entity XML node
     :return: Entity json from the matching entity node, empty if none matches
     """
-    if not applied_xml:
+    if not applied_history.xml:
         return {}
 
     node_key = (
@@ -140,7 +177,7 @@ def _get_applied_entity_json(
         entity_node.getAttribute("dataset"),
     )
 
-    for applied_node in get_entity_nodes_from_xml(applied_xml):
+    for applied_node in get_entity_nodes_from_xml(applied_history.xml):
         applied_uuid = _parse_entity_uuid(applied_node.getAttribute("id"))
 
         if applied_uuid is None:
@@ -148,7 +185,10 @@ def _get_applied_entity_json(
 
         if (applied_uuid, applied_node.getAttribute("dataset")) == node_key:
             return get_entity_json_from_instance(
-                instance, registration_form, applied_node
+                instance,
+                registration_form,
+                applied_node,
+                applied_history.form_version,
             )
 
     return {}
@@ -175,7 +215,7 @@ def _update_entity_from_instance(
     # does not overwrite newer updates from other sources
     if applied_history is not None:
         applied_data = _get_applied_entity_json(
-            applied_history.xml, instance, registration_form, entity_node
+            applied_history, instance, registration_form, entity_node
         )
         patch_data = {
             key: value

@@ -1,5 +1,6 @@
 """Tests for module onadata.libs.utils.entity_utils"""
 
+import json
 from datetime import datetime, timedelta
 from datetime import timezone as dtz
 from io import StringIO
@@ -18,9 +19,11 @@ from onadata.apps.logger.models import (
     Instance,
     Project,
     RegistrationForm,
+    XFormVersion,
 )
 from onadata.apps.logger.models.instance import create_or_update_entity
 from onadata.apps.main.tests.test_base import TestBase
+from onadata.apps.viewer.models.data_dictionary import DataDictionary
 from onadata.libs.exceptions import CSVImportError
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
@@ -254,14 +257,16 @@ class CreateUpdateEntityTestCase(TestBase):
         today,
         notes="none",
         entity_id="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        version="2024050801",
+        circumference_name="circumference",
     ):
         return (
             '<?xml version="1.0" encoding="UTF-8"?>'
             '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
-            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
+            f'"http://openrosa.org/xforms" id="trees_update" version="{version}">'
             "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
             "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
-            f"<circumference>{circumference}</circumference>"
+            f"<{circumference_name}>{circumference}</{circumference_name}>"
             f"<today>{today}</today>"
             f"<notes>{notes}</notes>"
             "<meta>"
@@ -320,6 +325,52 @@ class CreateUpdateEntityTestCase(TestBase):
         """Editing only answers not saved to the Entity leaves it unchanged"""
         entity, update_instance = self._create_updated_tree_entity()
         update_instance.xml = self._get_tree_update_xml(30, "2024-05-28", "pruned")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self.assertEqual(entity.history.count(), 1)
+
+    def test_edit_after_question_renamed(self):
+        """An edit made after a question is renamed applies only changed values"""
+        entity, update_instance = self._create_updated_tree_entity()
+        # A new form version renames the question saved to circumference_cm
+        md = """
+        | survey  |
+        |         | type                           | name         | label                    | save_to          |
+        |         | select_one_from_file trees.csv | tree         | Select the tree          |                  |
+        |         | integer                        | circ         | Tree circumference in cm | circumference_cm |
+        |         | date                           | today        | Today's date             | latest_visit     |
+        | settings|                                |              |                          |                  |
+        |         | form_title                     | form_id      | version                  |                  |
+        |         | Trees update                   | trees_update | 2024050802               |                  |
+        | entities| list_name                      | entity_id    |                          |                  |
+        |         | trees                          | ${tree}      |                          |                  |
+        """
+        survey, workbook_json = self.md_to_pyxform_survey_and_json(
+            md, kwargs={"name": "data", "id_string": "trees_update"}
+        )
+        data_dict = DataDictionary.objects.get(pk=update_instance.xform.pk)
+        data_dict.xml = survey.to_xml()
+        data_dict.json = workbook_json
+        data_dict.version = survey.get("version")
+        data_dict.save()
+        XFormVersion.objects.create(
+            xform=data_dict,
+            version="2024050802",
+            xml=data_dict.xml,
+            json=json.dumps(workbook_json),
+        )
+        update_instance = Instance.objects.get(pk=update_instance.pk)
+        update_instance.xml = self._get_tree_update_xml(
+            30,
+            "2024-05-28",
+            "pruned",
+            version="2024050802",
+            circumference_name="circ",
+        )
         update_instance.save()
 
         create_or_update_entity_from_instance(update_instance)
