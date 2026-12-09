@@ -89,8 +89,11 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
         else:
             instance.save(update_fields=["date_modified"])
             with use_master:
-                instance = SubmissionReview.objects.select_related("note").get(
-                    pk=instance.pk
-                )
+                try:
+                    instance = SubmissionReview.objects.select_related("note").get(
+                        pk=instance.pk, deleted_at__isnull=True
+                    )
+                except SubmissionReview.DoesNotExist as exc:
+                    raise exceptions.NotFound() from exc
 
         return instance
