@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Iterator, TextIO
+from uuid import UUID
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
@@ -109,6 +110,14 @@ def _create_entity_from_instance(
     return entity
 
 
+def _parse_entity_uuid(value: str) -> UUID | None:
+    """Return the UUID an entity node's id holds, None if invalid"""
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
 def _get_applied_entity_json(
     applied_xml: str | None,
     instance: Instance,
@@ -126,15 +135,18 @@ def _get_applied_entity_json(
     if not applied_xml:
         return {}
 
-    node_key = (entity_node.getAttribute("id"), entity_node.getAttribute("dataset"))
+    node_key = (
+        _parse_entity_uuid(entity_node.getAttribute("id")),
+        entity_node.getAttribute("dataset"),
+    )
 
     for applied_node in get_entity_nodes_from_xml(applied_xml):
-        applied_key = (
-            applied_node.getAttribute("id"),
-            applied_node.getAttribute("dataset"),
-        )
+        applied_uuid = _parse_entity_uuid(applied_node.getAttribute("id"))
 
-        if applied_key == node_key:
+        if applied_uuid is None:
+            continue
+
+        if (applied_uuid, applied_node.getAttribute("dataset")) == node_key:
             return get_entity_json_from_instance(
                 instance, registration_form, applied_node
             )

@@ -248,7 +248,13 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertDictEqual(entity.json, entity_json)
         self.assertEqual(entity.history.count(), 0)
 
-    def _get_tree_update_xml(self, circumference, today, notes="none"):
+    def _get_tree_update_xml(
+        self,
+        circumference,
+        today,
+        notes="none",
+        entity_id="dbee4c32-a922-451c-9df7-42f40bf78f48",
+    ):
         return (
             '<?xml version="1.0" encoding="UTF-8"?>'
             '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
@@ -260,8 +266,7 @@ class CreateUpdateEntityTestCase(TestBase):
             f"<notes>{notes}</notes>"
             "<meta>"
             "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
-            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
-            ' update="1" baseVersion=""/>'
+            f'<entity dataset="trees" id="{entity_id}" update="1" baseVersion=""/>'
             "</meta>"
             "</data>"
         )
@@ -315,6 +320,23 @@ class CreateUpdateEntityTestCase(TestBase):
         """Editing only answers not saved to the Entity leaves it unchanged"""
         entity, update_instance = self._create_updated_tree_entity()
         update_instance.xml = self._get_tree_update_xml(30, "2024-05-28", "pruned")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self.assertEqual(entity.history.count(), 1)
+
+    def test_edit_with_entity_id_case_changed(self):
+        """An edit that changes the Entity id's letter case applies only changes"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(
+            30,
+            "2024-05-28",
+            "pruned",
+            entity_id="DBEE4C32-A922-451C-9DF7-42F40BF78F48",
+        )
         update_instance.save()
 
         create_or_update_entity_from_instance(update_instance)
