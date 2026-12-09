@@ -101,6 +101,17 @@ class TestInstance(TestBase):
             "ambulance",
         )
 
+    def test_save_with_update_fields_iterator_saves_every_field(self):
+        """A partial save given a single-pass iterator saves the requested fields"""
+        self._publish_transportation_form_and_submit_instance()
+        instance = Instance.objects.first()
+        instance.status = "updated"
+
+        instance.save(update_fields=iter(["status"]))
+
+        instance.refresh_from_db()
+        self.assertEqual(instance.status, "updated")
+
     def test_soft_delete_attachments(self):
         """Unreferenced attachments are deleted.
 

@@ -884,6 +884,9 @@ class Instance(models.Model, InstanceBaseClass):
         force = kwargs.get("force")
         self.date_modified = now()
         update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+            kwargs["update_fields"] = update_fields
         if update_fields is None or "version" in update_fields:
             self.version = self.get_dict().get(VERSION, self.xform.version)
 
