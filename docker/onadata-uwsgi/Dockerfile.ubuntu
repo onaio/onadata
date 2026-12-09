@@ -27,7 +27,7 @@ WORKDIR /srv/onadata
 RUN apt-get update \
   && install -d -o _apt /tmp/openssl-debs \
   && (cd /tmp/openssl-debs && apt-get download libssl3t64 openssl-provider-legacy openssl) \
-  && apt-get install -y --no-install-recommends ca-certificates gnu-which git-core gcc libc6-dev build-essential libgdal-dev libmemcached-dev zlib1g-dev default-jre-headless /tmp/openssl-debs/*.deb \
+  && apt-get install -y --no-install-recommends ca-certificates gnu-which git-core gcc libc6-dev build-essential libgdal-dev libmemcached-dev zlib1g-dev default-jre-headless media-types /tmp/openssl-debs/*.deb \
   && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge '20250419+deb13u1' \
   && update-ca-certificates --fresh \
   && test -s /etc/ssl/certs/java/cacerts \
@@ -117,6 +117,8 @@ COPY --from=base /usr/share/proj/ /usr/share/proj/
 COPY --from=base /etc/alternatives/ /etc/alternatives/
 COPY --from=base /sbin/ldconfig /sbin/ldconfig
 COPY --from=base /etc/ld.so.cache /etc/ld.so.cache
+# uWSGI looks up static file content types here.
+COPY --from=base /etc/mime.types /etc/mime.types
 # /usr/bin/env and bash are needed by venv script shebangs and k8s exec
 COPY --from=base /usr/bin/env /usr/bin/env
 COPY --from=base /usr/bin/bash /usr/bin/bash
