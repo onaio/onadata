@@ -573,6 +573,8 @@ This endpoint is used to update the label or the properties (passed as JSON in t
 
 You only need to include the properties you wish to update. To unset the value of any property, you can set it to empty string ("").
 
+An Entity can also be updated by a form submission. A field that saves to a property and is left blank in the submission unsets that property. A field that is not in the submission leaves the property's saved value unchanged. A blank label leaves the label unchanged.
+
 A property must exist in the EntityList dataset.
 
 The label must be a non-empty string.
