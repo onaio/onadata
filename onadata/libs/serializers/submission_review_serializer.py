@@ -80,14 +80,6 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
         """
         note_data = validated_data.pop("note")
 
-        if "status" in validated_data:
-            note = instance.note
-            note.note = note_data["note"]
-            note.save()
-            instance.status = validated_data["status"]
-            instance.save()
-            return instance
-
         with use_master, transaction.atomic():
             try:
                 instance = SubmissionReview.objects.select_for_update().get(
@@ -99,6 +91,11 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
             note = instance.note
             note.note = note_data["note"]
             note.save()
-            instance.save(update_fields=["date_modified"])
+
+            update_fields = ["date_modified"]
+            if "status" in validated_data:
+                instance.status = validated_data["status"]
+                update_fields.append("status")
+            instance.save(update_fields=update_fields)
 
         return instance

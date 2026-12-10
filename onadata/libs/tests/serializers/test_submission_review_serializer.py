@@ -157,15 +157,15 @@ class TestSubmissionReviewSerializer(TestBase):
 
         self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
 
-    def _edit_comment_after(self, side_effect):
-        """Edits only the review's comment, running side_effect once it is loaded"""
+    def _edit_review_after(self, side_effect, data):
+        """Edits the review with data, running side_effect once it is loaded"""
         self._create_submission_review()
         submission_review = SubmissionReview.objects.first()
         request = HttpRequest()
         request.user = self.user
         serializer_instance = SubmissionReviewSerializer(
             instance=submission_review,
-            data={"note": "Looks good"},
+            data=data,
             partial=True,
             context={"request": request},
         )
@@ -178,13 +178,23 @@ class TestSubmissionReviewSerializer(TestBase):
 
     def test_comment_edit_of_review_soft_deleted_meanwhile_returns_not_found(self):
         """Editing the comment of a review soft-deleted meanwhile returns 404"""
-        self._edit_comment_after(
-            lambda review_qs: review_qs.update(deleted_at=timezone.now())
+        self._edit_review_after(
+            lambda review_qs: review_qs.update(deleted_at=timezone.now()),
+            {"note": "Looks good"},
         )
 
     def test_comment_edit_of_review_removed_meanwhile_returns_not_found(self):
         """Editing the comment of a review removed meanwhile returns 404"""
-        self._edit_comment_after(lambda review_qs: review_qs.delete())
+        self._edit_review_after(
+            lambda review_qs: review_qs.delete(), {"note": "Looks good"}
+        )
+
+    def test_status_edit_of_review_soft_deleted_meanwhile_returns_not_found(self):
+        """Changing the status of a review soft-deleted meanwhile returns 404"""
+        self._edit_review_after(
+            lambda review_qs: review_qs.update(deleted_at=timezone.now()),
+            {"note": "Missing evidence", "status": SubmissionReview.REJECTED},
+        )
 
     def test_approved_and_pending_status_allows_blank_in_note(self):
         self._publish_transportation_form()
