@@ -4,6 +4,7 @@ Submission Review Serializer Module
 """
 from __future__ import unicode_literals
 
+from django.db import transaction
 from multidb.pinning import use_master
 from rest_framework import exceptions, serializers
 
@@ -77,23 +78,27 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
         """
         Custom update method for SubmissionReviewSerializer
         """
-        note = instance.note
         note_data = validated_data.pop("note")
 
-        note.note = note_data["note"]
-        note.save()
-
         if "status" in validated_data:
+            note = instance.note
+            note.note = note_data["note"]
+            note.save()
             instance.status = validated_data["status"]
             instance.save()
-        else:
+            return instance
+
+        with use_master, transaction.atomic():
+            try:
+                instance = SubmissionReview.objects.select_for_update().get(
+                    pk=instance.pk, deleted_at__isnull=True
+                )
+            except SubmissionReview.DoesNotExist as exc:
+                raise exceptions.NotFound() from exc
+
+            note = instance.note
+            note.note = note_data["note"]
+            note.save()
             instance.save(update_fields=["date_modified"])
-            with use_master:
-                try:
-                    instance = SubmissionReview.objects.select_related("note").get(
-                        pk=instance.pk, deleted_at__isnull=True
-                    )
-                except SubmissionReview.DoesNotExist as exc:
-                    raise exceptions.NotFound() from exc
 
         return instance

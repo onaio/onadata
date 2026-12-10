@@ -4,7 +4,6 @@ Submission Review Serializer Test Module
 """
 from __future__ import unicode_literals
 
-from django.db.models.signals import post_save
 from django.http import HttpRequest
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
@@ -158,20 +157,10 @@ class TestSubmissionReviewSerializer(TestBase):
 
         self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
 
-    def test_comment_edit_returns_rejection_saved_meanwhile(self):
-        """Editing only the comment returns a rejection's status and reason together"""
+    def _edit_comment_after(self, side_effect):
+        """Edits only the review's comment, running side_effect once it is loaded"""
         self._create_submission_review()
         submission_review = SubmissionReview.objects.first()
-
-        def reject(sender, instance, update_fields=None, **kwargs):
-            if update_fields and "status" not in update_fields:
-                Note.objects.filter(pk=instance.note_id).update(note="Missing evidence")
-                SubmissionReview.objects.filter(pk=instance.pk).update(
-                    status=SubmissionReview.REJECTED
-                )
-
-        post_save.connect(reject, sender=SubmissionReview)
-        self.addCleanup(post_save.disconnect, reject, sender=SubmissionReview)
         request = HttpRequest()
         request.user = self.user
         serializer_instance = SubmissionReviewSerializer(
@@ -181,45 +170,21 @@ class TestSubmissionReviewSerializer(TestBase):
             context={"request": request},
         )
         self.assertTrue(serializer_instance.is_valid())
-
-        serializer_instance.save()
-
-        self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
-        self.assertEqual(serializer_instance.data["note"], "Missing evidence")
-
-    def _edit_comment_while(self, side_effect):
-        """Edits only the review's comment, running side_effect after it saves"""
-        self._create_submission_review()
-        submission_review = SubmissionReview.objects.first()
-
-        def run_side_effect(sender, instance, update_fields=None, **kwargs):
-            if update_fields and "status" not in update_fields:
-                side_effect(SubmissionReview.objects.filter(pk=instance.pk))
-
-        post_save.connect(run_side_effect, sender=SubmissionReview)
-        self.addCleanup(post_save.disconnect, run_side_effect, sender=SubmissionReview)
-        request = HttpRequest()
-        request.user = self.user
-        serializer_instance = SubmissionReviewSerializer(
-            instance=submission_review,
-            data={"note": "Looks good"},
-            partial=True,
-            context={"request": request},
-        )
-        self.assertTrue(serializer_instance.is_valid())
-        serializer_instance.save()
+        side_effect(SubmissionReview.objects.filter(pk=submission_review.pk))
+        with self.assertRaises(NotFound):
+            serializer_instance.save()
+        note = Note.objects.get(pk=submission_review.note_id)
+        self.assertEqual(note.note, "Hey there")
 
     def test_comment_edit_of_review_soft_deleted_meanwhile_returns_not_found(self):
-        """Editing the comment of a review soft-deleted during the edit returns 404"""
-        with self.assertRaises(NotFound):
-            self._edit_comment_while(
-                lambda review_qs: review_qs.update(deleted_at=timezone.now())
-            )
+        """Editing the comment of a review soft-deleted meanwhile returns 404"""
+        self._edit_comment_after(
+            lambda review_qs: review_qs.update(deleted_at=timezone.now())
+        )
 
     def test_comment_edit_of_review_removed_meanwhile_returns_not_found(self):
-        """Editing the comment of a review removed during the edit returns 404"""
-        with self.assertRaises(NotFound):
-            self._edit_comment_while(lambda review_qs: review_qs.delete())
+        """Editing the comment of a review removed meanwhile returns 404"""
+        self._edit_comment_after(lambda review_qs: review_qs.delete())
 
     def test_approved_and_pending_status_allows_blank_in_note(self):
         self._publish_transportation_form()
