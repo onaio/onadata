@@ -30,7 +30,7 @@ git+https://github.com/onaio/floip-py.git@3c980eb184069ae7c3c9136b18441978237cd4
 git+https://github.com/onaio/python-json2xlsclient.git@62b4645f7b4f2684421a13ce98da0331a9dd66a0#egg=python-json2xlsclient
 # Pinned at the step-up branch tip for stepup_grants, which the totp endpoints
 # import. Re-pin to a main SHA once onaio/ona-oidc#139 merges.
-git+https://github.com/onaio/ona-oidc.git@5d20ceed024947d263a4611891590c9218f6fcb8#egg=ona-oidc
+git+https://github.com/onaio/ona-oidc.git@7b3d45c1a8767cf7290ec03364f0b38db01c3c31#egg=ona-oidc
 -e git+https://github.com/onaio/savreaderwriter.git@fix-pep-440-issues#egg=savreaderwriter
 git+https://git@github.com/onaio/valigetta.git@v0.3.1#egg=valigetta
 codetiming
