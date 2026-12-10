@@ -263,3 +263,36 @@ class TestSubmissionReview(TestBase):
         instance.refresh_from_db()
         self.assertEqual(instance.version, original_version)
         self.assertEqual(instance.json["_version"], original_version)
+
+    def test_reviewing_after_form_upgrade_keeps_geolocation(self):
+        """Reviewing keeps the submission's stored location in its JSON"""
+        self.project = get_user_default_project(self.user)
+        xform = self._publish_registration_form(self.user)
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            '"http://openrosa.org/xforms" id="trees_registration" version="2022110901">'
+            "<formhub><uuid>d156a2dce4c34751af57f21ef5c4e6cc</uuid></formhub>"
+            "<location>-1.286905 36.772845 0 0</location>"
+            "<species>purpleheart</species>"
+            "<circumference>300</circumference>"
+            "<meta>"
+            "<instanceID>uuid:9d3f042e-cfec-4d2a-8b5b-212e3b04802b</instanceID>"
+            "</meta>"
+            "</data>"
+        )
+        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
+        original_geom = instance.geom
+        # The form now reads the geopoint from a path the older XML lacks
+        Instance.objects.filter(pk=instance.pk).update(
+            xml=xml.replace("<location>-1.286905 36.772845 0 0</location>", "")
+        )
+        instance = Instance.objects.get(pk=instance.pk)
+
+        SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.PENDING
+        )
+
+        instance.refresh_from_db()
+        self.assertEqual(instance.geom, original_geom)
+        self.assertEqual(instance.json["_geolocation"], [-1.286905, 36.772845])

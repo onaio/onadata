@@ -895,7 +895,8 @@ class Instance(models.Model, InstanceBaseClass):
 
         self._check_is_merged_dataset()
         self._check_active(force)
-        self._set_geom()
+        if update_fields is None or "geom" in update_fields:
+            self._set_geom()
         self._set_survey_type()
         self._set_uuid()
         self._set_encryption_status()
