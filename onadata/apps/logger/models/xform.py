@@ -35,6 +35,7 @@ from pyxform import SurveyElementBuilder, constants
 from pyxform.errors import PyXFormError
 from pyxform.question import Question
 from pyxform.section import RepeatingSection
+from pyxform.validators.pyxform.question_types import process_trigger
 from pyxform.xls2json import workbook_to_json
 from pyxform.xls2json_backends import (
     SupportedFileTypes,
@@ -147,14 +148,20 @@ def get_survey_from_file_object(
 
 
 def _convert_triggers_to_tuples(node):
-    """Recursively convert question ``trigger`` values from lists to tuples.
+    """Recursively convert question ``trigger`` values to tuples.
 
     pyxform processes trigger references into tuples; storing the survey as
-    JSON turns them into lists, which ``SurveyElementBuilder`` rejects.
+    JSON turns them into lists, and forms published with older pyxform
+    stored the raw ``"${name}"`` string. ``SurveyElementBuilder`` rejects both.
     """
     if isinstance(node, dict):
-        if isinstance(node.get("trigger"), list):
-            node["trigger"] = tuple(node["trigger"])
+        trigger = node.get("trigger")
+        if isinstance(trigger, str):
+            node["trigger"] = process_trigger(
+                trigger=trigger, row_num=0, trigger_references=[]
+            )
+        elif isinstance(trigger, list):
+            node["trigger"] = tuple(trigger)
         for child in node.get("children", []):
             _convert_triggers_to_tuples(child)
     return node
@@ -503,6 +510,21 @@ class XFormMixin:
             version=self.version,
         )
 
+    def _rebuild_survey_from_xlsform(self):
+        """Rebuild the survey from the XLSForm and persist its workbook json."""
+        survey, workbook_json = self.get_survey_and_json_from_xlsform()
+        # Encryption enabled post-publish (e.g. via managed keys)
+        # exists only in the stored json, not the XLSForm
+        if self.public_key:
+            survey.public_key = self.public_key
+            workbook_json["public_key"] = self.public_key
+        # Persist the workbook_json to avoid repeated XLS parsing;
+        # updating the in-memory json keeps an enclosing save()
+        # from writing the stale json back
+        self.json = workbook_json
+        XForm.objects.filter(pk=self.pk).update(json=workbook_json)
+        return survey
+
     def _get_survey(self):
         try:
             builder = SurveyElementBuilder()
@@ -526,23 +548,15 @@ class XFormMixin:
             )
 
             if (is_itemset_error or is_trigger_error) and self.xls:
-                # Use get_survey_and_json_from_xlsform to get workbook_json
-                survey, workbook_json = self.get_survey_and_json_from_xlsform()
-                # Encryption enabled post-publish (e.g. via managed keys)
-                # exists only in the stored json, not the XLSForm
-                if self.public_key:
-                    survey.public_key = self.public_key
-                    workbook_json["public_key"] = self.public_key
-                # Persist the workbook_json to avoid repeated XLS parsing;
-                # updating the in-memory json keeps an enclosing save()
-                # from writing the stale json back
-                self.json = workbook_json
-                XForm.objects.filter(pk=self.pk).update(json=workbook_json)
-                return survey
+                try:
+                    return self._rebuild_survey_from_xlsform()
+                except PyXFormError:
+                    if not is_trigger_error:
+                        raise
             if is_trigger_error:
-                # Merged datasets have no XLSForm to rebuild from; the
-                # stored json is valid except triggers became lists in
-                # the JSON round-trip
+                # Merged datasets have no XLSForm to rebuild from, and newer
+                # pyxform can reject an XLSForm it once published. The stored
+                # json is valid apart from the format of its triggers
                 survey_dict = (
                     json.loads(self.json) if isinstance(self.json, str) else self.json
                 )

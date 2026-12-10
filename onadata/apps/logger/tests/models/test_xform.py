@@ -828,6 +828,77 @@ class TestXForm(TestBase):
         # The json should now be workbook_json, not the old survey.to_json_dict() format
         self.assertEqual(xform.json, original_workbook_json)
 
+    def test_get_survey_falls_back_to_stored_json_when_xlsform_is_rejected(self):
+        """A stored string trigger is parsed when the XLSForm cannot be rebuilt.
+
+        Forms published with older pyxform stored a ``trigger`` such as
+        ``"${name}"``. Newer pyxform expects a tuple, and can also reject the
+        form's XLSForm outright, for example over a reference to a removed
+        question. The survey must then come from the stored json.
+        """
+        self._publish_transportation_form()
+        xform = XForm.objects.get(pk=self.xform.pk)
+        stored_json = xform.json.copy()
+        trigger_source = next(
+            child["name"]
+            for child in stored_json["children"]
+            if child.get("type") not in ("group", "repeat", "note")
+            and child["name"] != "meta"
+        )
+        stored_json["children"] = [
+            *stored_json["children"],
+            {
+                "type": "calculate",
+                "name": "changed_at",
+                "bind": {"calculate": "now()"},
+                "trigger": f"${{{trigger_source}}}",
+            },
+        ]
+        XForm.objects.filter(pk=xform.pk).update(json=stored_json)
+        xform.refresh_from_db()
+        if hasattr(xform, "_survey"):
+            delattr(xform, "_survey")
+        # Precondition: pyxform rejects the stored string trigger as it is
+        with self.assertRaisesRegex(PyXFormError, "trigger data as a tuple"):
+            RealBuilder().create_survey_element_from_dict(xform.json.copy())
+
+        with patch.object(
+            XForm,
+            "get_survey_and_json_from_xlsform",
+            side_effect=PyXFormError("Could not find the name 'block'."),
+        ) as rebuild:
+            survey = xform.survey
+
+        rebuild.assert_called_once()
+        xml = survey.to_xml()
+        self.assertIn(f'ref="/{stored_json["name"]}/changed_at"', xml)
+        self.assertIn("xforms-value-changed", xml)
+
+    def test_get_survey_reraises_xlsform_error_for_itemset_errors(self):
+        """An itemset error with an unusable XLSForm is not hidden."""
+        self._publish_transportation_form()
+        xform = XForm.objects.get(pk=self.xform.pk)
+        if hasattr(xform, "_survey"):
+            delattr(xform, "_survey")
+
+        with (
+            patch(
+                "onadata.apps.logger.models.xform.SurveyElementBuilder"
+            ) as builder_class,
+            patch.object(
+                XForm,
+                "get_survey_and_json_from_xlsform",
+                side_effect=PyXFormError("Could not find the name 'block'."),
+            ),
+        ):
+            builder_class.return_value.create_survey_element_from_dict.side_effect = (
+                PyXFormError(
+                    "Arguments 'itemset' and 'list_name' must not both be None or empty"
+                )
+            )
+            with self.assertRaisesRegex(PyXFormError, "block"):
+                xform._get_survey()
+
     def _make_stale_managed_xform(self, public_key):
         """Publish a form and recreate a stale managed encrypted state.
 
