@@ -904,7 +904,12 @@ def generate_media_url_with_sas(
 
 
 def get_storages_media_download_url(
-    file_path: str, content_disposition: str, content_type=None, expires_in=3600
+    file_path: str,
+    content_disposition: str,
+    content_type=None,
+    expires_in=3600,
+    *,
+    require_signed=False,
 ) -> str | None:
     """Get the media download URL for the storages backend.
 
@@ -912,6 +917,7 @@ def get_storages_media_download_url(
     :param content_disposition: The content disposition header.
     :param content_type: The content type header.
     :param expires_in: The expiration time in seconds.
+    :param require_signed: Require a URL with a signing expiration.
     :returns: The media download URL.
     """
     default_storage = storages["default"]
@@ -930,6 +936,11 @@ def get_storages_media_download_url(
 
     parameters = None
     if s3boto3 is not None and isinstance(default_storage, s3boto3.S3Boto3Storage):
+        if require_signed and (
+            not default_storage.querystring_auth
+            or (default_storage.custom_domain and not default_storage.cloudfront_signer)
+        ):
+            return None
         parameters = {
             "ResponseContentDisposition": content_disposition,
             "ResponseContentType": content_type or "application/octet-stream",

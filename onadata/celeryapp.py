@@ -2,6 +2,7 @@
 """
 Celery module for onadata.
 """
+
 import os
 
 from celery import Celery

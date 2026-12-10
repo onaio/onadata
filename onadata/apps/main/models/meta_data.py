@@ -10,16 +10,18 @@ import importlib
 import logging
 import mimetypes
 import os
-from contextlib import closing
+from contextlib import closing, nullcontext
+from functools import partial
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
+from django.core.files.storage import FileSystemStorage
 from django.core.files.temp import NamedTemporaryFile
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.validators import URLValidator
-from django.db import IntegrityError, models
+from django.db import IntegrityError, models, router, transaction
 from django.db.models.signals import post_delete, post_save
 from django.utils import timezone
 
@@ -56,6 +58,8 @@ CHUNK_SIZE = 1024
 INSTANCE_MODEL_NAME = "instance"
 PROJECT_MODEL_NAME = "project"
 XFORM_MODEL_NAME = "xform"
+
+FORM_MEDIA_GZIP_URL_TTL = 3600
 
 DEFAULT_REQUEST_TIMEOUT = getattr(settings, "DEFAULT_REQUEST_TIMEOUT", 30)
 
@@ -249,6 +253,14 @@ def _store_validated_metadata_file(
     )
 
 
+class FormMediaGzipCleanup(models.Model):
+    """A superseded CSV whose gzip copy can be removed after signed URLs expire."""
+
+    original_path = models.CharField(max_length=255, unique=True)
+    date_created = models.DateTimeField(auto_now_add=True)
+    delete_after = models.DateTimeField(null=True, db_index=True)
+
+
 # pylint: disable=too-many-public-methods
 class MetaData(models.Model):
     """MetaData class model."""
@@ -274,13 +286,73 @@ class MetaData(models.Model):
         app_label = "main"
         unique_together = ("object_id", "data_type", "data_value", "content_type")
         indexes = [
-            models.Index(fields=["object_id", "data_type"]),
+            models.Index(
+                fields=["object_id", "data_type"], name="main_metada_object__363d70_idx"
+            ),
         ]
 
     # pylint: disable=arguments-differ
     def save(self, *args, **kwargs):
-        self.set_hash()
-        super().save(*args, **kwargs)
+        update_fields = kwargs.get("update_fields")
+        writes_companion = not isinstance(
+            self.data_file.storage, FileSystemStorage
+        ) and (update_fields is None or "data_file" in update_fields)
+        using = kwargs.get("using") or router.db_for_write(MetaData, instance=self)
+        # Django marks uploads as uncommitted until FileField saves them.
+        new_upload = (
+            writes_companion
+            and self.data_file
+            and not self.data_file._committed  # pylint: disable=protected-access
+        )
+        track_replacement = (
+            self.pk
+            and writes_companion
+            and (self.data_type == "media" or new_upload or update_fields is not None)
+        )
+        with transaction.atomic(using=using) if track_replacement else nullcontext():
+            previous_csv = None
+            if track_replacement:
+                previous_csv = (
+                    MetaData.objects.using(using)
+                    .select_for_update(of=("self",))
+                    .filter(
+                        pk=self.pk,
+                        data_type="media",
+                        content_type__model=XFORM_MODEL_NAME,
+                        data_file_type="text/csv",
+                    )
+                    .values_list("data_file", flat=True)
+                    .first()
+                )
+            new_csv = new_upload and self.is_uploaded_form_csv
+            self.set_hash()
+            super().save(*args, **kwargs)
+            if previous_csv and previous_csv != self.data_file.name:
+                FormMediaGzipCleanup.objects.using(using).get_or_create(
+                    original_path=previous_csv
+                )
+        if new_csv:
+            tasks = importlib.import_module("onadata.apps.main.tasks")
+            transaction.on_commit(
+                partial(
+                    tasks.store_form_csv_gzip_async.delay,
+                    self.pk,
+                    self.data_file.name,
+                    using,
+                ),
+                using=using,
+                robust=True,
+            )
+
+    @property
+    def is_uploaded_form_csv(self):
+        """Return whether this file is a CSV attachment on a form."""
+        return (
+            bool(self.data_file)
+            and self.data_type == "media"
+            and self.data_file_type == "text/csv"
+            and self.content_type.model == XFORM_MODEL_NAME
+        )
 
     @property
     def hash(self):
@@ -642,6 +714,19 @@ def clear_cached_metadata_instance_object(
         safe_cache_delete(f"{ENKETO_SINGLE_SUBMIT_URL_CACHE}{xform_id}")
 
 
+def delete_form_csv_gzip_copy(sender, instance, using, **kwargs):
+    """Remove the companion when its metadata record is permanently deleted."""
+    if (
+        not isinstance(instance.data_file.storage, FileSystemStorage)
+        and instance.is_uploaded_form_csv
+    ):
+        transaction.on_commit(
+            partial(instance.data_file.storage.delete, f"{instance.data_file.name}.gz"),
+            using=using,
+            robust=True,
+        )
+
+
 # pylint: disable=unused-argument
 def update_attached_object(sender, instance=None, created=False, **kwargs):
     """
@@ -728,6 +813,7 @@ post_delete.connect(
     sender=MetaData,
     dispatch_uid="clear_cached_metadata_instance_delete",
 )
+post_delete.connect(delete_form_csv_gzip_copy, sender=MetaData)
 post_save.connect(
     generate_linked_dataset,
     sender=MetaData,

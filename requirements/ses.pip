@@ -8,17 +8,17 @@ asgiref==3.13.0
     # via django
 boto==2.49.0
     # via -r requirements/ses.in
-boto3==1.43.118
+boto3==1.44.19
     # via django-ses
-botocore==1.43.118
+botocore==1.44.19
     # via
     #   boto3
     #   s3transfer
-django==5.2.18
+django==5.2.20
     # via
     #   -r requirements/ses.in
     #   django-ses
-django-ses==4.8.2
+django-ses==4.10.0
     # via -r requirements/ses.in
 jmespath==1.1.0
     # via
@@ -30,7 +30,7 @@ s3transfer==0.19.3
     # via boto3
 six==1.17.0
     # via python-dateutil
-sqlparse==0.6.0
+sqlparse==0.6.1
     # via django
 urllib3==2.8.0
     # via

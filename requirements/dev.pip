@@ -6,7 +6,7 @@
 #
 -e git+https://github.com/onaio/savreaderwriter.git@fix-pep-440-issues#egg=savreaderwriter
     # via -r requirements/base.in
-amqp==5.4.1
+amqp==5.4.2
     # via kombu
 analytics-python==1.4.post1
     # via onadata
@@ -30,23 +30,23 @@ attrs==26.1.0
     #   referencing
 backoff==1.10.0
     # via analytics-python
-billiard==4.3.1
+billiard==4.3.2
     # via celery
-boto3==1.43.118
+boto3==1.44.19
     # via
     #   dataflows-tabulator
     #   moto
     #   valigetta
-botocore==1.43.118
+botocore==1.44.19
     # via
     #   boto3
     #   moto
     #   s3transfer
 cached-property==2.0.1
     # via tableschema
-celery==5.6.3
+celery==5.7.0
     # via onadata
-certifi==2026.10.23
+certifi==2026.11.20
     # via
     #   -r requirements/base.in
     #   onadata
@@ -60,9 +60,9 @@ chardet==7.7.0
     # via
     #   dataflows-tabulator
     #   datapackage
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via requests
-click==8.5.0
+click==8.5.1
     # via
     #   celery
     #   click-didyoumean
@@ -79,7 +79,7 @@ click-repl==0.4.1
     # via celery
 codetiming==1.4.0
     # via -r requirements/base.in
-cryptography==50.0.2
+cryptography==51.0.1
     # via
     #   google-auth
     #   jwcrypto
@@ -93,14 +93,14 @@ dataflows-tabulator==1.54.3
     #   tableschema
 datapackage==1.15.4
     # via pyfloip
-decorator==5.3.1
+decorator==5.3.2
     # via ipdb
 defusedxml==0.7.1
     # via
     #   djangorestframework-xml
     #   onadata
     #   pyxform
-deprecated==3.0.0
+deprecated==3.0.1
     # via onadata
 dict2xml==1.7.8
     # via onadata
@@ -108,7 +108,7 @@ dill==0.4.1
     # via pylint
 distlib==0.4.4
     # via virtualenv
-django==5.2.18
+django==5.2.20
     # via
     #   django-activity-stream
     #   django-cors-headers
@@ -159,11 +159,11 @@ django-multidb-router @ git+https://github.com/onaio/django-multidb-router.git@f
     # via -r requirements/base.in
 django-nose==1.4.7
     # via onadata
-django-oauth-toolkit==3.4.1
+django-oauth-toolkit==3.4.2
     # via onadata
 django-ordered-model==3.7.4
     # via onadata
-django-otp==1.7.5
+django-otp==1.8.0
     # via
     #   -r requirements/base.in
     #   django-two-factor-auth
@@ -176,11 +176,11 @@ django-redis==7.0.0
     # via onadata
 django-registration-redux==2.13
     # via onadata
-django-render-block==0.11
+django-render-block==0.12
     # via django-templated-email
-django-reversion==6.4.0
+django-reversion==6.5.2
     # via onadata
-django-taggit==6.1.0
+django-taggit==7.0.0
     # via onadata
 django-templated-email==3.1.1
     # via onadata
@@ -208,8 +208,10 @@ djangorestframework-jsonp==1.0.2
     # via onadata
 djangorestframework-xml==2.0.0
     # via onadata
-dnspython==2.9.0
-    # via pymongo
+dnspython==2.9.2
+    # via
+    #   -r requirements/base.in
+    #   pymongo
 dodgy==0.2.1
     # via prospector
 dpath==2.2.0
@@ -220,11 +222,11 @@ et-xmlfile==2.0.0
     # via openpyxl
 executing==2.3.0
     # via stack-data
-filelock==4.2.4
+filelock==4.3.3
     # via
     #   python-discovery
     #   virtualenv
-flake8==7.4.1
+flake8==7.5.0
     # via flake8-polyfill
 flake8-polyfill==1.0.2
     # via pep8-naming
@@ -234,7 +236,7 @@ future==1.0.0
     # via python-json2xlsclient
 geojson==3.3.0
     # via onadata
-google-auth==2.62.0
+google-auth==2.63.3
     # via
     #   google-auth-oauthlib
     #   onadata
@@ -244,24 +246,24 @@ hiredis==3.5.0
     # via redis
 httmock==1.4.0
     # via -r requirements/dev.in
-httplib2==0.32.0
+httplib2==0.32.1
     # via onadata
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.21
     # via
     #   -r requirements/base.in
     #   onadata
     #   requests
 ijson==3.6.0
     # via dataflows-tabulator
-inflection==0.5.1
+inflection==0.6.1
     # via djangorestframework-jsonapi
 ipdb==0.13.13
     # via -r requirements/dev.in
-ipython==9.17.1
+ipython==9.19.1
     # via ipdb
-ipython-pygments-lexers==1.1.1
+ipython-pygments-lexers==1.2.0
     # via ipython
 isodate==0.7.2
     # via tableschema
@@ -279,7 +281,7 @@ jsonlines==4.0.0
     # via dataflows-tabulator
 jsonpickle==4.1.4
     # via onadata
-jsonpointer==3.5
+jsonpointer==3.12
     # via datapackage
 jsonschema==4.26.0
     # via
@@ -287,17 +289,17 @@ jsonschema==4.26.0
     #   tableschema
 jsonschema-specifications==2025.9.1
     # via jsonschema
-jwcrypto==1.6.1
+jwcrypto==1.6.3
     # via django-oauth-toolkit
-kombu==5.6.2
+kombu==5.7.0
     # via celery
 lark==1.3.1
     # via pyxform
 linear-tsv==1.1.0
     # via dataflows-tabulator
-lxml==6.1.3
+lxml==6.2.1
     # via onadata
-markdown==3.11.2
+markdown==3.11.4
     # via onadata
 markupsafe==3.0.4
     # via werkzeug
@@ -312,37 +314,37 @@ modilabs-python-utils==0.1.5
     # via onadata
 monotonic==1.6
     # via analytics-python
-moto==5.2.4
+moto==5.2.7
     # via -r requirements/dev.in
-msgpack==1.2.3
+msgpack==1.2.4
     # via -r requirements/base.in
-mypy-extensions==1.1.0
+mypy-extensions==1.2.0
     # via isort
-nodeenv==1.11.0
+nodeenv==1.12.0
     # via pre-commit
 nose==1.3.7
     # via django-nose
-numpy==2.5.4
+numpy==2.5.5
     # via onadata
-oauthlib==4.0.0
+oauthlib==4.0.1
     # via
+    #   -r requirements/base.in
     #   django-oauth-toolkit
     #   requests-oauthlib
-ona-oidc @ git+https://github.com/onaio/ona-oidc.git@8f39ec029a3ac07a3f4d565c8f3d30e0061f318d
+ona-oidc @ git+https://github.com/onaio/ona-oidc.git@faa573b2c08d5049f68cc9648084e425164eb933
     # via -r requirements/base.in
 openpyxl==3.1.5
     # via
     #   dataflows-tabulator
     #   onadata
     #   pyxform
-packaging==26.3
+packaging==26.4
     # via
     #   django-csp
-    #   kombu
     #   prospector
     #   requirements-detector
     #   virtualenv
-paho-mqtt==2.1.0
+paho-mqtt==2.2.0
     # via onadata
 parso==0.8.7
     # via jedi
@@ -354,7 +356,7 @@ pillow==13.0.0
     # via
     #   elaphe3
     #   onadata
-platformdirs==4.13.5
+platformdirs==4.14.9
     # via
     #   pylint
     #   virtualenv
@@ -365,7 +367,7 @@ prompt-toolkit==3.0.53
     # via
     #   click-repl
     #   ipython
-prospector==1.20.0
+prospector==1.21.0
     # via -r requirements/dev.in
 psutil==7.2.2
     # via ipython
@@ -388,11 +390,11 @@ pycodestyle==2.15.0
     #   prospector
 pycparser==3.12
     # via cffi
-pycryptodome==4.2.0
+pycryptodome==4.7.0
     # via valigetta
 pydocstyle==6.3.0
     # via prospector
-pyflakes==4.0.3
+pyflakes==4.1.0
     # via
     #   flake8
     #   prospector
@@ -406,7 +408,7 @@ pyjwt[crypto]==2.15.1
     # via
     #   ona-oidc
     #   onadata
-pylibmc==1.6.3
+pylibmc==1.8.0
     # via onadata
 pylint==4.0.10
     # via
@@ -425,7 +427,7 @@ pylint-plugin-utils==0.9.0
     # via
     #   pylint-celery
     #   pylint-django
-pymongo==4.19.0
+pymongo==4.20.2
     # via onadata
 pyparsing==3.3.3
     # via httplib2
@@ -438,7 +440,7 @@ python-dateutil==2.9.0.post0
     #   tableschema
 python-digest @ git+https://github.com/onaio/python-digest.git@08267ca8afc1a52f91352ebb5385e8e6d074fc36
     # via -r requirements/base.in
-python-discovery==1.6.4
+python-discovery==1.9.10
     # via virtualenv
 python-json2xlsclient @ git+https://github.com/onaio/python-json2xlsclient.git@62b4645f7b4f2684421a13ce98da0331a9dd66a0
     # via -r requirements/base.in
@@ -448,7 +450,7 @@ pyxform==4.5.0
     # via
     #   onadata
     #   pyfloip
-pyyaml==6.0.3
+pyyaml==6.0.4
     # via
     #   pre-commit
     #   prospector
@@ -460,7 +462,7 @@ qrcode==8.2
     #   onadata
 recaptcha-client==1.0.6
     # via onadata
-redis[hiredis]==8.1.0
+redis[hiredis]==8.2.0
     # via
     #   django-redis
     #   onadata
@@ -499,13 +501,13 @@ rpds-py==2026.9.1
     #   referencing
 s3transfer==0.19.3
     # via boto3
-semver==3.1.0
+semver==3.2.1
     # via requirements-detector
-sentry-sdk==2.73.0
+sentry-sdk==2.77.0
     # via onadata
 setoptconf-tmp==0.3.1
     # via prospector
-simplejson==4.2.0
+simplejson==4.3.0
     # via onadata
 six==1.17.0
     # via
@@ -516,11 +518,11 @@ six==1.17.0
     #   linear-tsv
     #   python-dateutil
     #   tableschema
-snowballstemmer==3.1.1
+snowballstemmer==3.2.1
     # via pydocstyle
-sqlalchemy==2.1.6
+sqlalchemy==2.1.10
     # via dataflows-tabulator
-sqlparse==0.6.0
+sqlparse==0.6.1
     # via
     #   django
     #   django-debug-toolbar
@@ -532,7 +534,7 @@ tblib==3.2.2
     # via -r requirements/dev.in
 toml==0.10.2
     # via prospector
-tomlkit==0.15.2
+tomlkit==0.15.3
     # via pylint
 traitlets==5.16.1
     # via
@@ -543,11 +545,9 @@ typing-extensions==4.16.0
     #   click-repl
     #   jwcrypto
     #   sqlalchemy
-tzdata==2026.5
-    # via kombu
 tzlocal==5.4.5
     # via celery
-ujson==6.0.0
+ujson==6.1.0
     # via onadata
 unicodecsv==0.14.1
     # via
@@ -573,15 +573,15 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==21.14.13
+virtualenv==21.16.0
     # via
     #   -r requirements/dev.in
     #   pre-commit
-wcwidth==0.9.4
+wcwidth==0.9.6
     # via prompt-toolkit
 werkzeug==3.1.9
     # via moto
-wrapt==2.5.1
+wrapt==2.5.2
     # via deprecated
 xlrd==2.0.1
     # via
@@ -589,7 +589,7 @@ xlrd==2.0.1
     #   pyxform
 xlwt==1.3.0
     # via onadata
-xmltodict==1.0.4
+xmltodict==1.0.6
     # via
     #   moto
     #   onadata
