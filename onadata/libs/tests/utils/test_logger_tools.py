@@ -731,6 +731,53 @@ class CreateInstanceTestCase(PyxformTestCase, TestBase):
         )
         self.assertEqual(instance.media_all_received, False)
 
+    def _create_deleted_instance(self, xform, instance_uuid):
+        xml = f"""
+        <data id="{xform.id_string}">
+            <meta>
+                <instanceID>uuid:{instance_uuid}</instanceID>
+            </meta>
+            <name>Test Name</name>
+        </data>
+        """.strip()
+        request = HttpRequest()
+        request.user = self.user
+        instance = create_instance(
+            self.user.username,
+            BytesIO(xml.encode("utf-8")),
+            [],
+            request=request,
+        )
+        instance.set_deleted(timezone.now(), self.user)
+
+        return instance, xml
+
+    def test_resubmit_deleted_submission(self):
+        """Re-sending a deleted submission is a duplicate"""
+        md = """
+        | survey |      |      |       |
+        |        | type | name | label |
+        |        | text | name | Name  |
+        """
+        xform = self._publish_markdown(md, self.user)
+        instance, xml = self._create_deleted_instance(
+            xform, "d37ba258-ca63-4773-9535-37c1e7198516"
+        )
+        request = HttpRequest()
+        request.user = self.user
+
+        result = create_instance(
+            self.user.username,
+            BytesIO(xml.encode("utf-8")),
+            [],
+            request=request,
+        )
+
+        self.assertIsInstance(result, DuplicateInstance)
+        instance.refresh_from_db()
+        self.assertIsNotNone(instance.deleted_at)
+        self.assertEqual(Instance.all_objects.filter(xform=xform).count(), 1)
+
     @override_settings(INSTANCE_EDIT_CONFLICT_RESOLUTION="reject")
     def test_edit_conflict_resolution_reject(self):
         """A conflict edit is rejected when the resolution strategy is set to reject"""

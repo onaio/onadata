@@ -665,11 +665,15 @@ def create_instance(
     new_uuid = get_uuid_from_xml(xml)
 
     try:
-        duplicate_instance = Instance.objects.get(xform_id=xform.pk, uuid=new_uuid)
+        # A deleted submission still holds its uuid
+        duplicate_instance = Instance.all_objects.get(xform_id=xform.pk, uuid=new_uuid)
     except Instance.DoesNotExist:
         pass
 
     else:
+        if duplicate_instance.deleted_at is not None:
+            return DuplicateInstance()
+
         # ensure we have saved the extra attachments
         with transaction.atomic():
             duplicate_instance.save(update_fields=["json", "date_modified"])
