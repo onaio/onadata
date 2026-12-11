@@ -1505,9 +1505,12 @@ class XForm(XFormMixin, BaseModel):
         source of."""
         # Without the lock, concurrent changes to two source forms each sum without
         # the other's change. The order stops two refreshes deadlocking each other.
-        merged_datasets = self.mergedxform_ptr.select_for_update(
-            of=("xform_ptr",)
-        ).order_by("pk")
+        # Merged datasets deleted with this form still need their counts updated
+        merged_datasets = (
+            self.mergedxform_ptr(manager="all_objects")
+            .select_for_update(of=("xform_ptr",))
+            .order_by("pk")
+        )
         for merged_dataset in merged_datasets:
             merged_dataset.submission_count(force_update=True)
             # A read before the commit would refill these caches from the old
