@@ -445,6 +445,14 @@ class TestNoFactorPolicyIsKnown(SimpleTestCase):
         self.assertEqual([w.id for w in warnings], ["stepup.W008"])
         self.assertIn("deny", warnings[0].msg)
 
+    @override_settings(STEP_UP={"NO_FACTOR_POLICY": ["skip_gate"]})
+    def test_an_unhashable_policy_is_reported_rather_than_raised(self):
+        """Membership of a list in a frozenset raises TypeError."""
+        self.assertEqual(
+            [w.id for w in check_step_up_no_factor_policy_is_known()],
+            ["stepup.W008"],
+        )
+
     @override_settings(STEP_UP={"NO_FACTOR_POLICY": "deny_prompt_enrol"})
     def test_deny_prompt_enrol_is_silent(self):
         """A known policy is not reported."""
