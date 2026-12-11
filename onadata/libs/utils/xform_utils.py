@@ -8,6 +8,7 @@ import sys
 from django.apps import apps
 from django.conf import settings
 from django.db import IntegrityError
+from django.db.models import Q
 
 from guardian.shortcuts import get_perms
 from multidb.pinning import use_master
@@ -66,6 +67,19 @@ def get_team_members(org_username):
         members = team.user_set.all()
 
     return members
+
+
+def form_ids_taken(xform, user, project):
+    """Whether another active form of ``user`` in ``project`` has the
+    ``id_string`` or the ``sms_id_string`` of ``xform``. The database refuses
+    to move ``xform`` there."""
+    XForm = apps.get_model("logger", "XForm")  # noqa: N806
+    return (
+        XForm.objects.filter(user=user, project=project, deleted_at__isnull=True)
+        .filter(Q(id_string=xform.id_string) | Q(sms_id_string=xform.sms_id_string))
+        .exclude(pk=xform.pk)
+        .exists()
+    )
 
 
 def set_project_visibility_to_xform(xform, project):

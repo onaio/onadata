@@ -676,6 +676,46 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertEqual(self.xform.project, self.private_project)
         self.assertFalse(self.xform.shared_data)
 
+    def _publish_a_copy_in_the_public_project(self):
+        """The same XLSForm in the public project of the same account. It gets
+        another id_string but keeps the sms_id_string of the form."""
+        private_xform = self.xform
+        self.project = self.public_project
+        self._publish_xls_form_to_project()
+        copy = self.xform
+        self.xform = private_xform
+        self.assertEqual(copy.project, self.public_project)
+        self.assertEqual(copy.user, self.xform.user)
+        self.assertNotEqual(copy.id_string, self.xform.id_string)
+        self.assertEqual(copy.sms_id_string, self.xform.sms_id_string)
+
+    def test_a_move_onto_a_taken_sms_id_string_keeps_the_grant(self):
+        """The database refuses a second form with the same sms_id_string in a
+        project. That check comes before the gate, so the clash does not spend
+        the grant."""
+        self._publish_a_copy_in_the_public_project()
+        grant = self._grant()
+
+        response = self._move(self.public_project, self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assert_unspent(grant)
+        self._reload()
+        self.assertEqual(self.xform.project, self.private_project)
+
+    def test_an_update_onto_a_taken_sms_id_string_keeps_the_grant(self):
+        """The same clash, named in an update, is refused before the gate."""
+        self._publish_a_copy_in_the_public_project()
+        grant = self._grant()
+
+        response = self._patch_project(self.public_project, self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("project", response.data)
+        self.assert_unspent(grant)
+        self._reload()
+        self.assertEqual(self.xform.project, self.private_project)
+
     def _move_a_stale_public_copy(self, project):
         """Move the form as loaded while public, after an unpublish commits.
         The patch hands the move that loaded copy."""

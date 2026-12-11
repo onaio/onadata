@@ -58,6 +58,7 @@ from onadata.libs.utils.cache_tools import (
 from onadata.libs.utils.common_tags import GROUP_DELIMETER_TAG, REPEAT_INDEX_TAGS
 from onadata.libs.utils.decorators import check_obj
 from onadata.libs.utils.viewer_tools import get_enketo_urls, get_form_url
+from onadata.libs.utils.xform_utils import form_ids_taken
 
 SUBMISSION_RETRIEVAL_THRESHOLD = getattr(
     settings, "SUBMISSION_RETRIEVAL_THRESHOLD", 10000
@@ -558,6 +559,24 @@ class XFormSerializer(XFormBaseSerializer):
             safe_cache_set(f"{XFORM_METADATA_CACHE}{obj.pk}", xform_metadata)
 
         return xform_metadata
+
+    def validate(self, attrs):
+        """Refuse a move of the form that the database would refuse."""
+        attrs = super().validate(attrs)
+        if self.instance is not None:
+            user = attrs.get("user", self.instance.user)
+            project = attrs.get("project", self.instance.project)
+            moves = (user, project) != (self.instance.user, self.instance.project)
+            if moves and form_ids_taken(self.instance, user, project):
+                raise serializers.ValidationError(
+                    {
+                        "project": _(
+                            "Form with the same id_string already exists in "
+                            "this account"
+                        )
+                    }
+                )
+        return attrs
 
     def validate_public_key(self, value):
         """

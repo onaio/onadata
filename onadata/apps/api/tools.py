@@ -102,6 +102,7 @@ from onadata.libs.utils.user_auth import (
     check_and_set_form_by_id_string,
 )
 from onadata.libs.utils.xform_utils import (
+    form_ids_taken,
     set_project_perms_to_xform,
     set_project_perms_to_xform_async,
     set_project_visibility_to_xform,
@@ -507,7 +508,9 @@ def publish_project_xform(request, project, check_move=None):
             # Without this check, a user can't transfer a form to projects that
             # he/she owns because `id_string_exists_in_account` will always
             # return true
-            if project.organization != xform.user and id_string_exists_in_account():
+            if (
+                project.organization != xform.user and id_string_exists_in_account()
+            ) or form_ids_taken(xform, project.organization, project):
                 raise exceptions.ParseError(_(msg))
             if check_move:
                 check_move(xform)
