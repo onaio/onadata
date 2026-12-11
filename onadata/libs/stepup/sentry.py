@@ -79,11 +79,13 @@ def _secrets_in(value, found):
 
 
 def _scrub_text(text, secrets):
+    # Before the found values: a state replaced in the key stops the key
+    # from matching, and the record after it would stay.
+    text = _STATE_KEY.sub(rf"\1{FILTERED}", text)
     for secret in secrets:
         text = text.replace(secret, FILTERED)
     text = _QUERY_PAIR.sub(rf"\1={FILTERED}", text)
-    text = _QUOTED_PAIR.sub(rf"\1\2\1\3\4{FILTERED}\4", text)
-    return _STATE_KEY.sub(rf"\1{FILTERED}", text)
+    return _QUOTED_PAIR.sub(rf"\1\2\1\3\4{FILTERED}\4", text)
 
 
 def _scrub(value, secrets):

@@ -194,6 +194,59 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
         self.assertEqual(message, f"SET ':1:oidc:step-up:{FILTERED}")
         self.assertIn("verifier-abcdefghijklmnop", crumb["message"])
 
+    def test_a_state_record_is_filtered_when_the_state_is_also_found(self):
+        """A state found under a hidden name elsewhere in the event is hidden
+        in the key too. The record after the key is still hidden."""
+        state = "st4te-abcdefghijklmnop"
+        crumb = {
+            "category": "redis",
+            "message": f"SET ':1:oidc:step-up:{state}' b'verifier-abcdefghijklmnop'",
+        }
+        event = {"breadcrumbs": {"values": [crumb]}, "extra": {"state": state}}
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        message = scrubbed["breadcrumbs"]["values"][0]["message"]
+        self.assertEqual(message, f"SET ':1:oidc:step-up:{FILTERED}")
+        self.assertNotIn("verifier-abcdefghijklmnop", repr(scrubbed))
+
+    def test_a_state_record_with_a_newline_is_filtered(self):
+        """A pickled record can hold a newline. The text after it is hidden
+        too."""
+        crumb = {
+            "category": "redis",
+            "message": (
+                "SET ':1:oidc:step-up:st4te-abcdefghijklmnop' b'\\x80\n"
+                "verifier-abcdefghijklmnop'"
+            ),
+        }
+
+        scrubbed = scrub_step_up_secrets({"breadcrumbs": {"values": [crumb]}}, None)
+
+        message = scrubbed["breadcrumbs"]["values"][0]["message"]
+        self.assertEqual(message, f"SET ':1:oidc:step-up:{FILTERED}")
+
+    def test_a_redis_span_of_a_transaction_is_filtered(self):
+        """Set as ``before_send_transaction``, the hook hides the state in the
+        description and the data of a Redis span."""
+        key = ":1:oidc:step-up:st4te-abcdefghijklmnop"
+        span = {
+            "op": "db.redis",
+            "description": f"SET '{key}' [Filtered] 'nx' True",
+            "data": {"cache.key": [key], "redis.key": key},
+            "tags": {"redis.key": key},
+        }
+        event = {"type": "transaction", "spans": [span]}
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        self.assertNotIn("st4te-abcdefghijklmnop", repr(scrubbed))
+        scrubbed_span = scrubbed["spans"][0]
+        self.assertEqual(
+            scrubbed_span["data"]["cache.key"], [f":1:oidc:step-up:{FILTERED}"]
+        )
+        self.assertEqual(scrubbed_span["op"], "db.redis")
+
     def test_a_found_secret_is_hidden_wherever_it_occurs(self):
         """Sentry quotes frame strings and keeps the header's case. A secret
         found under a hidden name is also hidden in other text."""
