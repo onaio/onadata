@@ -524,6 +524,24 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
             {"tree/inspection/tree_id": "3"},
         )
 
+    def test_field_with_only_comment_or_processing_instruction_blank(self):
+        """A field holding only a comment or processing instruction is blank"""
+        xml = (
+            "<data>"
+            "<species><!-- no value --></species>"
+            "<circumference><?pi no value?></circumference>"
+            "<meta>"
+            '<entity dataset="trees" create="1" id="a"><label>1</label></entity>'
+            "</meta>"
+            "</data>"
+        )
+        entity_node = get_meta_from_xml(xml, "entity")
+
+        self.assertEqual(
+            get_entity_group_data(entity_node),
+            {"species": "", "circumference": ""},
+        )
+
     def test_cdata_value(self):
         """A field value stored as CDATA is returned"""
         xml = (
