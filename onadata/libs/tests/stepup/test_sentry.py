@@ -49,3 +49,58 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
             scrub_step_up_secrets(raw, {}),
             _event(headers={"Accept": "*/*"}, data="raw body", query_string=""),
         )
+
+    def test_secret_frame_locals_are_filtered(self):
+        """Sentry sends the local variables of each frame of an error."""
+        frame = {
+            "function": "callback",
+            "vars": {
+                "code": "c-1",
+                "state": "s-1",
+                "grant": "g-1",
+                "step_up_grant": "g-2",
+                "presented": "g-3",
+                "auth_server": "kc",
+            },
+        }
+        event = {
+            "exception": {"values": [{"stacktrace": {"frames": [frame]}}]},
+            "threads": {"values": [{"stacktrace": {"frames": [frame]}}]},
+            "request": {"headers": {"X-Step-Up-Grant": "g-3"}},
+        }
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        for section in ("exception", "threads"):
+            frame_vars = scrubbed[section]["values"][0]["stacktrace"]["frames"][0][
+                "vars"
+            ]
+            self.assertEqual(
+                frame_vars,
+                {
+                    "code": FILTERED,
+                    "state": FILTERED,
+                    "grant": FILTERED,
+                    "step_up_grant": FILTERED,
+                    "presented": FILTERED,
+                    "auth_server": "kc",
+                },
+            )
+        self.assertEqual(frame["vars"]["code"], "c-1")
+
+    def test_frames_are_filtered_without_a_request(self):
+        """An error outside a request, as in a task, has no request part."""
+        event = {
+            "exception": {
+                "values": [
+                    {"stacktrace": {"frames": [{"vars": {"grant": "g-1", "n": 1}}]}}
+                ]
+            }
+        }
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        self.assertEqual(
+            scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"],
+            {"grant": FILTERED, "n": 1},
+        )

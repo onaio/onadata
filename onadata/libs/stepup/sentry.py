@@ -3,7 +3,8 @@
 
 Sentry filters only standard credential headers. Set
 ``before_send=scrub_step_up_secrets`` in ``sentry_sdk.init`` so a live grant,
-code or state on a failed request does not reach Sentry.
+code or state on a failed request, or in the local variables of an error's
+frames, does not reach Sentry.
 """
 
 from urllib.parse import parse_qsl, urlencode
@@ -11,6 +12,8 @@ from urllib.parse import parse_qsl, urlencode
 FILTERED = "[Filtered]"
 GRANT_HEADER_NAME = "x-step-up-grant"
 HIDDEN_FIELDS = frozenset({"code", "state", "grant"})
+# Local names in onadata.libs.stepup.gate that hold a presented grant.
+HIDDEN_LOCALS = HIDDEN_FIELDS | {"presented", "from_body"}
 
 
 def _scrub_headers(headers):
@@ -34,8 +37,45 @@ def _scrub_query(query_string):
     )
 
 
+def _hides_local(name):
+    return name in HIDDEN_LOCALS or "grant" in name.lower()
+
+
+def _scrub_frame(frame):
+    if not isinstance(frame, dict) or not isinstance(frame.get("vars"), dict):
+        return frame
+    return {
+        **frame,
+        "vars": {
+            name: FILTERED if _hides_local(str(name)) else value
+            for name, value in frame["vars"].items()
+        },
+    }
+
+
+def _scrub_stacktraces(section):
+    if not isinstance(section, dict) or not isinstance(section.get("values"), list):
+        return section
+    values = []
+    for value in section["values"]:
+        stacktrace = value.get("stacktrace") if isinstance(value, dict) else None
+        if isinstance(stacktrace, dict) and isinstance(stacktrace.get("frames"), list):
+            frames = [_scrub_frame(frame) for frame in stacktrace["frames"]]
+            value = {**value, "stacktrace": {**stacktrace, "frames": frames}}
+        values.append(value)
+    return {**section, "values": values}
+
+
 def scrub_step_up_secrets(event, hint):  # pylint: disable=unused-argument
     """A Sentry ``before_send`` hook that filters step-up secrets."""
+    event = {
+        **event,
+        **{
+            section: _scrub_stacktraces(event[section])
+            for section in ("exception", "threads")
+            if section in event
+        },
+    }
     request = event.get("request")
     if not isinstance(request, dict):
         return event
