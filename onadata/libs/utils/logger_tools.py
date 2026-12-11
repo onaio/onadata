@@ -66,6 +66,7 @@ from onadata.apps.logger.xform_instance_parser import (
     AttachmentNameError,
     DuplicateInstance,
     InstanceEditConflictError,
+    InstanceEditDeletedError,
     InstanceEmptyError,
     InstanceEncryptionError,
     InstanceFormatError,
@@ -197,12 +198,12 @@ def get_edited_instance(xform_id, old_uuid, new_uuid):
     :raises InstanceEditConflictError: When the submission was edited since and
         the conflict resolution setting rejects the edit.
     """
-    instance = Instance.objects.filter(uuid=old_uuid, xform_id=xform_id).first()
+    instance = Instance.all_objects.filter(uuid=old_uuid, xform_id=xform_id).first()
 
     if instance:
         return instance, False
 
-    instance = Instance.objects.filter(uuid=new_uuid, xform_id=xform_id).first()
+    instance = Instance.all_objects.filter(uuid=new_uuid, xform_id=xform_id).first()
 
     if instance:
         return instance, True
@@ -263,6 +264,10 @@ def _get_instance(xml, new_uuid, submitted_by, status, xform, checksum, request=
 
     if old_uuid:
         instance, applied = get_edited_instance(xform.pk, old_uuid, new_uuid)
+
+        # Without this the edit would be saved as a new submission
+        if instance and instance.deleted_at is not None:
+            raise InstanceEditDeletedError()
 
         if instance and not applied:
             if is_encrypted:
@@ -805,6 +810,10 @@ def safe_instance_op(
     except InstanceEditConflictError:
         error = OpenRosaResponseConflict(
             _("Submission has been modified since it was last fetched.")
+        )
+    except InstanceEditDeletedError:
+        error = OpenRosaResponseConflict(
+            _("The submission being edited has been deleted.")
         )
     if isinstance(instance, DuplicateInstance):
         error = _create_duplicate_response(request)

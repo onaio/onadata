@@ -39,6 +39,7 @@ from onadata.libs.test_utils.pyxform_test_case import PyxformTestCase
 from onadata.libs.utils.common_tags import MEDIA_ALL_RECEIVED, MEDIA_COUNT, TOTAL_MEDIA
 from onadata.libs.utils.logger_tools import (
     InstanceEditConflictError,
+    InstanceEditDeletedError,
     create_instance,
     delete_xform_submissions,
     generate_content_disposition_header,
@@ -776,6 +777,38 @@ class CreateInstanceTestCase(PyxformTestCase, TestBase):
         self.assertIsInstance(result, DuplicateInstance)
         instance.refresh_from_db()
         self.assertIsNotNone(instance.deleted_at)
+        self.assertEqual(Instance.all_objects.filter(xform=xform).count(), 1)
+
+    def test_edit_deleted_submission(self):
+        """An edit of a deleted submission is rejected"""
+        md = """
+        | survey |      |      |       |
+        |        | type | name | label |
+        |        | text | name | Name  |
+        """
+        xform = self._publish_markdown(md, self.user)
+        old_uuid = "d37ba258-ca63-4773-9535-37c1e7198516"
+        self._create_deleted_instance(xform, old_uuid)
+        edit_xml = f"""
+        <data id="{xform.id_string}">
+            <meta>
+                <instanceID>uuid:f793c627-ce05-4225-8426-b59b86416754</instanceID>
+                <deprecatedID>uuid:{old_uuid}</deprecatedID>
+            </meta>
+            <name>Test Name 2</name>
+        </data>
+        """.strip()
+        request = HttpRequest()
+        request.user = self.user
+
+        with self.assertRaises(InstanceEditDeletedError):
+            create_instance(
+                self.user.username,
+                BytesIO(edit_xml.encode("utf-8")),
+                [],
+                request=request,
+            )
+
         self.assertEqual(Instance.all_objects.filter(xform=xform).count(), 1)
 
     @override_settings(INSTANCE_EDIT_CONFLICT_RESOLUTION="reject")
