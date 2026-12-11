@@ -845,6 +845,23 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         response = self._patch_project(self.public_project)
         self.assertEqual(response.status_code, 200, response.data)
 
+    def test_hiding_the_data_while_moving_into_a_public_project_is_challenged(self):
+        """The ``public_data`` twin of the test above: a form whose data is
+        made private while it moves into a public project needs a grant,
+        though the move alone does not."""
+        XForm.objects.filter(pk=self.xform.pk).update(shared_data=True)
+        url = f"http://testserver/api/v1/projects/{self.public_project.pk}"
+
+        response = self._patch_form({"project": url, "public_data": False})
+
+        self.assert_challenged(response)
+        self._reload()
+        self.assertEqual(self.xform.project, self.private_project)
+        self.assertFalse(self.xform.shared)
+        self.assertTrue(self.xform.shared_data)
+        response = self._patch_project(self.public_project)
+        self.assertEqual(response.status_code, 200, response.data)
+
     def test_an_update_locks_the_project_before_the_form(self):
         """A form save writes its project's row, and a project update writes
         the rows of its forms. Both lock the project first, so they cannot

@@ -15,7 +15,7 @@ from multidb.pinning import (
     unpin_this_thread,
     use_master,
 )
-from oidc.stepup_grants import issue_grant
+from oidc.stepup_grants import issue_grant, spend_grant
 from rest_framework.parsers import JSONParser
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
@@ -178,6 +178,30 @@ class TestFederatedGate(_GateHarness):
         )
 
         self.assertIsNone(refusal)
+
+    @override_settings(
+        STEP_UP={
+            **FEDERATED,
+            "ACTIONS": {"require-auth-toggle", "change-email"},
+            "NO_FACTOR_POLICY": "skip_gate",
+        }
+    )
+    def test_one_grant_does_not_carry_two_gated_changes(self):
+        """The provider holds the factor, so a user with no local device is
+        not let through by the no-factor policy. Two gated changes then need
+        two requests, and the grant for one of them is not spent."""
+        self.assertFalse(TOTPDevice.objects.filter(user=self.user).exists())
+        grant = issue_grant(self.user.pk, "require-auth-toggle")
+
+        refusal = self.view.gated_change_refusal(
+            self._request({"grant": grant}),
+            (("require-auth-toggle", True), ("change-email", True)),
+        )
+
+        self.assertIsNotNone(refusal)
+        self.assertEqual(refusal.status_code, 400)
+        self.assertEqual(refusal.data["error"], "one_gated_change_per_request")
+        self.assertTrue(spend_grant(self.user.pk, "require-auth-toggle", grant))
 
 
 @override_settings(STEP_UP=FEDERATED, OPENID_CONNECT_AUTH_SERVERS={})

@@ -7,6 +7,7 @@ account whose project holds it.
 
 from oidc.stepup_grants import issue_grant, spend_grant
 
+from onadata.apps.api.models import Team
 from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import (
     GateTestCase,
 )
@@ -14,6 +15,7 @@ from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.logger.models import XForm
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import GATE_SHARE_FORM_ADMIN, GATE_TRANSFER_PROJECT
+from onadata.libs.stepup.sharing import move_appoints_admins
 from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_OWNER,
     gating,
@@ -105,6 +107,22 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
 
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(self._project_of_the_form(), self.second_project)
+
+    def test_a_move_that_makes_an_editor_team_owner_is_challenged(self):
+        """The meta permissions apply to a team's role on the project too."""
+        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+        EditorRole.remove_obj_permissions(self.alice, self.second_project)
+        self.assertFalse(move_appoints_admins(self.xform, self.second_project))
+        self._org_create()
+        team = Team.objects.create(
+            organization=self.organization.user, name="editors", created_by=self.user
+        )
+        EditorRole.add(team, self.second_project)
+
+        response = self._move()
+
+        self.assert_challenged(response)
+        self.assertEqual(self._project_of_the_form(), self.first_project)
 
     def test_a_move_to_another_account_is_challenged_where_only_this_is_gated(self):
         """Without a transfer gate to cover it, a move into another account
