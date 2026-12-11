@@ -23,7 +23,7 @@ django-otp>=1.7,<2
 qrcode>=8,<9
 
 # installed from Git
-git+https://github.com/onaio/python-digest.git@08267ca8afc1a52f91352ebb5385e8e6d074fc36#egg=python-digest
+git+https://github.com/onaio/python-digest.git@7bddda791b1f8309a39b230a3085a2259855a340#egg=python-digest
 git+https://github.com/onaio/django-digest.git@6bf61ec08502fd3545d4f2c0838b6cb15e7ffa92#egg=django-digest
 git+https://github.com/onaio/django-multidb-router.git@f711368180d58eef87eda54fadfd5f8355623d52#egg=django-multidb-router
 git+https://github.com/onaio/floip-py.git@3c980eb184069ae7c3c9136b18441978237cd41d#egg=pyfloip
