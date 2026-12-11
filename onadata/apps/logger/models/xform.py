@@ -1154,6 +1154,7 @@ class XForm(XFormMixin, BaseModel):
     is_managed = models.BooleanField(default=False)
     tags = TaggableManager()
     objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     class Meta:
         app_label = "logger"

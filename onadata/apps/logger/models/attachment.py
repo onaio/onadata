@@ -88,6 +88,7 @@ class Attachment(models.Model):
     )
 
     objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     class Meta:
         app_label = "logger"

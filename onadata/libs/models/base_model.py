@@ -18,25 +18,13 @@ class BaseModel(models.Model):
         abstract = True
 
 
-class SoftDeleteQuerySet(models.QuerySet):
-    """Custom queryset that only returns objects that have not been deleted"""
-
-    def active(self):
-        """Return only objects that have not been deleted"""
-        return self.filter(deleted_at__isnull=True)
-
-    def all_with_deleted(self):
-        """Return all objects, including those that have been deleted"""
-        return self
-
-
 class SoftDeleteManager(models.Manager):
-    """Custom manager that only returns objects that have not been deleted"""
+    """Manager that leaves out soft deleted rows
+
+    Models declare it as ``objects`` alongside an unfiltered ``all_objects``
+    manager for the code that needs the deleted rows.
+    """
 
     def get_queryset(self):
-        """Return queryset that only returns objects that have not been deleted"""
-        return SoftDeleteQuerySet(self.model, using=self._db).active()
-
-    def all_with_deleted(self):
-        """Return all objects, including those that have been deleted"""
-        return SoftDeleteQuerySet(self.model, using=self._db)
+        """Return the rows that have not been soft deleted"""
+        return super().get_queryset().filter(deleted_at__isnull=True)

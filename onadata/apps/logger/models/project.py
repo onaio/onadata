@@ -121,6 +121,7 @@ class Project(BaseModel):
     )
 
     objects = SoftDeleteManager()
+    all_objects = models.Manager()
     tags = TaggableManager(related_name="project_tags")
     prefetched = PrefetchManager()
 

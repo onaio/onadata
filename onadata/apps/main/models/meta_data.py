@@ -282,6 +282,7 @@ class MetaData(models.Model):
     content_object = GenericForeignKey("content_type", "object_id")
 
     objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     class Meta:
         app_label = "main"

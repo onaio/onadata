@@ -45,6 +45,7 @@ class EntityList(BaseModel):
     deleted_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
 
     objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     def __str__(self):
         name = self.name

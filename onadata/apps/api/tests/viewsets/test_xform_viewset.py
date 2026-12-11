@@ -4203,7 +4203,7 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             self.assertEqual(response.status_code, 202)
             self.assertEqual(response.data, {"job_status": "PENDING"})
 
-            xform = XForm.objects.all_with_deleted().get(pk=formid)
+            xform = XForm.all_objects.get(pk=formid)
 
             self.assertIsNotNone(xform.deleted_at)
             self.assertTrue("deleted-at" in xform.id_string)

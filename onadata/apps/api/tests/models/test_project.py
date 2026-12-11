@@ -48,15 +48,11 @@ class TestProject(TestAbstractModels, TestBase):
         self.assertFalse(XForm.objects.filter(project=project).exists())
         self.assertEqual(
             1,
-            Project.objects.all_with_deleted()
-            .filter(pk=project.pk, deleted_at__isnull=False)
-            .count(),
+            Project.all_objects.filter(pk=project.pk, deleted_at__isnull=False).count(),
         )
         self.assertEqual(
             1,
-            XForm.objects.all_with_deleted()
-            .filter(project=project, deleted_at__isnull=False)
-            .count(),
+            XForm.all_objects.filter(project=project, deleted_at__isnull=False).count(),
         )
 
     def test_project_detetion_reverts_when_an_exception_raised(self):

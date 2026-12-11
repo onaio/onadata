@@ -767,6 +767,7 @@ class Instance(models.Model, InstanceBaseClass):
 
     tags = TaggableManager()
     objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     class Meta:
         app_label = "logger"
