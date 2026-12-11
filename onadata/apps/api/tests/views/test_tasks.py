@@ -1,6 +1,7 @@
 """
 API tasks test
 """
+
 import os
 from datetime import timedelta
 
@@ -46,13 +47,19 @@ class TestAPITasks(TestBase):
         instance.set_deleted(deleted_at, self.user)
         # test that theres one soft deleted submission
         self.assertEqual(
-            self.xform.instances.filter(deleted_at__isnull=False).count(), 1
+            self.xform.instances(manager="all_objects")
+            .filter(deleted_at__isnull=False)
+            .count(),
+            1,
         )
         delete_inactive_submissions()
         # test that the soft deleted submission is deleted
         # since deleted_at is greater than specified lifespan
         self.assertEqual(
-            self.xform.instances.filter(deleted_at__isnull=False).count(), 0
+            self.xform.instances(manager="all_objects")
+            .filter(deleted_at__isnull=False)
+            .count(),
+            0,
         )
 
     # pylint: disable=invalid-name
@@ -69,9 +76,7 @@ class TestAPITasks(TestBase):
         self.assertEqual(Attachment.objects.all().count(), 1)
         # check if attachment file exists in file system
         default_storage = storages["default"]
-        self.assertTrue(
-            default_storage.exists(self.attachment.media_file.name)
-        )
+        self.assertTrue(default_storage.exists(self.attachment.media_file.name))
         instance = self.xform.instances.first()
         # create instance history
         s = self.surveys[0]
@@ -99,18 +104,22 @@ class TestAPITasks(TestBase):
         instance.set_deleted(deleted_at, self.user)
         # test that theres one soft deleted submission
         self.assertEqual(
-            self.xform.instances.filter(deleted_at__isnull=False).count(), 1
+            self.xform.instances(manager="all_objects")
+            .filter(deleted_at__isnull=False)
+            .count(),
+            1,
         )
         delete_inactive_submissions()
         # test that the soft deleted submission is deleted
         # since deleted_at is greater than specified lifespan
         self.assertEqual(
-            self.xform.instances.filter(deleted_at__isnull=False).count(), 0
+            self.xform.instances(manager="all_objects")
+            .filter(deleted_at__isnull=False)
+            .count(),
+            0,
         )
         # test that the deletion cascades to InstanceHistory & attachments
-        self.assertEqual(Attachment.objects.all().count(), 0)
+        self.assertEqual(Attachment.all_objects.count(), 0)
         self.assertEqual(InstanceHistory.objects.all().count(), 0)
         # check that attachment doesn't exist in storage
-        self.assertFalse(
-            default_storage.exists(self.attachment.media_file.name)
-        )
+        self.assertFalse(default_storage.exists(self.attachment.media_file.name))
