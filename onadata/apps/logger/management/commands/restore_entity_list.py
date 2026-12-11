@@ -45,7 +45,7 @@ class Command(BaseCommand):
 
         if entity_list_id is not None:
             try:
-                entity_list = EntityList.objects.get(pk=entity_list_id)
+                entity_list = EntityList.all_objects.get(pk=entity_list_id)
 
             except EntityList.DoesNotExist as exc:
                 raise CommandError(
@@ -60,7 +60,7 @@ class Command(BaseCommand):
             return entity_list
 
         entity_lists = list(
-            EntityList.objects.filter(
+            EntityList.all_objects.filter(
                 registration_forms__xform_id=xform_id,
                 registration_forms__is_active=True,
                 deleted_at__isnull=False,
