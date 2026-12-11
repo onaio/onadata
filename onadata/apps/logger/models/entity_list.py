@@ -118,7 +118,7 @@ class EntityList(BaseModel):
             self.save()
             clear_project_cache(self.project.pk)
             # Restore follow up forms link
-            metadata_qs = meta_data.MetaData.objects.filter(
+            metadata_qs = meta_data.MetaData.all_objects.filter(
                 data_type="media",
                 data_value=f"entity_list {self.pk} {self.name}",
             )

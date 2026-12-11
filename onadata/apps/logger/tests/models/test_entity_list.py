@@ -237,9 +237,9 @@ class EntityListTestCase(TestBase):
         entity_list.restore()
 
         entity_list.refresh_from_db()
-        follow_up_form_meta_datum = follow_up_form.metadata_set.get(
-            data_value=f"entity_list {entity_list.pk} trees"
-        )
+        follow_up_form_meta_datum = follow_up_form.metadata_set(
+            manager="all_objects"
+        ).get(data_value=f"entity_list {entity_list.pk} trees")
         self.assertIsNone(entity_list.deleted_at)
         self.assertIsNotNone(follow_up_form_meta_datum.deleted_at)
 
