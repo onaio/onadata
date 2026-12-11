@@ -462,6 +462,30 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["circumference_cm"], 40)
         self.assertEqual(entity.history.count(), 1)
 
+    def test_invalid_id_for_unregistered_dataset_ignored(self):
+        """An invalid id in a dataset the form doesn't register is ignored"""
+        entity_list = EntityList.objects.get(name="trees", project=self.project)
+        entity = Entity.objects.create(
+            entity_list=entity_list,
+            json={"circumference_cm": 300, "label": "300cm purpleheart"},
+            uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        )
+        update_xform = self._publish_entity_update_form(self.user)
+        update_xml = self._get_tree_update_xml(30, "2024-05-28").replace(
+            "</data>",
+            "<other><meta>"
+            '<entity dataset="unregistered" id="not-a-uuid" update="1" baseVersion=""/>'
+            "</meta></other></data>",
+        )
+        update_instance = Instance.objects.create(
+            xml=update_xml, user=self.user, xform=update_xform
+        )
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
     def test_edit_with_entity_id_case_changed(self):
         """An edit that changes the Entity id's letter case applies only changes"""
         entity, update_instance = self._create_updated_tree_entity()

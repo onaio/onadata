@@ -336,16 +336,16 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         if not entity_id:
             continue
 
-        # An invalid id raises ValidationError, rolling back the submission's
-        # other Entity mutations
-        entity_uuid = Entity._meta.get_field("uuid").to_python(entity_id)
-
         registration_form = registration_form_qs.filter(
             entity_list__name=entity_node.getAttribute("dataset")
         ).first()
 
         if registration_form is None:
             continue
+
+        # An invalid id raises ValidationError, rolling back the submission's
+        # other Entity mutations
+        entity_uuid = Entity._meta.get_field("uuid").to_python(entity_id)
 
         entity_node_groups.setdefault((registration_form, entity_uuid), []).append(
             entity_node
