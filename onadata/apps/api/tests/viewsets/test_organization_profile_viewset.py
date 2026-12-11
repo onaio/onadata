@@ -1263,13 +1263,13 @@ class TestOrganizationProfileViewSet(TestAbstractViewSet):
             },
         ]
         returned_data = response.data
-        # team members are not returned in any particular order
+        # teams and their members are not returned in any particular order
         returned_teams = [
             {**team, "users": sorted(team["users"])} for team in returned_data["teams"]
         ]
 
         # Ensure default team role has been set on the project
-        self.assertEqual(returned_teams, expected_teams)
+        self.assertCountEqual(returned_teams, expected_teams)
 
         # Ensure new managers are not granted the manager role
         # on projects they did not create
