@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """Tests for which actions are gated, and how this deployment proves a factor."""
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from onadata.libs.stepup.policy import (
+    comparable_email,
     eu_consent_path,
     is_gated,
     mode,
@@ -54,3 +55,23 @@ class TestPolicy(TestCase):
         """An unhashable entry would otherwise crash every gate."""
         self.assertTrue(is_gated("change-email"))
         self.assertFalse(is_gated("publish-data"))
+
+
+class TestComparableEmail(SimpleTestCase):
+    """``comparable_email`` folds case as login does for an address."""
+
+    def test_ascii_case_and_blanks_do_not_count(self):
+        self.assertEqual(comparable_email(" Kim@Example.ORG "), "kim@example.org")
+        self.assertEqual(comparable_email(None), "")
+
+    def test_only_ascii_letters_are_folded(self):
+        """``str.lower`` maps the Kelvin sign U+212A to ``k`` and U+00C4 to
+        U+00E4. Login on PostgreSQL does not match either to its fold."""
+        self.assertNotEqual(
+            comparable_email("\u212aim@example.org"),
+            comparable_email("kim@example.org"),
+        )
+        self.assertNotEqual(
+            comparable_email("\u00c4nn@example.org"),
+            comparable_email("\u00e4nn@example.org"),
+        )

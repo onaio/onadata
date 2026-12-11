@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Which actions require a second factor, and how this deployment proves one."""
 
+import string
+
 from django.conf import settings
 
 #: Audience for the "Require Phone Authentication" toggle.
@@ -125,6 +127,17 @@ def eu_consent_path() -> tuple:
     return _as_tuple(
         getattr(settings, "EU_CONSENT_METADATA_PATH", ("eu_citizen_consent",))
     )
+
+
+#: ``str.lower`` also maps a letter such as the Kelvin sign U+212A to ``k``,
+#: but ``email__iexact`` on PostgreSQL does not.
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def comparable_email(email) -> str:
+    """``email`` trimmed, with only its ASCII letters lowercased, since login
+    finds an account by address whatever its ASCII case."""
+    return (email or "").strip().translate(_ASCII_LOWER)
 
 
 def eu_consent_record(metadata):

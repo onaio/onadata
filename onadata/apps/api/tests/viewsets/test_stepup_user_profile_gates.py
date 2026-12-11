@@ -8,6 +8,7 @@ import json
 from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
 from django.test import override_settings
@@ -450,3 +451,35 @@ class TestEmailAndPasswordGates(StepUpGateTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+
+    @patch(
+        "onadata.libs.serializers.user_profile_serializer."
+        "send_verification_email.delay"
+    )
+    def test_an_ascii_case_change_of_the_email_is_not_challenged(
+        self, _send_verification
+    ):
+        """Login finds the account whatever the ASCII case of its address."""
+        get_user_model().objects.filter(pk=self.user.pk).update(email="kim@example.org")
+
+        response = self._patch_email(
+            {"email": "KIM@example.org", "password": self.login_password}
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "KIM@example.org")
+
+    def test_a_unicode_look_alike_of_the_email_is_challenged(self):
+        """``str.lower`` folds the Kelvin sign U+212A to ``k``, but login does
+        not, so the look-alike is another address."""
+        get_user_model().objects.filter(pk=self.user.pk).update(email="kim@example.org")
+
+        response = self._patch_email(
+            {"email": "\u212aim@example.org", "password": self.login_password}
+        )
+
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(response.data["audience"], "change-email")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "kim@example.org")

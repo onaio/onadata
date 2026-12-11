@@ -52,6 +52,7 @@ from onadata.libs.stepup.policy import (
     GATE_CHANGE_USERNAME,
     GATE_PRIVACY_CONSENT,
     GATE_REQUIRE_AUTH,
+    comparable_email,
     eu_consent_record,
 )
 from onadata.libs.utils.cache_tools import (
@@ -184,8 +185,8 @@ def _stored_eu_consent(profile):
 
 
 def _changes_email(validated_data, profile) -> bool:
-    new_email = (validated_data.get("email") or "").strip()
-    return bool(new_email) and new_email.lower() != (profile.user.email or "").lower()
+    new_email = comparable_email(validated_data.get("email"))
+    return bool(new_email) and new_email != comparable_email(profile.user.email)
 
 
 def _changes_require_auth(validated_data, profile) -> bool:

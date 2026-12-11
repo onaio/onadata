@@ -20,6 +20,7 @@ from onadata.libs.stepup.policy import (
     GATE_CHANGE_EMAIL,
     GATE_PRIVACY_CONSENT,
     GATE_REQUIRE_AUTH,
+    comparable_email,
     eu_consent_record,
 )
 
@@ -55,7 +56,7 @@ def gated_profile_values(require_auth, email, metadata) -> dict:
     """
     return {
         GATE_REQUIRE_AUTH: bool(require_auth),
-        GATE_CHANGE_EMAIL: (email or "").strip().lower(),
+        GATE_CHANGE_EMAIL: comparable_email(email),
         GATE_PRIVACY_CONSENT: deepcopy(eu_consent_record(metadata or {})),
     }
 

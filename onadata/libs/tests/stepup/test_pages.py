@@ -46,6 +46,15 @@ class TestGatedProfileValues(TestCase):
             },
         )
 
+    def test_a_unicode_look_alike_of_the_email_is_a_change(self):
+        """Only ASCII case does not count, as for the API's email gate."""
+        before = gated_profile_values(False, "kim@example.org", {})
+
+        self.assertEqual(gated_profile_values(False, "KIM@example.org", {}), before)
+        self.assertNotEqual(
+            gated_profile_values(False, "\u212aim@example.org", {}), before
+        )
+
     def test_the_consent_record_is_a_copy(self):
         """A later write to the profile does not change the snapshot."""
         metadata = {"eu_citizen_consent": {"given": True}}
