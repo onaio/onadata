@@ -396,6 +396,21 @@ class GetEntityLabelFromNodeTestCase(SimpleTestCase):
 
         self.assertEqual(get_entity_label_from_node(entity_node), "300cm purpleheart")
 
+    def test_label_with_only_comment_or_processing_instruction_blank(self):
+        """A label holding only a comment or processing instruction is blank"""
+        for label_xml in ("<label><!-- none --></label>", "<label><?pi none?></label>"):
+            with self.subTest(label_xml=label_xml):
+                xml = (
+                    "<data>"
+                    "<meta>"
+                    f'<entity dataset="trees" update="1" id="dbee4c32">{label_xml}</entity>'
+                    "</meta>"
+                    "</data>"
+                )
+                entity_node = get_meta_from_xml(xml, "entity")
+
+                self.assertEqual(get_entity_label_from_node(entity_node), "")
+
 
 class GetEntityGroupDataTestCase(SimpleTestCase):
     """Tests for get_entity_group_data"""

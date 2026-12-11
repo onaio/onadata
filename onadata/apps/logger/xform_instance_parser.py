@@ -525,7 +525,11 @@ def get_entity_label_from_node(entity_node):
             "label",
             "orx:label",
         ):
-            return child.firstChild.nodeValue if child.firstChild else None
+            return "".join(
+                node.nodeValue
+                for node in child.childNodes
+                if node.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
+            )
 
     return None
 

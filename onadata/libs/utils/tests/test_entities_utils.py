@@ -328,6 +328,22 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["label"], "300cm purpleheart")
         self.assertEqual(entity.json["circumference_cm"], 30)
 
+    def test_entity_label_unchanged_if_only_comment(self):
+        """A label holding only a comment leaves the label unchanged"""
+        entity = self._create_tree_entity()
+
+        self._submit_entity_update(
+            "<circumference>30</circumference><today>2024-05-28</today>",
+            entity_xml=(
+                '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+                ' update="1" baseVersion=""><label><!----></label></entity>'
+            ),
+        )
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["label"], "300cm purpleheart")
+        self.assertEqual(entity.history.first().json["label"], "300cm purpleheart")
+
     def test_entity_created_without_blank_properties(self):
         """A blank field in a create submission sets no property"""
         xml = self.xml.replace("<species>purpleheart</species>", "<species />")
