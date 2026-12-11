@@ -481,6 +481,10 @@ profile gets no challenge.
    It also hides each such value where it occurs in other text, such as the
    step-up state in a cache key.
 
+   Sentry does not pass performance traces to ``before_send``. If tracing is
+   on, also give the hook as ``before_send_transaction``. Without it, a cache
+   span can send the step-up state in its key.
+
    The state holds the id of the user who started the step-up. The callback
    refuses it for any other signed-in user with ``state_user_mismatch``. The
    state can be used once. The token must carry the nonce of that state, and

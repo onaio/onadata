@@ -175,3 +175,28 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
 
         self.assertEqual(scrubbed["message"], "form published today")
         self.assertEqual(scrubbed["extra"]["state"], FILTERED)
+
+    def test_a_found_secret_is_hidden_wherever_it_occurs(self):
+        """Sentry quotes frame strings and keeps the header's case. A secret
+        found under a hidden name is also hidden in other text."""
+        state = "st4te-abcdefghijklmnop"
+        event = {
+            "request": {"headers": {"X-Step-Up-Grant": "grant-abcdefghijklmnop"}},
+            "exception": {
+                "values": [
+                    {
+                        "value": f"no entry for {state}",
+                        "stacktrace": {"frames": [{"vars": {"State": f"'{state}'"}}]},
+                    }
+                ]
+            },
+            "logentry": {"message": f"lookup {state} failed"},
+        }
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        self.assertNotIn(state, repr(scrubbed))
+        self.assertNotIn("grant-abcdefghijklmnop", repr(scrubbed))
+        self.assertEqual(
+            scrubbed["exception"]["values"][0]["value"], f"no entry for {FILTERED}"
+        )
