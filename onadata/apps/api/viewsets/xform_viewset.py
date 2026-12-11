@@ -262,6 +262,8 @@ def _try_update_xlsform(request, xform, owner):
     survey = utils.publish_xlsform(request, owner, xform.id_string, xform.project)
 
     if isinstance(survey, XForm):
+        # Submissions can arrive while the form is being published
+        survey.refresh_from_db(fields=XForm.COUNTER_FIELDS)
         serializer = XFormUpdateSerializer(survey, context={"request": request})
 
         # send form update notification

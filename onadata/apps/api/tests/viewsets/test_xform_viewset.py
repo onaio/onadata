@@ -39,6 +39,7 @@ from flaky import flaky
 from httmock import HTTMock
 from rest_framework import status
 
+from onadata.apps.api import tools as api_tools
 from onadata.apps.api.tests.mocked_data import (
     enketo_error403_mock,
     enketo_error500_mock,
@@ -4526,6 +4527,48 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             self.xform.refresh_from_db()
             self.assertEqual(self.xform.id_string, "transportation_2011_07_25")
             self.assertEqual(self.xform.version, version)
+
+    def test_replace_form_reports_latest_submission_time(self):
+        """Replacing a form reports a submission made while it was published"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            last_submission_time = datetime(2026, 12, 11, 9, 30, tzinfo=timezone.utc)
+            publish_xlsform = api_tools.publish_xlsform
+
+            def publish_then_receive_submission(*args, **kwargs):
+                survey = publish_xlsform(*args, **kwargs)
+                XForm.objects.filter(pk=self.xform.pk).update(
+                    last_submission_time=last_submission_time
+                )
+                return survey
+
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation_version.xlsx",
+            )
+            with (
+                open(path, "rb") as xls_file,
+                patch(
+                    "onadata.apps.api.viewsets.xform_viewset.utils.publish_xlsform",
+                    side_effect=publish_then_receive_submission,
+                ),
+            ):
+                request = self.factory.patch(
+                    "/", data={"xls_file": xls_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.data["last_submission_time"], last_submission_time.isoformat()
+            )
+            self.assertFalse(response.data["has_version_changed"])
 
     def test_has_version_changed_absent_on_form_retrieve(self):
         """has_version_changed is scoped to the replace response; a plain
