@@ -805,8 +805,10 @@ class TestMergedXFormViewSet(TestAbstractViewSet):
         """
         merged_dataset = self._create_merged_dataset()
         merged_xform = MergedXForm.objects.get(pk=merged_dataset["id"])
-        pks = [_ for _ in merged_xform.xforms.values_list("id", flat=True)]
+        pks = sorted(merged_xform.xforms.values_list("id", flat=True))
         kwargs = get_osm_data_kwargs(merged_xform)
+        # the source forms are not returned in any particular order
+        kwargs["instance__xform_id__in"] = sorted(kwargs["instance__xform_id__in"])
         self.assertEqual(
             kwargs,
             {"instance__deleted_at__isnull": True, "instance__xform_id__in": pks},
