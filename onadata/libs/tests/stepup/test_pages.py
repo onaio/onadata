@@ -32,10 +32,10 @@ class TestGatedProfileValues(TestCase):
     """``gated_profile_values`` keys each value by the audience gating it."""
 
     def test_values_are_normalised_and_keyed_by_audience(self):
-        """Email case and blanks do not count as a change."""
+        """The ASCII case of the email does not count as a change."""
         metadata = {"eu_citizen_consent": {"given": True}}
 
-        values = gated_profile_values(1, " Ana@Example.org ", metadata)
+        values = gated_profile_values(1, "Ana@Example.org", metadata)
 
         self.assertEqual(
             values,

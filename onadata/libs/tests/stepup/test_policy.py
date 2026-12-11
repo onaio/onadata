@@ -60,9 +60,17 @@ class TestPolicy(TestCase):
 class TestComparableEmail(SimpleTestCase):
     """``comparable_email`` folds case as login does for an address."""
 
-    def test_ascii_case_and_blanks_do_not_count(self):
-        self.assertEqual(comparable_email(" Kim@Example.ORG "), "kim@example.org")
+    def test_ascii_case_does_not_count(self):
+        """Login finds an account by address whatever its ASCII case."""
+        self.assertEqual(comparable_email("Kim@Example.ORG"), "kim@example.org")
         self.assertEqual(comparable_email(None), "")
+
+    def test_blanks_count(self):
+        """The ona-oidc binding and login do not trim an address, so a stored
+        address with a blank is not the same as the trimmed one."""
+        self.assertNotEqual(
+            comparable_email(" kim@example.org "), comparable_email("kim@example.org")
+        )
 
     def test_only_ascii_letters_are_folded(self):
         """``str.lower`` maps the Kelvin sign U+212A to ``k`` and U+00C4 to

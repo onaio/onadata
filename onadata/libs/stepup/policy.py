@@ -135,9 +135,10 @@ _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 def comparable_email(email) -> str:
-    """``email`` trimmed, with only its ASCII letters lowercased, since login
-    finds an account by address whatever its ASCII case."""
-    return (email or "").strip().translate(_ASCII_LOWER)
+    """``email`` with only its ASCII letters lowercased, as the ona-oidc
+    binding compares an address. Blanks are kept, because login and the
+    binding do not trim an address."""
+    return (email or "").translate(_ASCII_LOWER)
 
 
 def eu_consent_record(metadata):
