@@ -468,7 +468,10 @@ def _moves_into_public_project(xform, validated_data):
     return (
         project != xform.project
         and project.shared
-        and not (xform.shared or xform.shared_data)
+        and not (
+            validated_data.get("shared", xform.shared)
+            or validated_data.get("shared_data", xform.shared_data)
+        )
     )
 
 
@@ -496,12 +499,14 @@ def _changes_creator(xform, validated_data):
 
 def _disables_encryption(xform, validated_data):
     """Mirrors what ``disable_xform_encryption`` refuses, so a request it
-    would reject does not cost a grant."""
+    would reject does not cost a grant. That check runs after the save, so it
+    reads the version this request writes."""
+    version = validated_data.get("version", xform.version)
     return (
         validated_data.get("enable_kms_encryption") is False
         and xform.encrypted
         and not xform.num_of_submissions
-        and xform.kms_keys.filter(version=xform.version).exists()
+        and xform.kms_keys.filter(version=version).exists()
     )
 
 

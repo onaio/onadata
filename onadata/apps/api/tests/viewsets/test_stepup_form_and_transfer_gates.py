@@ -427,6 +427,38 @@ class TestDisableFormEncryptionGate(GateTestCase):
         self.assert_unspent(grant)
         self.assertTrue(self._encrypted())
 
+    def test_moving_the_version_off_its_key_first_is_still_challenged(self):
+        """The write looks up the managed key of the version it saves, so
+        restoring the keyed version while turning encryption off is gated even
+        when the stored version has no key."""
+        keyed_version = self.xform.version
+        response = self._patch_form({"version": "unkeyed"})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(self._encrypted())
+        self.assertFalse(self.xform.kms_keys.filter(version="unkeyed").exists())
+
+        response = self._patch_form(
+            {"version": keyed_version, "enable_kms_encryption": False}
+        )
+
+        self.assert_challenged(response)
+        self.assertTrue(self._encrypted())
+
+    def test_moving_the_version_off_its_key_while_disabling_keeps_the_grant(self):
+        """The write refuses to turn off encryption for a version with no
+        managed key, so that refusal must not cost the grant."""
+        grant = self._grant()
+
+        response = self._patch_form(
+            {"version": "unkeyed", "enable_kms_encryption": False},
+            self._with_grant(grant),
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("not via managed keys", str(response.data))
+        self.assert_unspent(grant)
+        self.assertTrue(self._encrypted())
+
 
 @gating(GATE_PUBLISH_DATA)
 class TestMoveFormIntoPublicProjectGate(GateTestCase):
@@ -685,6 +717,23 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self._reload()
         self.assertEqual(self.xform.project, closed)
+
+    def test_unpublishing_while_moving_into_a_public_project_is_challenged(self):
+        """A form that is not public takes on its project's visibility, data
+        included. So an update that makes a public form private and moves it
+        into a public project needs a grant, though the move alone does not."""
+        XForm.objects.filter(pk=self.xform.pk).update(shared=True)
+        url = f"http://testserver/api/v1/projects/{self.public_project.pk}"
+
+        response = self._patch_form({"project": url, "public": False})
+
+        self.assert_challenged(response)
+        self._reload()
+        self.assertEqual(self.xform.project, self.private_project)
+        self.assertTrue(self.xform.shared)
+        self.assertFalse(self.xform.shared_data)
+        response = self._patch_project(self.public_project)
+        self.assertEqual(response.status_code, 200, response.data)
 
     def test_an_update_locks_the_project_before_the_form(self):
         """A form save writes its project's row, and a project update writes
