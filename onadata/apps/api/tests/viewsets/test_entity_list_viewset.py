@@ -220,7 +220,7 @@ class CreateEntityListTestCase(TestAbstractViewSet):
         response = self.view(request)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["name"], dataset_name)
-        entity_lists = EntityList.objects.filter(
+        entity_lists = EntityList.all_objects.filter(
             name=dataset_name, project=self.project
         )
         new_entity_list = entity_lists.get(deleted_at__isnull=True)
@@ -1259,6 +1259,20 @@ class CreateEntityTestCase(TestAbstractViewSet):
     def test_uuid_unique(self):
         """`uuid` is unique per Entity List"""
         Entity.objects.create(entity_list=self.entity_list, uuid=self.data["uuid"])
+        request = self.factory.post("/", data=self.data, format="json", **self.extra)
+        response = self.view(request, pk=self.entity_list.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(
+            "An Entity with that uuid already exists",
+            str(response.data["uuid"][0]),
+        )
+
+    def test_uuid_of_soft_deleted_entity_unavailable(self):
+        """`uuid` of a soft deleted Entity in the Entity List is unavailable"""
+        entity = Entity.objects.create(
+            entity_list=self.entity_list, uuid=self.data["uuid"]
+        )
+        entity.soft_delete(self.user)
         request = self.factory.post("/", data=self.data, format="json", **self.extra)
         response = self.view(request, pk=self.entity_list.pk)
         self.assertEqual(response.status_code, 400)

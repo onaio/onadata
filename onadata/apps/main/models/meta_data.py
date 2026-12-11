@@ -29,6 +29,7 @@ import requests
 
 from onadata.apps.logger.models import EntityList, XForm
 from onadata.apps.logger.models.data_view import DataView
+from onadata.libs.models import SoftDeleteManager
 from onadata.libs.utils.cache_tools import (
     ENKETO_PREVIEW_URL_CACHE,
     ENKETO_SINGLE_SUBMIT_URL_CACHE,
@@ -280,7 +281,8 @@ class MetaData(models.Model):
     object_id = models.PositiveIntegerField(null=True, blank=True)
     content_object = GenericForeignKey("content_type", "object_id")
 
-    objects = models.Manager()
+    objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     class Meta:
         app_label = "main"

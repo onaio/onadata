@@ -114,6 +114,17 @@ class CreateUpdateEntityTestCase(TestBase):
             entity_history.mutation_type, EntityHistory.MutationType.CREATE
         )
 
+    def test_entity_not_created_if_soft_deleted(self):
+        """An Entity is not created again if its soft deleted copy exists"""
+        create_or_update_entity_from_instance(self.instance)
+        entity = Entity.objects.get(uuid="dbee4c32-a922-451c-9df7-42f40bf78f48")
+        entity.soft_delete(self.user)
+
+        create_or_update_entity_from_instance(self.instance)
+
+        self.assertEqual(Entity.all_objects.count(), 1)
+        self.assertFalse(Entity.objects.exists())
+
     def test_entity_created_with_cdata_property(self):
         """Entity property stored as CDATA is created"""
         xml = (

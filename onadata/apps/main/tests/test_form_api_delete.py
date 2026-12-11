@@ -73,7 +73,7 @@ class TestFormAPIDelete(TestBase):
         response = self.client.post(self.delete_url, params)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Instance.objects.filter(deleted_at=None).count(), count - 1)
-        instance = Instance.objects.get(id=instance.id)
+        instance = Instance.all_objects.get(id=instance.id)
         self.assertTrue(isinstance(instance.deleted_at, datetime))
         self.assertNotEqual(instance.deleted_at, None)
         query = '{"_id": %s}' % instance.id

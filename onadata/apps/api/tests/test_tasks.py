@@ -195,7 +195,7 @@ class DeleteXFormSubmissionsAsyncLaggingReplicaTestCase(TestBase):
         XForm.objects.filter(pk=self.xform.pk).update(num_of_submissions=3)
 
         with lagging_replica():
-            Instance.objects.filter(pk=restored.pk).update(deleted_at=None)
+            Instance.all_objects.filter(pk=restored.pk).update(deleted_at=None)
             XForm.objects.filter(pk=self.xform.pk).update(num_of_submissions=4)
             self.assertEqual(XForm.objects.get(pk=self.xform.pk).num_of_submissions, 3)
 

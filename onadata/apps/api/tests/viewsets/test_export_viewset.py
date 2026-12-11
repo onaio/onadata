@@ -143,8 +143,7 @@ class TestExportViewSet(TestBase):
         request = self.factory.get("/export", {"xform": self.xform.pk})
         force_authenticate(request, user=user_mosh)
         response = view(request)
-        self.assertEqual(response.data, [])
-        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(status.HTTP_404_NOT_FOUND, response.status_code)
 
     def test_export_public_project(self):
         """

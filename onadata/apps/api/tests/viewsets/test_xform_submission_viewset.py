@@ -2010,9 +2010,12 @@ class TestXFormSubmissionViewSet(TestAbstractViewSet, TransactionTestCase):
             f"http://testserver/{self.user.username}/submission",
         )
         self.assertEqual(Instance.objects.count(), 1)
-        self.assertEqual(Attachment.objects.count(), 2)
+        # The extra attachment is saved, then deleted as the XML doesn't name it
+        self.assertEqual(Attachment.all_objects.count(), 2)
         self.assertTrue(Attachment.objects.filter(name="1335783522563.jpg").exists())
-        self.assertTrue(Attachment.objects.filter(name="1335783522564.JPG").exists())
+        self.assertTrue(
+            Attachment.all_objects.filter(name="1335783522564.JPG").exists()
+        )
 
         # Simulate duplicate submission with multiple attachments with the same name
         # which occurred in  versions < v5.2.0
@@ -2051,8 +2054,10 @@ class TestXFormSubmissionViewSet(TestAbstractViewSet, TransactionTestCase):
             f"http://testserver/{self.user.username}/submission",
         )
         self.assertEqual(Instance.objects.count(), 1)
-        self.assertEqual(Attachment.objects.count(), 3)
-        self.assertEqual(Attachment.objects.filter(name="1335783522563.jpg").count(), 2)
+        self.assertEqual(Attachment.all_objects.count(), 3)
+        self.assertEqual(
+            Attachment.all_objects.filter(name="1335783522563.jpg").count(), 2
+        )
 
     def _post_enc_submission(
         self,

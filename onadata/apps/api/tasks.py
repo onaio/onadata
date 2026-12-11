@@ -160,11 +160,10 @@ def delete_inactive_submissions():
     submissions_lifespan = getattr(settings, "INACTIVE_SUBMISSIONS_LIFESPAN", None)
     if submissions_lifespan:
         time_threshold = timezone.now() - timedelta(days=submissions_lifespan)
-        # delete instance attachments
-        instances = Instance.objects.filter(
+        instance_qs = Instance.all_objects.filter(
             deleted_at__isnull=False, deleted_at__lte=time_threshold
         )
-        for instance in queryset_iterator(instances):
+        for instance in queryset_iterator(instance_qs):
             # delete submission
             instance.delete()
 
