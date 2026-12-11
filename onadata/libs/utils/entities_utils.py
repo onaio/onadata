@@ -70,8 +70,9 @@ def get_entity_json_from_instance(
 
     label = get_entity_label_from_node(entity_node)
 
-    # An update submission may omit the label, leaving it unchanged
-    if label is not None:
+    # An update submission may omit the label or leave it blank, leaving it
+    # unchanged
+    if label:
         entity_json["label"] = label
 
     return entity_json
@@ -90,6 +91,7 @@ def _create_entity_from_instance(
     entity_json = get_entity_json_from_instance(
         instance, registration_form, entity_node
     )
+    entity_json = {key: value for key, value in entity_json.items() if value != ""}
     entity_list = registration_form.entity_list
     entity = Entity.objects.create(
         entity_list=entity_list,
@@ -124,7 +126,13 @@ def _update_entity_from_instance(
     :return: updated Entity if uuid valid, else None
     """
     patch_data = get_entity_json_from_instance(instance, registration_form, entity_node)
-    entity.json = {**entity.json, **patch_data}
+    updated_json = {**entity.json, **patch_data}
+
+    for key, value in patch_data.items():
+        if value == "":
+            del updated_json[key]
+
+    entity.json = updated_json
     entity.save()
     entity.history.create(
         registration_form=registration_form,

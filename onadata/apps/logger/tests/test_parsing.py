@@ -396,6 +396,21 @@ class GetEntityLabelFromNodeTestCase(SimpleTestCase):
 
         self.assertEqual(get_entity_label_from_node(entity_node), "300cm purpleheart")
 
+    def test_label_with_only_comment_or_processing_instruction_blank(self):
+        """A label holding only a comment or processing instruction is blank"""
+        for label_xml in ("<label><!-- none --></label>", "<label><?pi none?></label>"):
+            with self.subTest(label_xml=label_xml):
+                xml = (
+                    "<data>"
+                    "<meta>"
+                    f'<entity dataset="trees" update="1" id="dbee4c32">{label_xml}</entity>'
+                    "</meta>"
+                    "</data>"
+                )
+                entity_node = get_meta_from_xml(xml, "entity")
+
+                self.assertEqual(get_entity_label_from_node(entity_node), "")
+
 
 class GetEntityGroupDataTestCase(SimpleTestCase):
     """Tests for get_entity_group_data"""
@@ -449,8 +464,8 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
             {"tree/tree_id": "2"},
         )
 
-    def test_empty_fields_omitted(self):
-        """A repeat instance's empty fields are omitted"""
+    def test_empty_fields_blank(self):
+        """A repeat instance's empty fields are returned blank"""
         xml = (
             "<data>"
             "<tree>"
@@ -472,7 +487,10 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
         entity_nodes = get_entity_nodes_from_xml(xml)
 
         # The first repeat instance is entirely empty
-        self.assertEqual(get_entity_group_data(entity_nodes[0]), {})
+        self.assertEqual(
+            get_entity_group_data(entity_nodes[0]),
+            {"tree/tree_id": "", "tree/year_planted": ""},
+        )
         self.assertEqual(
             get_entity_group_data(entity_nodes[1]),
             {"tree/tree_id": "2", "tree/year_planted": "2016"},
@@ -519,6 +537,24 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
         self.assertEqual(
             get_entity_group_data(entity_nodes[2]),
             {"tree/inspection/tree_id": "3"},
+        )
+
+    def test_field_with_only_comment_or_processing_instruction_blank(self):
+        """A field holding only a comment or processing instruction is blank"""
+        xml = (
+            "<data>"
+            "<species><!-- no value --></species>"
+            "<circumference><?pi no value?></circumference>"
+            "<meta>"
+            '<entity dataset="trees" create="1" id="a"><label>1</label></entity>'
+            "</meta>"
+            "</data>"
+        )
+        entity_node = get_meta_from_xml(xml, "entity")
+
+        self.assertEqual(
+            get_entity_group_data(entity_node),
+            {"species": "", "circumference": ""},
         )
 
     def test_cdata_value(self):

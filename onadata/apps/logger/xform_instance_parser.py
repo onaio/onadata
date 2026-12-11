@@ -525,7 +525,11 @@ def get_entity_label_from_node(entity_node):
             "label",
             "orx:label",
         ):
-            return child.firstChild.nodeValue if child.firstChild else None
+            return "".join(
+                node.nodeValue
+                for node in child.childNodes
+                if node.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
+            )
 
     return None
 
@@ -541,7 +545,7 @@ def get_entity_group_data(entity_node):
     from the parsed submission dictionary.
 
     :param entity_node: The submission's entity XML node
-    :return: A mapping of field xpath to its string value
+    :return: A mapping of field xpath to its string value, empty if blank
     """
     # entity -> meta -> group holding the entity
     group_node = entity_node.parentNode.parentNode
@@ -561,6 +565,11 @@ def get_entity_group_data(entity_node):
                 Node.CDATA_SECTION_NODE,
             ):
                 group_data[xpath_from_xml_node(child)] = child.childNodes[0].nodeValue
+            elif all(
+                node.nodeType in (Node.COMMENT_NODE, Node.PROCESSING_INSTRUCTION_NODE)
+                for node in child.childNodes
+            ):
+                group_data[xpath_from_xml_node(child)] = ""
             else:
                 collect(child)
 
