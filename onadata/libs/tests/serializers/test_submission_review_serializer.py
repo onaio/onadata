@@ -5,7 +5,9 @@ Submission Review Serializer Test Module
 from __future__ import unicode_literals
 
 from django.http import HttpRequest
-from rest_framework.exceptions import ValidationError
+from django.utils import timezone
+from multidb.pinning import this_thread_is_pinned, unpin_this_thread
+from rest_framework.exceptions import NotFound, ValidationError
 
 from onadata.apps.logger.models import Instance, Note, SubmissionReview
 from onadata.apps.main.tests.test_base import TestBase
@@ -112,6 +114,107 @@ class TestSubmissionReviewSerializer(TestBase):
         # Doesnt create a new note
         self.assertEqual(len(Note.objects.all()), 1)
         self.assertNotEqual(old_note_text, new_review.note_text)
+
+    def test_approving_review_rejected_after_load(self):
+        """Approving saves the approval even if the review changed after loading"""
+        data = self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+        submission_review.status = SubmissionReview.APPROVED
+        submission_review.save()
+        SubmissionReview.objects.filter(pk=submission_review.pk).update(
+            status=SubmissionReview.REJECTED
+        )
+        data["status"] = SubmissionReview.APPROVED
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review, data=data, context={"request": request}
+        )
+        self.assertTrue(serializer_instance.is_valid())
+
+        serializer_instance.save()
+
+        submission_review.refresh_from_db()
+        self.assertEqual(submission_review.status, SubmissionReview.APPROVED)
+
+    def test_comment_edit_returns_status_rejected_after_load(self):
+        """Editing only the comment returns the review's current status"""
+        self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+        SubmissionReview.objects.filter(pk=submission_review.pk).update(
+            status=SubmissionReview.REJECTED
+        )
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review,
+            data={"note": "Goodbye"},
+            partial=True,
+            context={"request": request},
+        )
+        self.assertTrue(serializer_instance.is_valid())
+
+        serializer_instance.save()
+
+        self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
+
+    def test_comment_edit_leaves_unpinned_thread_unpinned(self):
+        """Editing only the comment leaves later reads on the read replicas"""
+        self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review,
+            data={"note": "Goodbye"},
+            partial=True,
+            context={"request": request},
+        )
+        self.assertTrue(serializer_instance.is_valid())
+        unpin_this_thread()
+
+        serializer_instance.save()
+
+        self.assertFalse(this_thread_is_pinned())
+
+    def _edit_review_after(self, side_effect, data):
+        """Edits the review with data, running side_effect once it is loaded"""
+        self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review,
+            data=data,
+            partial=True,
+            context={"request": request},
+        )
+        self.assertTrue(serializer_instance.is_valid())
+        side_effect(SubmissionReview.objects.filter(pk=submission_review.pk))
+        with self.assertRaises(NotFound):
+            serializer_instance.save()
+        note = Note.objects.get(pk=submission_review.note_id)
+        self.assertEqual(note.note, "Hey there")
+
+    def test_comment_edit_of_review_soft_deleted_meanwhile_returns_not_found(self):
+        """Editing the comment of a review soft-deleted meanwhile returns 404"""
+        self._edit_review_after(
+            lambda review_qs: review_qs.update(deleted_at=timezone.now()),
+            {"note": "Looks good"},
+        )
+
+    def test_comment_edit_of_review_removed_meanwhile_returns_not_found(self):
+        """Editing the comment of a review removed meanwhile returns 404"""
+        self._edit_review_after(
+            lambda review_qs: review_qs.delete(), {"note": "Looks good"}
+        )
+
+    def test_status_edit_of_review_soft_deleted_meanwhile_returns_not_found(self):
+        """Changing the status of a review soft-deleted meanwhile returns 404"""
+        self._edit_review_after(
+            lambda review_qs: review_qs.update(deleted_at=timezone.now()),
+            {"note": "Missing evidence", "status": SubmissionReview.REJECTED},
+        )
 
     def test_approved_and_pending_status_allows_blank_in_note(self):
         self._publish_transportation_form()

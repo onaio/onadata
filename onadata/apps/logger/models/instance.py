@@ -883,14 +883,20 @@ class Instance(models.Model, InstanceBaseClass):
     def save(self, *args, **kwargs):
         force = kwargs.get("force")
         self.date_modified = now()
-        self.version = self.get_dict().get(VERSION, self.xform.version)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+            kwargs["update_fields"] = update_fields
+        if update_fields is None or "version" in update_fields:
+            self.version = self.get_dict().get(VERSION, self.xform.version)
 
         if force:
             del kwargs["force"]
 
         self._check_is_merged_dataset()
         self._check_active(force)
-        self._set_geom()
+        if update_fields is None or "geom" in update_fields:
+            self._set_geom()
         self._set_survey_type()
         self._set_uuid()
         self._set_encryption_status()
@@ -1106,6 +1112,11 @@ pre_save.connect(
 
 def create_or_update_entity(sender, instance, created=False, **kwargs):
     """Create or update an Entity after Instance saved"""
+    update_fields = kwargs.get("update_fields")
+
+    if update_fields is not None and "xml" not in update_fields:
+        return
+
     # Avoid cyclic dependency errors
     meta_data = importlib.import_module("onadata.apps.main.models.meta_data")
     entities_utils = importlib.import_module("onadata.libs.utils.entities_utils")
@@ -1125,7 +1136,9 @@ def create_or_update_entity(sender, instance, created=False, **kwargs):
     else:
         if not created:
             is_review_approved = SubmissionReview.objects.filter(
-                instance_id=instance.id, status=SubmissionReview.APPROVED
+                instance_id=instance.id,
+                status=SubmissionReview.APPROVED,
+                deleted_at__isnull=True,
             ).exists()
             should_create_or_update = is_review_approved
 

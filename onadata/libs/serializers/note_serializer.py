@@ -56,7 +56,7 @@ class NoteSerializer(serializers.ModelSerializer):
             assign_perm("view_note", request.user, obj)
 
         # should update instance json
-        obj.instance.save()
+        obj.instance.save(update_fields=["date_modified"])
 
         return obj
 

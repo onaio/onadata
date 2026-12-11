@@ -10,6 +10,8 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 
+from multidb.pinning import use_master
+
 from onadata.apps.logger.models import (
     Entity,
     EntityHistory,
@@ -147,6 +149,7 @@ def soft_delete_entities_bulk(entity_qs: QuerySet[Entity], deleted_by=None) -> N
         entity.soft_delete(deleted_by)
 
 
+@use_master
 @transaction.atomic()
 def create_or_update_entity_from_instance(instance: Instance) -> None:
     """Create or Update Entity from Instance
@@ -156,12 +159,32 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     registration_form_qs = RegistrationForm.objects.filter(
         xform=instance.xform, is_active=True
     )
+
+    if not registration_form_qs.exists():
+        return
+
+    # Concurrent saves of the same Instance must not both apply its update,
+    # and the caller's copy may be older than the stored row
+    try:
+        instance = Instance.objects.select_for_update().get(pk=instance.pk)
+    except Instance.DoesNotExist:
+        return
+
+    if instance.deleted_at is not None:
+        return
+
     entity_nodes = get_entity_nodes_from_xml(instance.xml)
 
-    if not registration_form_qs.exists() or not entity_nodes:
+    if not entity_nodes:
         return
 
     mutation_success_checks = ["1", "true"]
+
+    applied_entity_ids = set(
+        EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
+            "entity_id", flat=True
+        )
+    )
 
     # A repeat can create multiple Entities in the same EntityList
     for entity_node in entity_nodes:
@@ -187,8 +210,10 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
                 _create_entity_from_instance(instance, registration_form, entity_node)
 
         else:
+            # Re-saving an unchanged submission must not overwrite later updates
             if (
                 entity.deleted_at is None
+                and entity.pk not in applied_entity_ids
                 and entity_node.getAttribute("update") in mutation_success_checks
             ):
                 # Update Entity

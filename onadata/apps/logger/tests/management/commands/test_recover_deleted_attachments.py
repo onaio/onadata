@@ -2,6 +2,7 @@
 Module containing the tests for the recover_deleted_attachments
 management command
 """
+
 from io import BytesIO, StringIO
 from datetime import datetime
 
@@ -210,3 +211,54 @@ class TestRecoverDeletedAttachments(TestBase):
             ),
             ["1300221157303.jpg"],
         )
+
+    def test_recovering_entity_update_submission(self):
+        """Recovering an attachment does not re-apply the submission's Entity update"""
+        md = """
+        | survey  |                                |               |                |                  |
+        |         | type                           | name          | label          | save_to          |
+        |         | select_one_from_file trees.csv | tree          | Tree           |                  |
+        |         | integer                        | circumference | Circumference  | circumference_cm |
+        |         | image                          | image         | Image          |                  |
+        | settings|                                |               |                |                  |
+        |         | form_title                     | form_id       | version        |                  |
+        |         | Trees update                   | trees_update  | 2024050801     |                  |
+        | entities| list_name                      | entity_id     |                |                  |
+        |         | trees                          | ${tree}       |                |                  |
+        """  # pylint: disable=invalid-name
+        self._create_user_and_login()
+        xform = self._publish_markdown(md, self.user, id_string="trees_update")
+        xml_string = (
+            '<data id="trees_update" version="2024050801">'
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            "<circumference>30</circumference>"
+            "<image>1300221157303.jpg</image>"
+            "<meta>"
+            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+            ' update="1" baseVersion=""/>'
+            "</meta>"
+            "</data>"
+        )
+        image_media = django_file(
+            path=(
+                f"{settings.PROJECT_ROOT}/apps/logger/tests/Health"
+                "_2011_03_13.xml_2011-03-15_20-30-28/1300221157303.jpg"
+            ),
+            field_name="image",
+            content_type="image/jpeg",
+        )
+        instance = create_instance(
+            self.user.username,
+            BytesIO(xml_string.encode("utf-8")),
+            media_files=[image_media],
+        )
+        self._simulate_existing_entity()
+        instance.attachments.update(deleted_at=timezone.now())
+
+        recover_deleted_attachments(form_id=xform.id)
+
+        self.assertFalse(instance.attachments.filter(deleted_at__isnull=False).exists())
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertEqual(self.entity.history.count(), 0)
