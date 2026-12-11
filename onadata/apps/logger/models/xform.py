@@ -1492,6 +1492,7 @@ class XForm(XFormMixin, BaseModel):
         ):
             merged_dataset.restore()
         # Restore associated Form Media Files
+        # pylint: disable=not-callable
         for metadata in self.metadata_set(manager="all_objects").filter(
             deleted_at__isnull=False
         ):
