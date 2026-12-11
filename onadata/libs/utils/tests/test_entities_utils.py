@@ -22,6 +22,7 @@ from onadata.apps.logger.models import (
     XFormVersion,
 )
 from onadata.apps.logger.models.instance import create_or_update_entity
+from onadata.apps.logger.xform_instance_parser import get_entity_nodes_from_xml
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.apps.viewer.models.data_dictionary import DataDictionary
 from onadata.libs.exceptions import CSVImportError
@@ -398,6 +399,76 @@ class CreateUpdateEntityTestCase(TestBase):
         entity.refresh_from_db()
         self.assertEqual(entity.json["year_planted"], "2020")
         self.assertEqual(entity.history.count(), history_count)
+
+    def test_edit_parses_shared_earlier_version_once(self):
+        """An edit reads an earlier version shared by repeat rows only once"""
+        md = """
+        | survey   |
+        |          | type         | name         | label        | save_to      |
+        |          | begin_repeat | tree         | Tree         |              |
+        |          | barcode      | tree_id      | Tree ID      |              |
+        |          | text         | year_planted | Year planted | year_planted |
+        |          | end_repeat   |              |              |              |
+        | settings |              |              |              |              |
+        |          | form_title   | form_id      | version      |              |
+        |          | Trees        | trees        | 202607241130 |              |
+        | entities |              |              |              |              |
+        |          | list_name    | label        |              |              |
+        |          | trees_repeat | ${tree_id}   |              |              |
+        """
+        xform = self._publish_markdown(md, self.user)
+        entity_list = EntityList.objects.get(name="trees_repeat")
+        entity_uuids = [
+            "e02dc9a9-0451-419d-934d-6d5621e4c5d6",
+            "5c4ff4d2-6c2b-4f3e-9b1f-2a3c7e9d0f11",
+            "8f0e6a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b",
+        ]
+        for entity_uuid in entity_uuids:
+            Entity.objects.create(
+                entity_list=entity_list,
+                json={"year_planted": "2014", "label": "1"},
+                uuid=entity_uuid,
+            )
+
+        def get_xml(tree_id):
+            rows = "".join(
+                "<tree>"
+                f"<tree_id>{tree_id}</tree_id>"
+                "<year_planted>2015</year_planted>"
+                "<meta>"
+                f'<entity dataset="trees_repeat" update="1" id="{entity_uuid}"'
+                ' baseVersion="1"/>'
+                "</meta>"
+                "</tree>"
+                for entity_uuid in entity_uuids
+            )
+
+            return (
+                '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+                '"http://openrosa.org/xforms" id="trees" version="202607241130">'
+                "<formhub><uuid>080c4868778a4c9fa20e71f6dc3ef285</uuid></formhub>"
+                f"{rows}"
+                "<meta>"
+                "<instanceID>uuid:86d21baf-75a2-4907-be8d-84dbacae2ebd</instanceID>"
+                "</meta>"
+                "</data>"
+            )
+
+        earlier_xml = get_xml("1")
+        instance = Instance.objects.create(xml=earlier_xml, user=self.user, xform=xform)
+        create_or_update_entity_from_instance(instance)
+        instance.xml = get_xml("2")
+        instance.save()
+
+        with patch(
+            "onadata.libs.utils.entities_utils.get_entity_nodes_from_xml",
+            wraps=get_entity_nodes_from_xml,
+        ) as mock_get_entity_nodes:
+            create_or_update_entity_from_instance(instance)
+
+        self.assertEqual(
+            mock_get_entity_nodes.call_args_list.count(call(earlier_xml)), 1
+        )
 
     def test_edit_restoring_disabled_update_applies_it(self):
         """Restoring an update an earlier edit turned off applies its values"""
