@@ -1588,7 +1588,11 @@ class XForm(XFormMixin, BaseModel):
         last_submission_time = None
         try:
             # we also consider deleted instances in this case
-            last_submission_time = self.instances.latest("date_modified").date_modified
+            last_submission_time = (
+                self.instances(manager="all_objects")
+                .latest("date_modified")
+                .date_modified
+            )
         except ObjectDoesNotExist:
             pass
 
