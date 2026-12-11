@@ -1,16 +1,19 @@
 import csv
 import importlib
+import json
 import logging
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Iterator, TextIO
+from uuid import UUID
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import OuterRef, QuerySet, Subquery
 from django.utils.translation import gettext as _
 
 from multidb.pinning import use_master
+from pyxform.builder import SurveyElementBuilder
 
 from onadata.apps.logger.models import (
     Entity,
@@ -18,12 +21,15 @@ from onadata.apps.logger.models import (
     EntityList,
     Instance,
     RegistrationForm,
+    XForm,
+    XFormVersion,
 )
 from onadata.apps.logger.xform_instance_parser import (
     get_entity_group_data,
     get_entity_label_from_node,
     get_entity_nodes_from_xml,
 )
+from onadata.libs.data.query import get_numeric_fields
 from onadata.libs.exceptions import CSVImportError
 from onadata.libs.utils.cache_tools import (
     ELIST_FAILOVER_REPORT_SENT,
@@ -32,6 +38,7 @@ from onadata.libs.utils.cache_tools import (
     ELIST_NUM_ENTITIES_IDS,
     ELIST_NUM_ENTITIES_LOCK,
 )
+from onadata.libs.utils.common_tools import get_abbreviated_xpath
 from onadata.libs.utils.model_tools import (
     adjust_counter,
     commit_cached_counters,
@@ -41,8 +48,33 @@ from onadata.libs.utils.model_tools import (
 logger = logging.getLogger(__name__)
 
 
+def _get_numeric_fields(xform: XForm, version: str | None) -> list[str]:
+    """Return the xpaths of the numeric fields in a version of a form
+
+    :param xform: The form
+    :param version: The form version, defaults to the current version
+    :return: Numeric field xpaths
+    """
+    if not version or version == xform.version:
+        return get_numeric_fields(xform)
+
+    xform_version = XFormVersion.objects.get(version=version, xform=xform)
+    survey = SurveyElementBuilder().create_survey_element_from_dict(
+        json.loads(xform_version.json)
+    )
+
+    return [
+        get_abbreviated_xpath(element.get_xpath())
+        for element in survey.iter_descendants()
+        if getattr(element, "type", None) in ("decimal", "integer")
+    ]
+
+
 def get_entity_json_from_instance(
-    instance: Instance, registration_form: RegistrationForm, entity_node
+    instance: Instance,
+    registration_form: RegistrationForm,
+    entity_node,
+    version: str | None = None,
 ) -> dict:
     """Parses Instance data and returns Entity json for a single entity node
 
@@ -53,15 +85,21 @@ def get_entity_json_from_instance(
     :param instance: Instance to create Entity from
     :param registration_form: RegistrationForm to create Entity from
     :param entity_node: The submission's entity XML node
+    :param version: Form version the entity node's XML was submitted with,
+        defaults to the submission's version
     :return: Entity properties
     """
+    version = version or instance.version
     # Getting a mapping of save_to field to the field xpath
-    mapped_properties = registration_form.get_save_to(instance.version)
+    mapped_properties = registration_form.get_save_to(version)
     # Field xpaths with an alias defined mapped to the alias
     field_alias = {field: alias for alias, field in mapped_properties.items()}
     # Field values are read from the submission XML and numeric fields
     # converted to match the parsed submission dictionary
-    group_data = instance.numeric_converter(get_entity_group_data(entity_node))
+    group_data = instance.numeric_converter(
+        get_entity_group_data(entity_node),
+        _get_numeric_fields(registration_form.xform, version),
+    )
     entity_json: dict[str, Any] = {}
 
     for field_xpath, field_data in group_data.items():
@@ -109,21 +147,158 @@ def _create_entity_from_instance(
     return entity
 
 
+def _parse_entity_uuid(value: str) -> UUID | None:
+    """Return the UUID an entity node's id holds, None if invalid"""
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _is_mutation(entity_node, mutation: str) -> bool:
+    """Return True if an entity node requests a create or update"""
+    return entity_node.getAttribute(mutation) in ("1", "true")
+
+
+def _get_entity_patch(
+    instance: Instance,
+    registration_form: RegistrationForm,
+    entity_nodes: list,
+    version: str | None = None,
+) -> dict:
+    """Return the Entity json of entity nodes updating the same Entity
+
+    Repeat rows can update the same Entity, so their values are merged in
+    document order.
+
+    :param instance: The submission
+    :param registration_form: RegistrationForm updating the Entity
+    :param entity_nodes: The entity XML nodes updating the Entity
+    :param version: Form version the entity nodes' XML was submitted with
+    :return: Entity json
+    """
+    patch_data: dict[str, Any] = {}
+
+    for entity_node in entity_nodes:
+        patch_data.update(
+            get_entity_json_from_instance(
+                instance, registration_form, entity_node, version
+            )
+        )
+
+    return patch_data
+
+
+def _index_update_nodes(xml: str) -> dict[tuple[str, UUID], list]:
+    """Return a submission's update entity nodes keyed by dataset and Entity UUID
+
+    :param xml: The submission XML
+    :return: Entity XML nodes in document order, keyed by dataset and Entity UUID
+    """
+    update_node_index: dict[tuple[str, UUID], list] = {}
+
+    for entity_node in get_entity_nodes_from_xml(xml):
+        entity_uuid = _parse_entity_uuid(entity_node.getAttribute("id"))
+
+        if entity_uuid is not None and _is_mutation(entity_node, "update"):
+            update_node_index.setdefault(
+                (entity_node.getAttribute("dataset"), entity_uuid), []
+            ).append(entity_node)
+
+    return update_node_index
+
+
+def _get_applied_update_nodes(
+    applied_history: EntityHistory,
+    dataset: str,
+    entity_uuid: UUID,
+    update_node_indexes: dict[str, dict],
+) -> list:
+    """Return the entity nodes of an earlier applied version that update an Entity
+
+    :param applied_history: The Entity history of the applied submission
+    :param dataset: The name of the Entity's EntityList
+    :param entity_uuid: The Entity's UUID
+    :param update_node_indexes: Indexed update nodes keyed by submission XML,
+        so repeat rows sharing an earlier version parse it once
+    :return: The applied entity XML nodes updating the Entity
+    """
+    if not applied_history.xml:
+        return []
+
+    if applied_history.xml not in update_node_indexes:
+        update_node_indexes[applied_history.xml] = _index_update_nodes(
+            applied_history.xml
+        )
+
+    return update_node_indexes[applied_history.xml].get((dataset, entity_uuid), [])
+
+
+def _get_applied_entity_json(
+    instance: Instance,
+    registration_form: RegistrationForm,
+    entity: Entity,
+    update_node_indexes: dict[str, dict],
+) -> dict | None:
+    """Return the Entity json from the earlier applied version of a submission
+
+    :param instance: The submission
+    :param registration_form: RegistrationForm updating the Entity
+    :param entity: The Entity being updated
+    :param update_node_indexes: Indexed update nodes keyed by submission XML
+    :return: Entity json from the applied entity nodes, empty if none match,
+        None if the submission has not updated the Entity before
+    """
+    applied_history = entity.history.filter(instance=instance).order_by("-pk").first()
+
+    if applied_history is None:
+        return None
+
+    applied_nodes = _get_applied_update_nodes(
+        applied_history,
+        registration_form.entity_list.name,
+        entity.uuid,
+        update_node_indexes,
+    )
+
+    return _get_entity_patch(
+        instance, registration_form, applied_nodes, applied_history.form_version
+    )
+
+
 def _update_entity_from_instance(
     entity: Entity,
     instance: Instance,
     registration_form: RegistrationForm,
-    entity_node,
+    entity_nodes: list,
+    applied_data: dict | None = None,
 ) -> Entity:
     """Updates Entity
 
     :param entity: Entity to be updated
     :param instance: Submission that updates an Entity
     :param registration_form: RegistrationForm updating the Entity
-    :param entity_node: The submission's entity XML node
-    :return: updated Entity if uuid valid, else None
+    :param entity_nodes: The submission's entity XML nodes updating the Entity
+    :param applied_data: Entity json from the submission's earlier applied
+        version, None if the submission has not updated the Entity before
+    :return: updated Entity
     """
-    patch_data = get_entity_json_from_instance(instance, registration_form, entity_node)
+    patch_data = _get_entity_patch(instance, registration_form, entity_nodes)
+
+    # An edited submission changes only the values its edit changed, so it
+    # does not overwrite newer updates from other sources
+    if applied_data is not None:
+        if patch_data == applied_data:
+            return entity
+
+        # An edit that only clears answers is still recorded, so a later edit
+        # is compared with the cleared answers
+        patch_data = {
+            key: value
+            for key, value in patch_data.items()
+            if applied_data.get(key) != value
+        }
+
     entity.json = {**entity.json, **patch_data}
     entity.save()
     entity.history.create(
@@ -137,6 +312,97 @@ def _update_entity_from_instance(
     )
 
     return entity
+
+
+def _latest_history_pk(instance: Instance) -> Subquery:
+    """Return the pk of each Entity's latest history from a submission"""
+    return Subquery(
+        EntityHistory.objects.filter(instance=instance, entity_id=OuterRef("entity_id"))
+        .order_by("-pk")
+        .values("pk")[:1]
+    )
+
+
+def _group_entity_nodes(
+    instance: Instance, registration_form_qs: QuerySet[RegistrationForm]
+) -> dict[tuple[RegistrationForm, UUID], list]:
+    """Group a submission's entity nodes by the Entity they target
+
+    A repeat can create multiple Entities or update the same Entity more than
+    once.
+
+    :param instance: The submission
+    :param registration_form_qs: The form's active RegistrationForms
+    :return: Entity XML nodes in document order, keyed by RegistrationForm
+        and Entity UUID
+    """
+    entity_node_groups: dict[tuple[RegistrationForm, UUID], list] = {}
+
+    for entity_node in get_entity_nodes_from_xml(instance.xml):
+        entity_id = entity_node.getAttribute("id")
+
+        if not entity_id:
+            continue
+
+        registration_form = registration_form_qs.filter(
+            entity_list__name=entity_node.getAttribute("dataset")
+        ).first()
+
+        if registration_form is None:
+            continue
+
+        # An invalid id raises ValidationError, rolling back the submission's
+        # other Entity mutations
+        entity_uuid = Entity._meta.get_field("uuid").to_python(entity_id)
+
+        entity_node_groups.setdefault((registration_form, entity_uuid), []).append(
+            entity_node
+        )
+
+    return entity_node_groups
+
+
+def _record_dropped_updates(
+    instance: Instance,
+    updated_entity_ids: set[int],
+    update_node_indexes: dict[str, dict],
+) -> None:
+    """Record an edit that no longer updates Entities the submission updated
+
+    The Entities are left unchanged, so restoring the update in a later edit
+    applies it.
+
+    :param instance: The edited submission
+    :param updated_entity_ids: Ids of the Entities the edit updates
+    :param update_node_indexes: Indexed update nodes keyed by submission XML
+    """
+    dropped_history_qs = (
+        EntityHistory.objects.filter(
+            instance=instance,
+            pk=_latest_history_pk(instance),
+            entity__deleted_at__isnull=True,
+        )
+        .exclude(xml=instance.xml)
+        .exclude(entity_id__in=updated_entity_ids)
+        .select_related("entity__entity_list", "registration_form")
+    )
+
+    for history in dropped_history_qs:
+        if _get_applied_update_nodes(
+            history,
+            history.entity.entity_list.name,
+            history.entity.uuid,
+            update_node_indexes,
+        ):
+            history.entity.history.create(
+                registration_form=history.registration_form,
+                xml=instance.xml,
+                instance=instance,
+                form_version=instance.version,
+                json=history.entity.json,
+                created_by=instance.user,
+                mutation_type=EntityHistory.MutationType.UPDATE,
+            )
 
 
 def soft_delete_entities_bulk(entity_qs: QuerySet[Entity], deleted_by=None) -> None:
@@ -173,53 +439,70 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     if instance.deleted_at is not None:
         return
 
-    entity_nodes = get_entity_nodes_from_xml(instance.xml)
-
-    if not entity_nodes:
-        return
-
-    mutation_success_checks = ["1", "true"]
-
+    # An edit can restore an earlier version's XML, so only each Entity's
+    # latest update from this submission counts as already applied
     applied_entity_ids = set(
-        EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
-            "entity_id", flat=True
-        )
+        EntityHistory.objects.filter(
+            instance=instance, xml=instance.xml, pk=_latest_history_pk(instance)
+        ).values_list("entity_id", flat=True)
     )
+    updated_entity_ids = set()
+    update_node_indexes: dict[str, dict] = {}
+    entity_node_groups = _group_entity_nodes(instance, registration_form_qs)
 
-    # A repeat can create multiple Entities in the same EntityList
-    for entity_node in entity_nodes:
-        entity_uuid = entity_node.getAttribute("id")
-
-        if not entity_uuid:
-            continue
-
-        registration_form = registration_form_qs.filter(
-            entity_list__name=entity_node.getAttribute("dataset")
-        ).first()
-
-        if registration_form is None:
-            continue
+    for (registration_form, entity_uuid), group_nodes in entity_node_groups.items():
+        created = False
 
         try:
             entity = Entity.objects.get(
                 uuid=entity_uuid, entity_list=registration_form.entity_list
             )
         except Entity.DoesNotExist:
-            if entity_node.getAttribute("create") in mutation_success_checks:
-                # Create Entity
-                _create_entity_from_instance(instance, registration_form, entity_node)
+            create_index = next(
+                (
+                    index
+                    for index, entity_node in enumerate(group_nodes)
+                    if _is_mutation(entity_node, "create")
+                ),
+                None,
+            )
 
-        else:
-            # Re-saving an unchanged submission must not overwrite later updates
-            if (
-                entity.deleted_at is None
-                and entity.pk not in applied_entity_ids
-                and entity_node.getAttribute("update") in mutation_success_checks
-            ):
-                # Update Entity
-                _update_entity_from_instance(
-                    entity, instance, registration_form, entity_node
+            if create_index is None:
+                continue
+
+            entity = _create_entity_from_instance(
+                instance, registration_form, group_nodes[create_index]
+            )
+            group_nodes = group_nodes[create_index + 1 :]
+            created = True
+
+        update_nodes = [
+            entity_node
+            for entity_node in group_nodes
+            if _is_mutation(entity_node, "update")
+        ]
+
+        if update_nodes:
+            updated_entity_ids.add(entity.pk)
+
+        # Re-saving an unchanged submission must not overwrite later updates
+        if (
+            update_nodes
+            and entity.deleted_at is None
+            and entity.pk not in applied_entity_ids
+        ):
+            applied_data = (
+                None
+                if created
+                else _get_applied_entity_json(
+                    instance, registration_form, entity, update_node_indexes
                 )
+            )
+            _update_entity_from_instance(
+                entity, instance, registration_form, update_nodes, applied_data
+            )
+
+    _record_dropped_updates(instance, updated_entity_ids, update_node_indexes)
 
 
 def adjust_elist_num_entities(entity_list: EntityList, delta: int) -> None:

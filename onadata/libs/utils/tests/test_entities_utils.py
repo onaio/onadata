@@ -1,5 +1,6 @@
 """Tests for module onadata.libs.utils.entity_utils"""
 
+import json
 from datetime import datetime, timedelta
 from datetime import timezone as dtz
 from io import StringIO
@@ -18,9 +19,12 @@ from onadata.apps.logger.models import (
     Instance,
     Project,
     RegistrationForm,
+    XFormVersion,
 )
 from onadata.apps.logger.models.instance import create_or_update_entity
+from onadata.apps.logger.xform_instance_parser import get_entity_nodes_from_xml
 from onadata.apps.main.tests.test_base import TestBase
+from onadata.apps.viewer.models.data_dictionary import DataDictionary
 from onadata.libs.exceptions import CSVImportError
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
@@ -247,6 +251,346 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertIsNotNone(entity.deleted_at)
         self.assertDictEqual(entity.json, entity_json)
         self.assertEqual(entity.history.count(), 0)
+
+    def _get_tree_update_xml(
+        self,
+        circumference,
+        today,
+        notes="none",
+        entity_id="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        version="2024050801",
+        circumference_name="circumference",
+    ):
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+            f'"http://openrosa.org/xforms" id="trees_update" version="{version}">'
+            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
+            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
+            f"<{circumference_name}>{circumference}</{circumference_name}>"
+            f"<today>{today}</today>"
+            f"<notes>{notes}</notes>"
+            "<meta>"
+            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
+            f'<entity dataset="trees" id="{entity_id}" update="1" baseVersion=""/>'
+            "</meta>"
+            "</data>"
+        )
+
+    def _create_updated_tree_entity(self):
+        """Create an Entity, update it from a submission, then update it again"""
+        entity_list = EntityList.objects.get(name="trees", project=self.project)
+        entity = Entity.objects.create(
+            entity_list=entity_list,
+            json={
+                "species": "purpleheart",
+                "circumference_cm": 300,
+                "label": "300cm purpleheart",
+            },
+            uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        )
+        update_xform = self._publish_entity_update_form(self.user)
+        update_instance = Instance.objects.create(
+            xml=self._get_tree_update_xml(30, "2024-05-28"),
+            user=self.user,
+            xform=update_xform,
+        )
+        create_or_update_entity_from_instance(update_instance)
+        # A later update from another source
+        entity.refresh_from_db()
+        entity.json = {**entity.json, "circumference_cm": 40}
+        entity.save()
+
+        return entity, update_instance
+
+    def test_edit_applies_only_changed_answers(self):
+        """Editing a submission applies only the answers the edit changed"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(30, "2024-06-01")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        expected_json = {
+            "species": "purpleheart",
+            "circumference_cm": 40,
+            "latest_visit": "2024-06-01",
+            "label": "300cm purpleheart",
+        }
+        self.assertDictEqual(entity.json, expected_json)
+        self.assertEqual(entity.history.count(), 2)
+        self.assertDictEqual(entity.history.order_by("-pk").first().json, expected_json)
+
+    def test_edit_of_unmapped_answer_leaves_entity_unchanged(self):
+        """Editing only answers not saved to the Entity leaves it unchanged"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28", "pruned")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self.assertEqual(entity.history.count(), 1)
+
+    def test_edit_with_repeat_rows_updating_same_entity(self):
+        """An edit applies only changes when repeat rows update the same Entity"""
+        md = """
+        | survey   |
+        |          | type         | name         | label        | save_to      |
+        |          | begin_repeat | tree         | Tree         |              |
+        |          | barcode      | tree_id      | Tree ID      |              |
+        |          | text         | year_planted | Year planted | year_planted |
+        |          | end_repeat   |              |              |              |
+        | settings |              |              |              |              |
+        |          | form_title   | form_id      | version      |              |
+        |          | Trees        | trees        | 202607241130 |              |
+        | entities |              |              |              |              |
+        |          | list_name    | label        |              |              |
+        |          | trees_repeat | ${tree_id}   |              |              |
+        """
+        xform = self._publish_markdown(md, self.user)
+        entity = Entity.objects.create(
+            entity_list=EntityList.objects.get(name="trees_repeat"),
+            json={"year_planted": "2014", "label": "1"},
+            uuid="e02dc9a9-0451-419d-934d-6d5621e4c5d6",
+        )
+
+        def get_xml(tree_id):
+            rows = "".join(
+                "<tree>"
+                f"<tree_id>{tree_id}</tree_id>"
+                f"<year_planted>{year_planted}</year_planted>"
+                "<meta>"
+                '<entity dataset="trees_repeat" update="1" '
+                'id="e02dc9a9-0451-419d-934d-6d5621e4c5d6" baseVersion="1"/>'
+                "</meta>"
+                "</tree>"
+                for year_planted in ("2015", "2016")
+            )
+
+            return (
+                '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+                '"http://openrosa.org/xforms" id="trees" version="202607241130">'
+                "<formhub><uuid>080c4868778a4c9fa20e71f6dc3ef285</uuid></formhub>"
+                f"{rows}"
+                "<meta>"
+                "<instanceID>uuid:86d21baf-75a2-4907-be8d-84dbacae2ebd</instanceID>"
+                "</meta>"
+                "</data>"
+            )
+
+        instance = Instance.objects.create(
+            xml=get_xml("1"), user=self.user, xform=xform
+        )
+        create_or_update_entity_from_instance(instance)
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["year_planted"], "2016")
+        # A later update from another source
+        entity.json = {**entity.json, "year_planted": "2020"}
+        entity.save()
+        history_count = entity.history.count()
+        instance.xml = get_xml("2")
+        instance.save()
+
+        create_or_update_entity_from_instance(instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["year_planted"], "2020")
+        self.assertEqual(entity.history.count(), history_count)
+
+    def test_edit_parses_shared_earlier_version_once(self):
+        """An edit reads an earlier version shared by repeat rows only once"""
+        md = """
+        | survey   |
+        |          | type         | name         | label        | save_to      |
+        |          | begin_repeat | tree         | Tree         |              |
+        |          | barcode      | tree_id      | Tree ID      |              |
+        |          | text         | year_planted | Year planted | year_planted |
+        |          | end_repeat   |              |              |              |
+        | settings |              |              |              |              |
+        |          | form_title   | form_id      | version      |              |
+        |          | Trees        | trees        | 202607241130 |              |
+        | entities |              |              |              |              |
+        |          | list_name    | label        |              |              |
+        |          | trees_repeat | ${tree_id}   |              |              |
+        """
+        xform = self._publish_markdown(md, self.user)
+        entity_list = EntityList.objects.get(name="trees_repeat")
+        entity_uuids = [
+            "e02dc9a9-0451-419d-934d-6d5621e4c5d6",
+            "5c4ff4d2-6c2b-4f3e-9b1f-2a3c7e9d0f11",
+            "8f0e6a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b",
+        ]
+        for entity_uuid in entity_uuids:
+            Entity.objects.create(
+                entity_list=entity_list,
+                json={"year_planted": "2014", "label": "1"},
+                uuid=entity_uuid,
+            )
+
+        def get_xml(tree_id):
+            rows = "".join(
+                "<tree>"
+                f"<tree_id>{tree_id}</tree_id>"
+                "<year_planted>2015</year_planted>"
+                "<meta>"
+                f'<entity dataset="trees_repeat" update="1" id="{entity_uuid}"'
+                ' baseVersion="1"/>'
+                "</meta>"
+                "</tree>"
+                for entity_uuid in entity_uuids
+            )
+
+            return (
+                '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
+                '"http://openrosa.org/xforms" id="trees" version="202607241130">'
+                "<formhub><uuid>080c4868778a4c9fa20e71f6dc3ef285</uuid></formhub>"
+                f"{rows}"
+                "<meta>"
+                "<instanceID>uuid:86d21baf-75a2-4907-be8d-84dbacae2ebd</instanceID>"
+                "</meta>"
+                "</data>"
+            )
+
+        earlier_xml = get_xml("1")
+        instance = Instance.objects.create(xml=earlier_xml, user=self.user, xform=xform)
+        create_or_update_entity_from_instance(instance)
+        instance.xml = get_xml("2")
+        instance.save()
+
+        with patch(
+            "onadata.libs.utils.entities_utils.get_entity_nodes_from_xml",
+            wraps=get_entity_nodes_from_xml,
+        ) as mock_get_entity_nodes:
+            create_or_update_entity_from_instance(instance)
+
+        self.assertEqual(
+            mock_get_entity_nodes.call_args_list.count(call(earlier_xml)), 1
+        )
+
+    def test_edit_restoring_disabled_update_applies_it(self):
+        """Restoring an update an earlier edit turned off applies its values"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28").replace(
+            'update="1"', 'update="0"'
+        )
+        update_instance.save()
+        create_or_update_entity_from_instance(update_instance)
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
+    def test_edit_reentering_cleared_answer_applies_it(self):
+        """Re-entering a cleared answer in a later edit applies the answer"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml("", "2024-05-28")
+        update_instance.save()
+        create_or_update_entity_from_instance(update_instance)
+        entity.refresh_from_db()
+        # Clearing the answer leaves the property unchanged
+        self.assertEqual(entity.json["circumference_cm"], 40)
+
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28")
+        update_instance.save()
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
+    def test_edit_after_question_renamed(self):
+        """An edit made after a question is renamed applies only changed values"""
+        entity, update_instance = self._create_updated_tree_entity()
+        # A new form version renames the question saved to circumference_cm
+        md = """
+        | survey  |
+        |         | type                           | name         | label                    | save_to          |
+        |         | select_one_from_file trees.csv | tree         | Select the tree          |                  |
+        |         | integer                        | circ         | Tree circumference in cm | circumference_cm |
+        |         | date                           | today        | Today's date             | latest_visit     |
+        | settings|                                |              |                          |                  |
+        |         | form_title                     | form_id      | version                  |                  |
+        |         | Trees update                   | trees_update | 2024050802               |                  |
+        | entities| list_name                      | entity_id    |                          |                  |
+        |         | trees                          | ${tree}      |                          |                  |
+        """
+        survey, workbook_json = self.md_to_pyxform_survey_and_json(
+            md, kwargs={"name": "data", "id_string": "trees_update"}
+        )
+        data_dict = DataDictionary.objects.get(pk=update_instance.xform.pk)
+        data_dict.xml = survey.to_xml()
+        data_dict.json = workbook_json
+        data_dict.version = survey.get("version")
+        data_dict.save()
+        XFormVersion.objects.create(
+            xform=data_dict,
+            version="2024050802",
+            xml=data_dict.xml,
+            json=json.dumps(workbook_json),
+        )
+        update_instance = Instance.objects.get(pk=update_instance.pk)
+        update_instance.xml = self._get_tree_update_xml(
+            30,
+            "2024-05-28",
+            "pruned",
+            version="2024050802",
+            circumference_name="circ",
+        )
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self.assertEqual(entity.history.count(), 1)
+
+    def test_invalid_id_for_unregistered_dataset_ignored(self):
+        """An invalid id in a dataset the form doesn't register is ignored"""
+        entity_list = EntityList.objects.get(name="trees", project=self.project)
+        entity = Entity.objects.create(
+            entity_list=entity_list,
+            json={"circumference_cm": 300, "label": "300cm purpleheart"},
+            uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        )
+        update_xform = self._publish_entity_update_form(self.user)
+        update_xml = self._get_tree_update_xml(30, "2024-05-28").replace(
+            "</data>",
+            "<other><meta>"
+            '<entity dataset="unregistered" id="not-a-uuid" update="1" baseVersion=""/>'
+            "</meta></other></data>",
+        )
+        update_instance = Instance.objects.create(
+            xml=update_xml, user=self.user, xform=update_xform
+        )
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
+    def test_edit_with_entity_id_case_changed(self):
+        """An edit that changes the Entity id's letter case applies only changes"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(
+            30,
+            "2024-05-28",
+            "pruned",
+            entity_id="DBEE4C32-A922-451C-9DF7-42F40BF78F48",
+        )
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self.assertEqual(entity.history.count(), 1)
 
     def test_entity_updated_with_cdata_property(self):
         """Entity property stored as CDATA is updated"""
@@ -857,7 +1201,7 @@ class CreateUpdateEntityTestCase(TestBase):
 
         entity.refresh_from_db()
         self.assertDictEqual(entity.json, {"year_planted": "2016", "label": "1"})
-        self.assertEqual(entity.history.count(), 2)
+        self.assertEqual(entity.history.count(), 1)
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""
