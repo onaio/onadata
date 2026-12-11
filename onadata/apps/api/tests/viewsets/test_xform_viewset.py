@@ -4473,6 +4473,60 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                 self.assertEqual(response.data["version"], "212121211")
                 self.assertFalse(response.data["has_version_changed"])
 
+    def test_replace_workbook_form_with_xml(self):
+        """Replacing a form published from a workbook with XML uses the XML"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["version"], "201411120717")
+            self.assertFalse(response.data["has_version_changed"])
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.version, "201411120717")
+            self.assertFalse(self.xform.xls)
+
+    def test_replace_form_with_xml_of_another_form(self):
+        """Replacing a form with XML whose form id differs is rejected"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            version = self.xform.version
+
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            path = os.path.join(
+                os.path.dirname(__file__),
+                "..",
+                "fixtures",
+                "forms",
+                "contributions",
+                "contributions.xml",
+            )
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 400)
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.id_string, "transportation_2011_07_25")
+            self.assertEqual(self.xform.version, version)
+
     def test_has_version_changed_absent_on_form_retrieve(self):
         """has_version_changed is scoped to the replace response; a plain
         form retrieve does not include it."""

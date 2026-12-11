@@ -1199,6 +1199,16 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
         dd = DataDictionary.objects.get(
             user=user, id_string=id_string, project=project, deleted_at__isnull=True
         )
+        if survey.id_string != dd.id_string:
+            raise XLSFormError(
+                _(
+                    "Your updated form's id_string '%(new_id)s' must match "
+                    "the existing forms' id_string '%(old_id)s'."
+                )
+                % {"new_id": survey.id_string, "old_id": dd.id_string}
+            )
+        # Saving would otherwise rebuild the form from its previous workbook
+        dd.xls = None
         new_version = xml_version
         if xml_version:
             new_version = dd.get_unique_version(xml_version)
