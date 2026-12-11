@@ -592,6 +592,12 @@ OnaData has these step-up checks:
    the provider. Thus, another provider account can hold the same value and
    pass step-up with its own factor. Silence ``oidc.W007`` only if you
    accept this risk for this provider.
+   OnaData's user model has no field that stores the ``sub`` or ``oid``
+   claim, so OnaData cannot bind to either. Thus, for Azure AD B2C and
+   Microsoft Entra ID, the email binding is the only choice on OnaData. If
+   the provider sends no ``email_verified``, step-up then needs the
+   ``REQUIRE_VERIFIED_EMAIL`` opt-out, with the risk that ``oidc.W006``
+   names.
 -  ``stepup.W008``. ``STEP_UP["NO_FACTOR_POLICY"]`` is not ``skip_gate`` or
    ``deny_prompt_enrol``. Step-up then refuses users with no factor.
 -  ``stepup.W009``. ``authorize-oauth-app`` is gated, but the OAuth pages
