@@ -117,7 +117,7 @@ def _matching_role(destination_permissions, target_permissions):
 def _cross_project_dataviews():
     """Return all cross-project DataViews, including soft-deleted rows."""
     return list(
-        DataView.objects.exclude(xform__project_id=F("project_id"))
+        DataView.all_objects.exclude(xform__project_id=F("project_id"))
         .select_related("project", "xform__project")
         .order_by("pk")
     )
@@ -316,7 +316,7 @@ class Command(BaseCommand):
                 validated_revocations
             )
 
-        for xform in XForm.objects.filter(pk__in=xform_ids):
+        for xform in XForm.all_objects.filter(pk__in=xform_ids):
             clear_permissions_cache(xform)
 
         return grants_revoked, rows_skipped
@@ -580,7 +580,7 @@ class Command(BaseCommand):
 
     def _validate_xform(self, row):
         try:
-            xform = XForm.objects.select_for_update().get(pk=row["xform_id"])
+            xform = XForm.all_objects.select_for_update().get(pk=row["xform_id"])
         except XForm.DoesNotExist:
             self._raise_stale(row["line_number"], _("XForm no longer exists"))
         if xform.project_id != row["xform_project_id"]:
@@ -590,7 +590,7 @@ class Command(BaseCommand):
 
     def _validate_dataviews(self, row):
         dataviews = list(
-            DataView.objects.select_for_update()
+            DataView.all_objects.select_for_update()
             .filter(pk__in=row["dataview_ids"])
             .select_related("xform")
         )
