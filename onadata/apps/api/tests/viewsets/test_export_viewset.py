@@ -4,6 +4,7 @@ test_export_viewset module
 """
 
 import os
+import re
 from tempfile import NamedTemporaryFile
 
 from django.conf import settings
@@ -396,6 +397,15 @@ class TestExportViewSet(TestBase):
         for sql in export_sql:
             self.assertNotIn('"logger_xform"."json"', sql)
             self.assertNotIn('"logger_xform"."xml"', sql)
+        deferred_field_loads = [
+            query["sql"]
+            for query in queries.captured_queries
+            if re.match(
+                r'SELECT "logger_xform"\."id", "logger_xform"\."(json|xml)" FROM',
+                query["sql"],
+            )
+        ]
+        self.assertEqual(deferred_field_loads, [])
 
     def test_export_list_on_with_different_users(self):
         """
