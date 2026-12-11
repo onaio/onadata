@@ -70,8 +70,9 @@ def get_entity_json_from_instance(
 
     label = get_entity_label_from_node(entity_node)
 
-    # An update submission may omit the label, leaving it unchanged
-    if label is not None:
+    # An update submission may omit the label or leave it blank, leaving it
+    # unchanged
+    if label:
         entity_json["label"] = label
 
     return entity_json
