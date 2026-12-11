@@ -1267,6 +1267,20 @@ class CreateEntityTestCase(TestAbstractViewSet):
             str(response.data["uuid"][0]),
         )
 
+    def test_uuid_of_soft_deleted_entity_unavailable(self):
+        """`uuid` of a soft deleted Entity in the Entity List is unavailable"""
+        entity = Entity.objects.create(
+            entity_list=self.entity_list, uuid=self.data["uuid"]
+        )
+        entity.soft_delete(self.user)
+        request = self.factory.post("/", data=self.data, format="json", **self.extra)
+        response = self.view(request, pk=self.entity_list.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(
+            "An Entity with that uuid already exists",
+            str(response.data["uuid"][0]),
+        )
+
     def test_entity_list_must_have_properties(self):
         """Entity List must have properties defined"""
         entity_list = EntityList.objects.create(name="hospitals", project=self.project)

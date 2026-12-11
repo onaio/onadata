@@ -201,7 +201,8 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
             continue
 
         try:
-            entity = Entity.objects.get(
+            # A soft deleted Entity still holds its uuid
+            entity = Entity.all_objects.get(
                 uuid=entity_uuid, entity_list=registration_form.entity_list
             )
         except Entity.DoesNotExist:
