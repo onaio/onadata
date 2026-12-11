@@ -91,8 +91,9 @@ class TestStepUpViewSet(TestAbstractViewSet):
         return view(self.factory.post("/", {"audience": audience}, **self.extra))
 
     def test_start_accepts_only_post(self):
-        """A GET from another site cannot start a flow. A POST checks CSRF
-        for a Django session."""
+        """A GET from another site cannot start a flow. DRF checks CSRF on a
+        POST only for a Django session. With the SSO cookie, the cookie's
+        SameSite setting stops a POST from another site."""
         self.assertEqual(StepUpViewSet.start.mapping, {"post": "start"})
 
     def _callback(self, accept=None, **params):

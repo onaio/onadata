@@ -474,10 +474,12 @@ profile gets no challenge.
    Sentry does not use these error report settings. If a deployment sends
    errors to Sentry, give ``scrub_step_up_secrets`` from
    ``onadata.libs.stepup.sentry`` as ``before_send`` to ``sentry_sdk.init``.
-   This hook removes the ``X-Step-Up-Grant`` header and the ``code``,
-   ``state`` and ``grant`` values from each event. It also removes these
-   values from the local variables that Sentry sends with each frame of an
-   error.
+   This hook reads the whole event: the request, the local variables of
+   each frame, and the breadcrumbs. It hides the ``X-Step-Up-Grant`` header
+   and the values of ``code``, ``state``, ``grant``, ``nonce`` and the OIDC
+   tokens, also inside dicts, query strings and the text of a ``QueryDict``.
+   It also hides each such value where it occurs in other text, such as the
+   step-up state in a cache key.
 
    The state holds the id of the user who started the step-up. The callback
    refuses it for any other signed-in user with ``state_user_mismatch``. The

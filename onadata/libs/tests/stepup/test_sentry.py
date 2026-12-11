@@ -104,3 +104,41 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
             scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"],
             {"grant": FILTERED, "n": 1},
         )
+
+    def test_nested_and_repr_secrets_are_filtered(self):
+        """Sentry sends a QueryDict as its repr, and a dict local as a dict.
+        Secrets inside them, and their values elsewhere, are hidden."""
+        code, state, nonce = "c-1234567890", "s-1234567890", "n-1234567890"
+        frame = {
+            "vars": {
+                "params": f"<QueryDict: {{'code': ['{code}'], 'state': ['{state}']}}>",
+                "claims": {"nonce": nonce, "sub": "user-1"},
+                "state": state,
+                "key": f":1:oidc:step-up:{state}",
+            }
+        }
+        event = {
+            "exception": {"values": [{"stacktrace": {"frames": [frame]}}]},
+            "request": {"data": {"session_state": "ss-1234567890", "next": "/x"}},
+            "breadcrumbs": {
+                "values": [
+                    {"category": "redis", "message": f"GET :1:oidc:step-up:{state}"},
+                    {"category": "query", "message": "SELECT 1"},
+                ]
+            },
+        }
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        text = repr(scrubbed)
+        for secret in (code, state, nonce, "ss-1234567890"):
+            self.assertNotIn(secret, text)
+        frame_vars = scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0][
+            "vars"
+        ]
+        self.assertEqual(frame_vars["claims"]["sub"], "user-1")
+        self.assertEqual(scrubbed["request"]["data"]["next"], "/x")
+        self.assertEqual(
+            scrubbed["breadcrumbs"]["values"][1]["message"], "SELECT 1"
+        )
+        self.assertIn(state, repr(event))

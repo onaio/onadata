@@ -2,88 +2,94 @@
 """Keep step-up secrets out of Sentry events.
 
 Sentry filters only standard credential headers. Set
-``before_send=scrub_step_up_secrets`` in ``sentry_sdk.init`` so a live grant,
-code or state on a failed request, or in the local variables of an error's
-frames, does not reach Sentry.
+``before_send=scrub_step_up_secrets`` in ``sentry_sdk.init`` so that a live
+grant, code, state or nonce does not reach Sentry. The hook reads the whole
+event: the request, the local variables of each frame, and the breadcrumbs.
 """
 
-from urllib.parse import parse_qsl, urlencode
+import re
 
 FILTERED = "[Filtered]"
-GRANT_HEADER_NAME = "x-step-up-grant"
-HIDDEN_FIELDS = frozenset({"code", "state", "grant"})
-# Local names in onadata.libs.stepup.gate that hold a presented grant.
-HIDDEN_LOCALS = HIDDEN_FIELDS | {"presented", "from_body"}
-
-
-def _scrub_headers(headers):
-    return {
-        name: FILTERED if name.lower() == GRANT_HEADER_NAME else value
-        for name, value in headers.items()
+#: Names whose values are hidden: the OIDC callback parameters and tokens,
+#: and the local names in onadata.libs.stepup that hold a grant or a verifier.
+HIDDEN_NAMES = frozenset(
+    {
+        "code",
+        "state",
+        "grant",
+        "nonce",
+        "sid",
+        "session_state",
+        "code_verifier",
+        "verifier",
+        "client_secret",
+        "id_token",
+        "id_token_hint",
+        "access_token",
+        "refresh_token",
+        "presented",
+        "from_body",
     }
+)
+# A secret shorter than this is not looked for in other text, so that a
+# short value, such as "1", does not hide unrelated text.
+_MIN_SECRET_LENGTH = 8
+_NAMES = "|".join(sorted(HIDDEN_NAMES))
+_QUERY_PAIR = re.compile(rf"(?<![A-Za-z0-9_])({_NAMES})=[^&\s#'\"]*")
+# A pair in a repr or JSON, such as {'code': ['x']} or "state": "y".
+_QUOTED_PAIR = re.compile(
+    rf"""(['"])({_NAMES})\1(\s*:\s*\[?\s*)(['"])[^'"]*\4"""
+)
+# The cache key of a step-up state ends with the state itself.
+_STATE_KEY = re.compile(r"(oidc:step-up[^:\s'\"]*:)[A-Za-z0-9_\-]+")
 
 
-def _scrub_fields(data):
-    return {
-        name: FILTERED if name in HIDDEN_FIELDS else value
-        for name, value in data.items()
-    }
+def _hides(name) -> bool:
+    text = str(name).lower()
+    return text in HIDDEN_NAMES or "grant" in text
 
 
-def _scrub_query(query_string):
-    pairs = parse_qsl(query_string, keep_blank_values=True)
-    return urlencode(
-        [(name, FILTERED if name in HIDDEN_FIELDS else value) for name, value in pairs]
-    )
+def _secrets_in(value, found):
+    if isinstance(value, dict):
+        for name, item in value.items():
+            if _hides(name) and isinstance(item, str):
+                found.add(item.strip("'\""))
+            _secrets_in(item, found)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _secrets_in(item, found)
+    return found
 
 
-def _hides_local(name):
-    return name in HIDDEN_LOCALS or "grant" in name.lower()
+def _scrub_text(text, secrets):
+    for secret in secrets:
+        text = text.replace(secret, FILTERED)
+    text = _QUERY_PAIR.sub(rf"\1={FILTERED}", text)
+    text = _QUOTED_PAIR.sub(rf"\1\2\1\3\4{FILTERED}\4", text)
+    return _STATE_KEY.sub(rf"\1{FILTERED}", text)
 
 
-def _scrub_frame(frame):
-    if not isinstance(frame, dict) or not isinstance(frame.get("vars"), dict):
-        return frame
-    return {
-        **frame,
-        "vars": {
-            name: FILTERED if _hides_local(str(name)) else value
-            for name, value in frame["vars"].items()
-        },
-    }
-
-
-def _scrub_stacktraces(section):
-    if not isinstance(section, dict) or not isinstance(section.get("values"), list):
-        return section
-    values = []
-    for value in section["values"]:
-        stacktrace = value.get("stacktrace") if isinstance(value, dict) else None
-        if isinstance(stacktrace, dict) and isinstance(stacktrace.get("frames"), list):
-            frames = [_scrub_frame(frame) for frame in stacktrace["frames"]]
-            value = {**value, "stacktrace": {**stacktrace, "frames": frames}}
-        values.append(value)
-    return {**section, "values": values}
+def _scrub(value, secrets):
+    if isinstance(value, dict):
+        return {
+            name: FILTERED if _hides(name) else _scrub(item, secrets)
+            for name, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub(item, secrets) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub(item, secrets) for item in value)
+    if isinstance(value, str):
+        return _scrub_text(value, secrets)
+    return value
 
 
 def scrub_step_up_secrets(event, hint):  # pylint: disable=unused-argument
     """A Sentry ``before_send`` hook that filters step-up secrets."""
-    event = {
-        **event,
-        **{
-            section: _scrub_stacktraces(event[section])
-            for section in ("exception", "threads")
-            if section in event
-        },
-    }
-    request = event.get("request")
-    if not isinstance(request, dict):
-        return event
-    scrubbed = dict(request)
-    if isinstance(request.get("headers"), dict):
-        scrubbed["headers"] = _scrub_headers(request["headers"])
-    if isinstance(request.get("data"), dict):
-        scrubbed["data"] = _scrub_fields(request["data"])
-    if isinstance(request.get("query_string"), str) and request["query_string"]:
-        scrubbed["query_string"] = _scrub_query(request["query_string"])
-    return {**event, "request": scrubbed}
+    found = _secrets_in(event, set())
+    secrets = sorted(
+        (secret for secret in found if len(secret) >= _MIN_SECRET_LENGTH),
+        key=len,
+        reverse=True,
+    )
+    return _scrub(event, secrets)
