@@ -9,6 +9,7 @@ import os
 from datetime import datetime
 from http import HTTPStatus
 
+from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
@@ -17,8 +18,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage, storages
-from django.db import IntegrityError, connections
+from django.db import IntegrityError, connections, transaction
 from django.http import (
+    Http404,
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseForbidden,
@@ -38,7 +40,13 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from bson import json_util
 from bson.objectid import ObjectId
 from guardian.shortcuts import assign_perm, remove_perm
+from oauth2_provider.forms import AllowForm
+from oauth2_provider.views.application import (
+    ApplicationRegistration,
+    ApplicationUpdate,
+)
 from oauth2_provider.views.base import AuthorizationView, TokenView
+from oauth2_provider.views.device import DeviceConfirmForm, DeviceConfirmView
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import AuthenticationFailed
 
@@ -87,6 +95,14 @@ from onadata.libs.authentication import (
 )
 from onadata.libs.exceptions import EnketoError
 from onadata.libs.permissions import CAN_VIEW_PROJECT
+from onadata.libs.stepup.drf import locked_for_gates, locked_form_for_gates
+from onadata.libs.stepup.gate import refusal_reason
+from onadata.libs.stepup.pages import (
+    gated_profile_values,
+    refuse_gated_changes,
+    refuse_page_action,
+)
+from onadata.libs.stepup.policy import GATE_AUTHORIZE_OAUTH_APP, GATE_PUBLISH_DATA
 from onadata.libs.utils.decorators import is_owner
 from onadata.libs.utils.export_tools import upload_template_for_external_export
 from onadata.libs.utils.log import Actions, audit_log
@@ -378,33 +394,58 @@ def profile_settings(request, username):
 
     user_profile, _created = UserProfile.objects.get_or_create(user=content_user)
     if request.method == "POST":
-        form = UserProfileForm(request.POST, instance=user_profile)
-        if form.is_valid():
-            # get user
-            # user.email = cleaned_email
-            form.instance.user.email = form.cleaned_data["email"]
-            form.instance.user.save()
-            form.save()
-            # todo: add string rep. of settings to see what changed
-            audit = {}
-            audit_log(
-                Actions.PROFILE_SETTINGS_UPDATED,
-                request.user,
-                content_user,
-                _("Profile settings updated."),
-                audit,
-                request,
-            )
-            return HttpResponseRedirect(
-                reverse(public_profile, kwargs={"username": request.user.username})
-            )
-    else:
-        form = UserProfileForm(
-            instance=user_profile, initial={"email": content_user.email}
-        )
-
+        return _post_profile_settings(request, content_user, user_profile)
+    form = UserProfileForm(instance=user_profile, initial={"email": content_user.email})
     return render(
         request, "settings.html", {"content_user": content_user, "form": form}
+    )
+
+
+@transaction.atomic
+def _post_profile_settings(request, content_user, user_profile):
+    """Save the settings form, unless it changes a gated value without a
+    grant.
+
+    The gate compares against the profile and user rows as they are once
+    locked, and the locks hold through both saves. A concurrent change cannot
+    come between them and be overwritten."""
+    user_profile = locked_for_gates(user_profile)
+    user_profile.user = locked_for_gates(user_profile.user)
+    # Taken before validation, which writes the posted values onto
+    # user_profile.
+    gated_before = gated_profile_values(
+        user_profile.require_auth, user_profile.user.email, user_profile.metadata
+    )
+    form = UserProfileForm(request.POST, instance=user_profile)
+    if not form.is_valid():
+        return render(
+            request, "settings.html", {"content_user": content_user, "form": form}
+        )
+    refusal = refuse_gated_changes(
+        request,
+        gated_before,
+        gated_profile_values(
+            form.cleaned_data["require_auth"],
+            form.cleaned_data["email"],
+            form.cleaned_data["metadata"],
+        ),
+    )
+    if refusal is not None:
+        return refusal
+    form.instance.user.email = form.cleaned_data["email"]
+    form.instance.user.save()
+    form.save()
+    # todo: add string rep. of settings to see what changed
+    audit_log(
+        Actions.PROFILE_SETTINGS_UPDATED,
+        request.user,
+        content_user,
+        _("Profile settings updated."),
+        {},
+        request,
+    )
+    return HttpResponseRedirect(
+        reverse(public_profile, kwargs={"username": request.user.username})
     )
 
 
@@ -687,6 +728,86 @@ def public_api(request, username, id_string):
     return JsonResponse(exports)
 
 
+_PUBLIC_FLAGS = {"data": "shared_data", "form": "shared"}
+
+#: The column each ``toggle_shared`` value of the edit page flips.
+_TOGGLED_FIELDS = {**_PUBLIC_FLAGS, "active": "downloadable"}
+
+
+def _refuse_making_public(request, xform):
+    """``None``, or a 403 for sharing a form or its data without a grant.
+    Unsharing is never gated."""
+    flag = _PUBLIC_FLAGS.get(request.POST["toggle_shared"])
+    if flag is None or getattr(xform, flag):
+        return None
+    return refuse_page_action(request, GATE_PUBLISH_DATA)
+
+
+@transaction.atomic
+def _toggle_visibility(request, xform, owner, id_string):
+    """Toggle the flag that ``toggle_shared`` names and save it, or return a
+    403 for sharing without a grant.
+
+    The row is locked and read again before the check, and the lock holds
+    through the write."""
+    locked_form_for_gates(xform)
+    refusal = _refuse_making_public(request, xform)
+    if refusal is not None:
+        return refusal
+    if request.POST["toggle_shared"] == "data":
+        audit = {"xform": xform.id_string}
+        old_shared = _("shared") if xform.shared_data else _("not shared")
+        new_shared = _("shared") if not xform.shared_data else _("not shared")
+        audit_log(
+            Actions.FORM_UPDATED,
+            request.user,
+            owner,
+            _(
+                f"Data sharing updated for '{id_string}' from "
+                f"'{old_shared}' to '{new_shared}'."
+            ),
+            audit,
+            request,
+        )
+        xform.shared_data = not xform.shared_data
+    elif request.POST["toggle_shared"] == "form":
+        audit = {"xform": xform.id_string}
+        old_shared = _("shared") if xform.shared else _("not shared")
+        new_shared = _("shared") if not xform.shared else _("not shared")
+        audit_log(
+            Actions.FORM_UPDATED,
+            request.user,
+            owner,
+            _(
+                f"Form sharing for '{xform.id_string}' updated "
+                f"from '{old_shared}' to '{new_shared}'."
+            ),
+            audit,
+            request,
+        )
+        xform.shared = not xform.shared
+    elif request.POST["toggle_shared"] == "active":
+        audit = {"xform": xform.id_string}
+        old_shared = _("shared") if xform.downloadable else _("not shared")
+        new_shared = _("shared") if not xform.downloadable else _("not shared")
+        audit_log(
+            Actions.FORM_UPDATED,
+            request.user,
+            owner,
+            _(
+                f"Active status for '{xform.id_string}' updated from "
+                f"'{old_shared}' to '{new_shared}'."
+            ),
+            audit,
+            request,
+        )
+        xform.downloadable = not xform.downloadable
+    toggled = _TOGGLED_FIELDS.get(request.POST["toggle_shared"])
+    if toggled is not None:
+        xform.update(update_fields=[toggled, "date_modified"])
+    return None
+
+
 # pylint: disable=too-many-locals,too-many-branches,too-many-statements
 @login_required
 def edit(request, username, id_string):  # noqa C901
@@ -701,6 +822,10 @@ def edit(request, username, id_string):  # noqa C901
     if username == request.user.username or request.user.has_perm(
         "logger.change_xform", xform
     ):
+        # Only the columns an edit changes are saved. A full save would write
+        # back a visibility, require_auth or encryption that another request
+        # changed after this one read the form.
+        changed = ["date_modified"]
         if request.POST.get("description") or request.POST.get("description") == "":
             audit = {"xform": xform.id_string}
             old_description = xform.description
@@ -717,6 +842,7 @@ def edit(request, username, id_string):  # noqa C901
                 request,
             )
             xform.description = request.POST["description"]
+            changed.append("description")
         elif request.POST.get("title"):
             audit = {"xform": xform.id_string}
             old_title = (xform.title,)
@@ -736,55 +862,11 @@ def edit(request, username, id_string):  # noqa C901
                 request,
             )
             xform.title = request.POST["title"]
+            changed.append("title")
         elif request.POST.get("toggle_shared"):
-            if request.POST["toggle_shared"] == "data":
-                audit = {"xform": xform.id_string}
-                old_shared = _("shared") if xform.shared_data else _("not shared")
-                new_shared = _("shared") if not xform.shared_data else _("not shared")
-                audit_log(
-                    Actions.FORM_UPDATED,
-                    request.user,
-                    owner,
-                    _(
-                        f"Data sharing updated for '{id_string}' from "
-                        f"'{old_shared}' to '{new_shared}'."
-                    ),
-                    audit,
-                    request,
-                )
-                xform.shared_data = not xform.shared_data
-            elif request.POST["toggle_shared"] == "form":
-                audit = {"xform": xform.id_string}
-                old_shared = _("shared") if xform.shared else _("not shared")
-                new_shared = _("shared") if not xform.shared else _("not shared")
-                audit_log(
-                    Actions.FORM_UPDATED,
-                    request.user,
-                    owner,
-                    _(
-                        f"Form sharing for '{xform.id_string}' updated "
-                        f"from '{old_shared}' to '{new_shared}'."
-                    ),
-                    audit,
-                    request,
-                )
-                xform.shared = not xform.shared
-            elif request.POST["toggle_shared"] == "active":
-                audit = {"xform": xform.id_string}
-                old_shared = _("shared") if xform.downloadable else _("not shared")
-                new_shared = _("shared") if not xform.downloadable else _("not shared")
-                audit_log(
-                    Actions.FORM_UPDATED,
-                    request.user,
-                    owner,
-                    _(
-                        f"Active status for '{xform.id_string}' updated from "
-                        f"'{old_shared}' to '{new_shared}'."
-                    ),
-                    audit,
-                    request,
-                )
-                xform.downloadable = not xform.downloadable
+            refusal = _toggle_visibility(request, xform, owner, id_string)
+            if refusal is not None:
+                return refusal
         elif request.POST.get("form-license"):
             audit = {"xform": xform.id_string}
             form_license = request.POST["form-license"]
@@ -860,7 +942,7 @@ def edit(request, username, id_string):  # noqa C901
                     xform.allows_sms = False
                     xform.sms_id_string = pid
                 try:
-                    xform.save()
+                    xform.save(update_fields=["allows_sms", "sms_id_string"])
                 except IntegrityError:
                     # unfortunately, there's no feedback mechanism here
                     xform.allows_sms = previous_allow_sms
@@ -940,7 +1022,7 @@ def edit(request, username, id_string):  # noqa C901
                 data_value = template_upload_name + "|" + external_url + "/xls/" + token
                 MetaData.external_export(xform, data_value=data_value)
 
-        xform.update()
+        xform.update(update_fields=changed)
 
         if request.headers.get("x-requested-with") == "XMLHttpRequest":
             return HttpResponse(_("Updated succeeded."))
@@ -1101,6 +1183,24 @@ def download_metadata(request, username, id_string, data_id):
     return HttpResponseForbidden(_("Permission denied."))
 
 
+#: The metadata type that each remove link of the form page deletes. A link
+#: must not delete a row of another type, such as a public link or TextIt row,
+#: because the API gates those deletes.
+REMOVE_LINK_TYPES = {
+    "del": "supporting_doc",
+    "map_name_del": "mapbox_layer",
+    "external_del": "external_export",
+}
+
+
+def _removes(request, param, data):
+    """Whether ``request`` asks the ``param`` link to delete ``data``, and
+    ``data`` is of the type that link deletes."""
+    return bool(request.GET.get(param, False)) and (
+        data.data_type == REMOVE_LINK_TYPES[param]
+    )
+
+
 @login_required()
 def delete_metadata(request, username, id_string, data_id):
     """Deletes a metadata record."""
@@ -1117,7 +1217,7 @@ def delete_metadata(request, username, id_string, data_id):
     )
     dfs = storages["default"]
     req_username = request.user.username
-    if request.GET.get("del", False) and username == req_username:
+    if _removes(request, "del", data) and username == req_username:
         dfs.delete(data.data_file.name)
         data.delete()
         audit = {"xform": xform.id_string}
@@ -1135,7 +1235,8 @@ def delete_metadata(request, username, id_string, data_id):
             reverse(show, kwargs={"username": username, "id_string": id_string})
         )
     if (
-        request.GET.get("map_name_del", False) or request.GET.get("external_del", False)
+        _removes(request, "map_name_del", data)
+        or _removes(request, "external_del", data)
     ) and username == req_username:
         data.delete()
         audit = {"xform": xform.id_string}
@@ -1172,7 +1273,7 @@ def download_media_data(request, username, id_string, data_id):
     )
     dfs = storages["default"]
     if request.GET.get("del", False):
-        if username == request.user.username:
+        if username == request.user.username and data.data_type == "media":
             # ensure filename is not an empty string
             if data.data_file.name != "":
                 dfs.delete(data.data_file.name)
@@ -1429,8 +1530,14 @@ def set_perm(request, username, id_string):  # noqa C901
         return HttpResponseBadRequest()
 
     if perm_type in ["edit", "view", "report", "remove"]:
+        targets = User.objects.all()
+        if perm_type != "remove":
+            # A role given to this user is given to everyone signed out.
+            targets = targets.exclude(
+                username__iexact=settings.ANONYMOUS_DEFAULT_USERNAME
+            )
         try:
-            user = User.objects.get(username=for_user)
+            user = targets.get(username=for_user)
         except User.DoesNotExist:
             messages.add_message(
                 request,
@@ -1500,8 +1607,15 @@ def set_perm(request, username, id_string):  # noqa C901
                 remove_perm("report_xform", user, xform)
     elif perm_type == "link":
         current = MetaData.public_link(xform)
+        if not current and for_user in ("all", "toggle"):
+            refusal = refuse_page_action(request, GATE_PUBLISH_DATA)
+            if refusal is not None:
+                return refusal
         if for_user == "all":
-            MetaData.public_link(xform, True)
+            # An on link is left alone. Writing it again could undo a
+            # concurrent disable without the grant.
+            if not current:
+                MetaData.public_link(xform, True)
         elif for_user == "none":
             MetaData.public_link(xform, False)
         elif for_user == "toggle":
@@ -1814,6 +1928,20 @@ def username_list(request):
     return JsonResponse(data, safe=False)
 
 
+def _with_grant_field(form_class):
+    """``form_class`` with a hidden ``grant`` field, so a re-rendered page
+    keeps the grant that was posted with it."""
+
+    class StepUpForm(form_class):  # pylint: disable=too-few-public-methods
+        grant = forms.CharField(required=False, label="", widget=forms.HiddenInput())
+
+    return StepUpForm
+
+
+class _AutoApprovalNeedsStepUp(Exception):
+    """The toolkit tried to approve on GET for a request the gate refuses."""
+
+
 # pylint: disable=too-few-public-methods
 class OnaAuthorizationView(AuthorizationView):
     """
@@ -1821,12 +1949,130 @@ class OnaAuthorizationView(AuthorizationView):
     and adds the user to the context
     """
 
+    form_class = _with_grant_field(AllowForm)
+
     def get_context_data(self, **kwargs):
         """Adds `user` and `request_path` to context and returns the context."""
         context = super().get_context_data(**kwargs)
         context["user"] = self.request.user
         context["request_path"] = self.request.get_full_path()
         return context
+
+    def get(self, request, *args, **kwargs):
+        """Show the consent form where the toolkit would approve on GET or
+        HEAD without a grant, through ``skip_authorization`` or
+        ``approval_prompt=auto``."""
+        try:
+            return super().get(request, *args, **kwargs)
+        except _AutoApprovalNeedsStepUp:
+            return self.render_to_response(self.get_context_data(**self.oauth2_data))
+
+    def form_valid(self, form):
+        if form.cleaned_data.get("allow"):
+            refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
+            if refusal is not None:
+                return refusal
+        return super().form_valid(form)
+
+    def create_authorization_response(self, request, scopes, credentials, allow):
+        if (
+            allow
+            and request.method in ("GET", "HEAD")
+            and refusal_reason(request, GATE_AUTHORIZE_OAUTH_APP) is not None
+        ):
+            raise _AutoApprovalNeedsStepUp
+        return super().create_authorization_response(
+            request, scopes, credentials, allow
+        )
+
+
+class StepUpApplicationRegistration(ApplicationRegistration):
+    """Registers an OAuth application only with a grant, since its redirect
+    URIs decide who receives the codes it is issued."""
+
+    def get_form_class(self):
+        return _with_grant_field(super().get_form_class())
+
+    def form_valid(self, form):
+        refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
+        if refusal is not None:
+            return refusal
+        return super().form_valid(form)
+
+
+#: The application fields an update may change without a grant. Every other
+#: field decides who receives its codes or tokens, or how it proves itself.
+_UNGATED_APPLICATION_FIELDS = frozenset({"name", "grant"})
+
+#: The application fields that hold a list separated by whitespace. A browser
+#: posts the line breaks of a text area as CRLF and a stored list can have
+#: surrounding spaces, so these compare by their items.
+_APPLICATION_LIST_FIELDS = frozenset(
+    {"redirect_uris", "post_logout_redirect_uris", "allowed_origins"}
+)
+
+
+def _application_field_changed(form, field):
+    """Whether ``field`` holds a value other than the stored one.
+
+    Not ``form.changed_data``: for a field with a callable default, such as
+    ``client_secret``, that reads the old value from the POST.
+    """
+    stored = form.initial.get(field)
+    posted = form.cleaned_data.get(field)
+    if field in _APPLICATION_LIST_FIELDS:
+        return (stored or "").split() != (posted or "").split()
+    return stored != posted
+
+
+class StepUpApplicationUpdate(ApplicationUpdate):
+    """Changes an OAuth application only with a grant, unless the change is
+    to its name alone.
+
+    The application row is locked before the form is bound, and the lock
+    holds through the comparison and the save. A concurrent change cannot be
+    written back by an edit that echoes the values it read."""
+
+    def get_form_class(self):
+        return _with_grant_field(super().get_form_class())
+
+    def get_object(self, queryset=None):
+        application = super().get_object(queryset)
+        if self.request.method == "POST":
+            return locked_for_gates(application)
+        return application
+
+    def post(self, request, *args, **kwargs):
+        with transaction.atomic():
+            return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        if any(
+            _application_field_changed(form, field)
+            for field in set(form.fields) - _UNGATED_APPLICATION_FIELDS
+        ):
+            refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
+            if refusal is not None:
+                return refusal
+        return super().form_valid(form)
+
+
+class StepUpDeviceConfirm(DeviceConfirmView):
+    """Approves a device only with a grant. Approving issues the device an
+    access token and a refresh token for the user."""
+
+    form_class = _with_grant_field(DeviceConfirmForm)
+
+    def form_valid(self, form):
+        if form.cleaned_data.get("action") == "accept":
+            # An accept that cannot succeed answers before the gate and keeps
+            # its grant. get_object() is 404 for a missing or used device.
+            if self.get_object().is_expired():
+                raise Http404
+            refusal = refuse_page_action(self.request, GATE_AUTHORIZE_OAUTH_APP)
+            if refusal is not None:
+                return refusal
+        return super().form_valid(form)
 
 
 class LockoutTokenView(TokenView):

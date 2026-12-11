@@ -35,10 +35,17 @@ from onadata.libs.utils.cache_tools import (
     clear_project_owner_cache,
     safe_cache_delete,
 )
-from onadata.libs.utils.common_tags import MEMBERS
+from onadata.libs.utils.common_tags import MEMBERS, XFORM_META_PERMS
 from onadata.libs.utils.common_tools import report_exception
 from onadata.libs.utils.model_tools import queryset_iterator
 from onadata.libs.utils.project_utils import get_project_users
+
+#: The roles each slot of an ``xform_meta_perms`` value replaces, in order.
+META_PERMS_SLOTS = (
+    frozenset({EditorNoDownload.name, EditorRole.name, EditorMinorRole.name}),
+    frozenset({DataEntryMinorRole.name, DataEntryOnlyRole.name, DataEntryRole.name}),
+    frozenset({ReadOnlyRole.name, ReadOnlyRoleNoDownload.name}),
+)
 
 
 def get_team_members(org_username):
@@ -61,18 +68,28 @@ def get_team_members(org_username):
     return members
 
 
-def set_project_perms_to_xform(xform, project):
-    """
-    Apply project permissions to a form, this usually happens when a new form
-    is being published or it is being moved to a new project.
-    """
+def set_project_visibility_to_xform(xform, project):
+    """Make a form that is not shared as public as ``project``."""
     # allows us to still use xform.shared and xform.shared_data as before
     # only switch if xform.shared is False
     xform_is_shared = xform.shared or xform.shared_data
     if not xform_is_shared and project.shared != xform.shared:
         xform.shared = project.shared
         xform.shared_data = project.shared
-        xform.save()
+        xform.save(update_fields=["shared", "shared_data"])
+
+
+def set_project_perms_to_xform(xform, project, set_visibility=True):
+    """
+    Apply project permissions to a form, this usually happens when a new form
+    is being published or it is being moved to a new project.
+
+    A move sets the visibility under its own locks and passes
+    ``set_visibility=False``. Done later, the change could undo an unpublish
+    that committed in between.
+    """
+    if set_visibility:
+        set_project_visibility_to_xform(xform, project)
 
     # clear existing permissions
     for perm in get_object_users_with_permissions(xform, with_group_users=True):
@@ -162,16 +179,7 @@ def update_role_by_meta_xform_perms(xform, user=None, user_role=None):
     # pylint: disable=invalid-name
     MetaData = apps.get_model("main", "MetaData")  # noqa: N806
     metadata = MetaData.xform_meta_permission(xform)
-    editor_role = {
-        role.name: role for role in [EditorNoDownload, EditorRole, EditorMinorRole]
-    }
-
-    dataentry_role = {
-        role.name: role
-        for role in [DataEntryMinorRole, DataEntryOnlyRole, DataEntryRole]
-    }
-
-    readonly_role = {role.name: role for role in [ReadOnlyRole, ReadOnlyRoleNoDownload]}
+    editor_role, dataentry_role, readonly_role = META_PERMS_SLOTS
 
     project_users = get_project_users(xform.project)
 
@@ -207,9 +215,37 @@ def update_role_by_meta_xform_perms(xform, user=None, user_role=None):
                     role.add(xform_user, xform)
 
 
+def role_under_meta_perms(meta_perms, role_name):
+    """The role ``role_name`` becomes on a form whose ``xform_meta_perms`` value
+    is ``meta_perms``. A role outside every slot stays as it is."""
+    for replacement, role_names in zip(meta_perms.split("|"), META_PERMS_SLOTS):
+        if role_name in role_names:
+            return replacement
+    return role_name
+
+
+def meta_perms_roles(xform, role_name):
+    """Every role sharing ``xform`` as ``role_name`` can end up granting once
+    the form's meta permissions apply.
+
+    Counts the readonly slot even for a user the share would leave alone, so
+    it may name a role the share does not grant but never misses one it does.
+    """
+    values = xform.metadata_set.filter(data_type=XFORM_META_PERMS).values_list(
+        "data_value", flat=True
+    )
+    return roles_under_meta_perms(values, role_name)
+
+
+def roles_under_meta_perms(values, role_name):
+    """``meta_perms_roles`` for a form whose stored ``xform_meta_perms`` values
+    are ``values``."""
+    return {role_under_meta_perms(value, role_name) for value in values} or {role_name}
+
+
 # pylint: disable=invalid-name
 @app.task(bind=True, max_retries=3)
-def set_project_perms_to_xform_async(self, xform_id, project_id):
+def set_project_perms_to_xform_async(self, xform_id, project_id, set_visibility=True):
     """
     Apply project permissions for ``project_id`` to a form ``xform_id`` task.
     """
@@ -232,13 +268,13 @@ def set_project_perms_to_xform_async(self, xform_id, project_id):
                 report_exception(msg, e, sys.exc_info())
             self.retry(countdown=60 * self.request.retries, exc=e)
         else:
-            set_project_perms_to_xform(xform, project)
+            set_project_perms_to_xform(xform, project, set_visibility)
 
             update_role_by_meta_xform_perms(xform)
 
             # Set MergedXForm permissions if XForm is also a MergedXForm
             if hasattr(xform, "mergedxform"):
-                set_project_perms_to_xform(xform.mergedxform, project)
+                set_project_perms_to_xform(xform.mergedxform, project, set_visibility)
 
     try:
         if getattr(settings, "SLAVE_DATABASES", []):

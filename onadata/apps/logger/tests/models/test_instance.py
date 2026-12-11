@@ -13,6 +13,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.http.request import HttpRequest
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from django_digest.test import DigestAuth
 
@@ -1511,6 +1512,34 @@ class TestInstance(TestBase):
         instance.delete()
 
         mock_adjust.assert_called_once_with(self.xform.pk, delta=-1)
+
+    def test_hard_delete_locks_the_project_before_the_form(self):
+        """The count update saves the form, which updates the project row.
+        A metadata write locks the project and then the form, so the count
+        update takes them in the same order, or the two can deadlock."""
+        self._publish_transportation_form()
+        self._make_submissions()
+        instance = Instance.objects.filter(xform=self.xform).first()
+
+        with CaptureQueriesContext(connection) as queries:
+            instance.delete()
+
+        statements = [query["sql"] for query in queries.captured_queries]
+        project_lock = next(
+            (
+                index
+                for index, sql in enumerate(statements)
+                if 'FROM "logger_project"' in sql and "FOR NO KEY UPDATE" in sql
+            ),
+            None,
+        )
+        form_lock = next(
+            index
+            for index, sql in enumerate(statements)
+            if 'FROM "logger_xform"' in sql and sql.endswith("FOR UPDATE")
+        )
+        self.assertIsNotNone(project_lock, "The project row is not locked.")
+        self.assertLess(project_lock, form_lock)
 
     def test_dynamic_metadata_preserved(self):
         """Existing dynamic metadata is preserved when saving Instance"""

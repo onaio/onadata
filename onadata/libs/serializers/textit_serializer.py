@@ -10,6 +10,10 @@ from onadata.libs.models.textit_service import TextItService
 from onadata.libs.serializers.fields.xform_field import XFormField
 from onadata.libs.utils.common_tags import TEXTIT_DETAILS
 
+#: The fields that say where a TextIt service sends. They live in MetaData,
+#: not on the service row.
+DESTINATION_FIELDS = ("auth_token", "flow_uuid", "contacts")
+
 
 class TextItSerializer(serializers.Serializer):
     """
@@ -63,6 +67,12 @@ class TextItSerializer(serializers.Serializer):
         name = validated_data.get("name", instance.name)
         service_url = validated_data.get("service_url", instance.service_url)
 
+        # A merged dataset copies its settings to each source form. An edit
+        # that keeps the destination must not overwrite the settings of a
+        # source form that sends somewhere else.
+        keeps_destination = xform == instance.xform and not any(
+            field in validated_data for field in DESTINATION_FIELDS
+        )
         instance = TextItService(
             xform,
             service_url,
@@ -73,7 +83,7 @@ class TextItSerializer(serializers.Serializer):
             instance.pk,
             flow_title=validated_data.get("flow_title"),
         )
-        instance.save()
+        instance.save(write_destination=not keeps_destination)
 
         return instance
 

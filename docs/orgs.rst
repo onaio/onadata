@@ -283,6 +283,8 @@ metadata to ``{"computer": "mac"}``.
 
    <pre class="prettyprint"><b>PATCH</b> /api/v1/orgs/{username}</pre>
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 ^^^^^^^
 
@@ -394,6 +396,8 @@ A member is added with ``POST``. The role of a member is changed, or the member 
    <b>PATCH</b> /api/v2/orgs/{username}/members
    </pre>
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 ^^^^^^^
 
@@ -432,6 +436,8 @@ the role of the user.\ ``{"username": "member1", "role": "editor"}``
 .. raw:: html
 
    <pre class="prettyprint"><b>POST</b> /api/v1/orgs/{username}/members</pre>
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^
@@ -483,6 +489,8 @@ role ``{"username": "member1", "role": "owner|manager|editor|dataentry|readonly"
 
    <pre class="prettyprint"><b>PUT</b> /api/v1/orgs/{username}/members</pre>
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 Example
 ^^^^^^^
 
@@ -527,6 +535,8 @@ Rotate a KMS key manually
 .. raw:: html
 
    <pre class="prettyprint"><b>POST</b> /api/v1/orgs/{username}/rotate-key</pre>
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Example
 ^^^^^^^

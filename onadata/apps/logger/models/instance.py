@@ -28,6 +28,7 @@ from deprecated import deprecated
 from multidb.pinning import use_master
 from taggit.managers import TaggableManager
 
+from onadata.apps.logger.models.project import Project
 from onadata.apps.logger.models.submission_review import SubmissionReview
 from onadata.apps.logger.models.survey_type import SurveyType
 from onadata.apps.logger.models.xform import (
@@ -305,9 +306,27 @@ def update_xform_submission_count(instance):
     clear_project_cache(instance.xform.project_id)
 
 
+def _lock_project_of_form(xform_pk):
+    """Lock the project row of form ``xform_pk`` until the transaction ends.
+
+    A form save updates its project's row. Other writers of both rows lock the
+    project before the form, so this one does too, or the two can deadlock.
+    ``FOR NO KEY UPDATE`` is the lock that the update takes anyway, so it
+    holds up nothing more."""
+    project_pk = (
+        XForm.objects.filter(pk=xform_pk).values_list("project_id", flat=True).first()
+    )
+    list(
+        Project.objects.select_for_update(no_key=True)
+        .filter(pk=project_pk)
+        .values_list("pk", flat=True)
+    )
+
+
 def _update_xform_submission_count_delete(instance):
     """Updates the XForm submissions count on deletion of a submission."""
     with transaction.atomic():
+        _lock_project_of_form(instance.xform_id)
         try:
             xform = XForm.objects.select_for_update().get(pk=instance.xform.pk)
         except XForm.DoesNotExist:

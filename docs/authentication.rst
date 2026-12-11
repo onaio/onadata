@@ -74,6 +74,8 @@ confidential client using this flow must use Proof Key for Code Exchange
 1. Register your client application with Ona - `register`_
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
+
 -  ``name`` - name of your application
 -  ``client_type`` - select public or confidential as appropriate
 -  ``authorization_grant_type`` - select Authorization code
@@ -110,6 +112,8 @@ Do not reuse this example pair in an application.
 
 3. Authorize the client application
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A deployment can require a step-up grant for this change. See :ref:`handle-step-up-challenge`.
 
 Direct the user's browser to the authorization endpoint with the derived
 challenge and the challenge method set to exactly ``S256``:
