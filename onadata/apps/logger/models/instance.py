@@ -1014,8 +1014,9 @@ def post_save_submission(sender, instance=None, created=False, **kwargs):
 @use_master
 def permanently_delete_attachments(sender, instance=None, created=False, **kwargs):
     if instance:
-        attachments = instance.attachments.all()
-        for attachment in queryset_iterator(attachments):
+        # Deleting the submission also deletes its soft deleted attachments
+        attachment_qs = instance.attachments(manager="all_objects").all()
+        for attachment in queryset_iterator(attachment_qs):
             # pylint: disable=expression-not-assigned
             storage.exists(attachment.media_file.name) and storage.delete(
                 attachment.media_file.name
