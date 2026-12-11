@@ -129,8 +129,8 @@ def eu_consent_path() -> tuple:
     )
 
 
-#: ``str.lower`` also maps a letter such as the Kelvin sign U+212A to ``k``,
-#: but ``email__iexact`` on PostgreSQL does not.
+#: The ona-oidc binding folds only ASCII letters. ``str.lower`` also maps
+#: letters such as the Kelvin sign U+212A to ``k``.
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 

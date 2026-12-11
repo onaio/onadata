@@ -58,7 +58,7 @@ class TestPolicy(TestCase):
 
 
 class TestComparableEmail(SimpleTestCase):
-    """``comparable_email`` folds case as login does for an address."""
+    """``comparable_email`` folds an address as the ona-oidc binding does."""
 
     def test_ascii_case_does_not_count(self):
         """Login finds an account by address whatever its ASCII case."""
@@ -73,8 +73,9 @@ class TestComparableEmail(SimpleTestCase):
         )
 
     def test_only_ascii_letters_are_folded(self):
-        """``str.lower`` maps the Kelvin sign U+212A to ``k`` and U+00C4 to
-        U+00E4. Login on PostgreSQL does not match either to its fold."""
+        """The ona-oidc binding folds only ASCII letters. ``str.lower`` also
+        maps the Kelvin sign U+212A to ``k`` and U+00C4 to U+00E4, so it would
+        call two addresses the same that the binding tells apart."""
         self.assertNotEqual(
             comparable_email("\u212aim@example.org"),
             comparable_email("kim@example.org"),
