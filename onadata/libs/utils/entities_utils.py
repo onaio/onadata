@@ -189,6 +189,25 @@ def _get_entity_patch(
     return patch_data
 
 
+def _get_applied_update_nodes(applied_history: EntityHistory, entity: Entity) -> list:
+    """Return the entity nodes of an earlier applied version that update an Entity
+
+    :param applied_history: The Entity history of the applied submission
+    :param entity: The Entity
+    :return: The applied entity XML nodes updating the Entity
+    """
+    if not applied_history.xml:
+        return []
+
+    return [
+        applied_node
+        for applied_node in get_entity_nodes_from_xml(applied_history.xml)
+        if _parse_entity_uuid(applied_node.getAttribute("id")) == entity.uuid
+        and applied_node.getAttribute("dataset") == entity.entity_list.name
+        and _is_mutation(applied_node, "update")
+    ]
+
+
 def _get_applied_entity_json(
     applied_history: EntityHistory,
     instance: Instance,
@@ -203,16 +222,7 @@ def _get_applied_entity_json(
     :param entity: The Entity being updated
     :return: Entity json from the applied entity nodes, empty if none match
     """
-    if not applied_history.xml:
-        return {}
-
-    applied_nodes = [
-        applied_node
-        for applied_node in get_entity_nodes_from_xml(applied_history.xml)
-        if _parse_entity_uuid(applied_node.getAttribute("id")) == entity.uuid
-        and applied_node.getAttribute("dataset") == registration_form.entity_list.name
-        and _is_mutation(applied_node, "update")
-    ]
+    applied_nodes = _get_applied_update_nodes(applied_history, entity)
 
     return _get_entity_patch(
         instance, registration_form, applied_nodes, applied_history.form_version
@@ -309,10 +319,6 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         return
 
     entity_nodes = get_entity_nodes_from_xml(instance.xml)
-
-    if not entity_nodes:
-        return
-
     # An edit can restore an earlier version's XML, so only each Entity's
     # latest update from this submission counts as already applied
     latest_history_qs = EntityHistory.objects.filter(
@@ -329,6 +335,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     # A repeat can create multiple Entities or update the same Entity more
     # than once, so entity nodes are grouped by the Entity they target
     entity_node_groups: dict[tuple[RegistrationForm, UUID], list] = {}
+    updated_entity_ids = set()
 
     for entity_node in entity_nodes:
         entity_id = entity_node.getAttribute("id")
@@ -383,6 +390,9 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
             if _is_mutation(entity_node, "update")
         ]
 
+        if update_nodes:
+            updated_entity_ids.add(entity.pk)
+
         # Re-saving an unchanged submission must not overwrite later updates
         if (
             update_nodes
@@ -391,6 +401,31 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         ):
             _update_entity_from_instance(
                 entity, instance, registration_form, update_nodes, created
+            )
+
+    # An edit that no longer updates an Entity is recorded without changing
+    # it, so restoring the update in a later edit applies it
+    dropped_history_qs = (
+        EntityHistory.objects.filter(
+            instance=instance,
+            pk=Subquery(latest_history_qs.values("pk")[:1]),
+            entity__deleted_at__isnull=True,
+        )
+        .exclude(xml=instance.xml)
+        .exclude(entity_id__in=updated_entity_ids)
+        .select_related("entity__entity_list", "registration_form")
+    )
+
+    for history in dropped_history_qs:
+        if _get_applied_update_nodes(history, history.entity):
+            history.entity.history.create(
+                registration_form=history.registration_form,
+                xml=instance.xml,
+                instance=instance,
+                form_version=instance.version,
+                json=history.entity.json,
+                created_by=instance.user,
+                mutation_type=EntityHistory.MutationType.UPDATE,
             )
 
 

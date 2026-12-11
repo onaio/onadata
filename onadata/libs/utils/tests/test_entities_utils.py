@@ -399,6 +399,24 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["year_planted"], "2020")
         self.assertEqual(entity.history.count(), history_count)
 
+    def test_edit_restoring_disabled_update_applies_it(self):
+        """Restoring an update an earlier edit turned off applies its values"""
+        entity, update_instance = self._create_updated_tree_entity()
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28").replace(
+            'update="1"', 'update="0"'
+        )
+        update_instance.save()
+        create_or_update_entity_from_instance(update_instance)
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
     def test_edit_reentering_cleared_answer_applies_it(self):
         """Re-entering a cleared answer in a later edit applies the answer"""
         entity, update_instance = self._create_updated_tree_entity()
