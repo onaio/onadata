@@ -204,7 +204,7 @@ class TestExportTools(TestAbstractViewSet):
         submission.deleted_at = None
         submission.save()
         # Restore 1 attachment
-        attachment = Attachment.objects.first()
+        attachment = Attachment.all_objects.first()
         attachment.deleted_at = None
         attachment.save()
 

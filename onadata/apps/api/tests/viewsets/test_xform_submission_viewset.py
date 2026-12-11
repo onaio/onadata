@@ -2051,8 +2051,10 @@ class TestXFormSubmissionViewSet(TestAbstractViewSet, TransactionTestCase):
             f"http://testserver/{self.user.username}/submission",
         )
         self.assertEqual(Instance.objects.count(), 1)
-        self.assertEqual(Attachment.objects.count(), 3)
-        self.assertEqual(Attachment.objects.filter(name="1335783522563.jpg").count(), 2)
+        self.assertEqual(Attachment.all_objects.count(), 3)
+        self.assertEqual(
+            Attachment.all_objects.filter(name="1335783522563.jpg").count(), 2
+        )
 
     def _post_enc_submission(
         self,

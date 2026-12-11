@@ -1323,13 +1323,15 @@ class DeleteXFormSubmissionsTestCase(TestBase):
         self._make_submissions()
         # Ordered so the two reads of instances[0] in a test agree. Not list():
         # it must stay unevaluated until the tests below read it, after mutating.
-        self.instances = self.xform.instances.order_by("pk")
+        self.instances = self.xform.instances(manager="all_objects").order_by("pk")
 
     def test_soft_delete_all(self):
         """All submissions are soft deleted"""
         delete_xform_submissions(self.xform, self.user)
 
-        self.assertEqual(Instance.objects.filter(deleted_at__isnull=False).count(), 4)
+        self.assertEqual(
+            Instance.all_objects.filter(deleted_at__isnull=False).count(), 4
+        )
         self.xform.refresh_from_db()
         self.assertEqual(self.xform.num_of_submissions, 0)
 
@@ -1348,7 +1350,9 @@ class DeleteXFormSubmissionsTestCase(TestBase):
             self.xform, self.user, instance_ids=[self.instances[0].pk]
         )
 
-        self.assertEqual(Instance.objects.filter(deleted_at__isnull=False).count(), 1)
+        self.assertEqual(
+            Instance.all_objects.filter(deleted_at__isnull=False).count(), 1
+        )
         self.xform.refresh_from_db()
         self.assertEqual(self.xform.num_of_submissions, 3)
 

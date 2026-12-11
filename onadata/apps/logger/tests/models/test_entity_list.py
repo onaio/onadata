@@ -135,9 +135,9 @@ class EntityListTestCase(TestBase):
             follow_up_form = self._publish_follow_up_form(self.user)
             entity_list.soft_delete(self.user)
             entity_list.refresh_from_db()
-            follow_up_form_meta_datum = follow_up_form.metadata_set.get(
-                data_value=f"entity_list {entity_list.pk} trees"
-            )
+            follow_up_form_meta_datum = follow_up_form.metadata_set(
+                manager="all_objects"
+            ).get(data_value=f"entity_list {entity_list.pk} trees")
 
             self.assertEqual(entity_list.deleted_at, self.mocked_now)
             self.assertEqual(entity_list.deleted_by, self.user)
@@ -182,7 +182,9 @@ class EntityListTestCase(TestBase):
 
         self.assertIsNone(new_entity_list.deleted_at)
         self.assertEqual(
-            EntityList.objects.filter(name=dataset_name, project=self.project).count(),
+            EntityList.all_objects.filter(
+                name=dataset_name, project=self.project
+            ).count(),
             2,
         )
 

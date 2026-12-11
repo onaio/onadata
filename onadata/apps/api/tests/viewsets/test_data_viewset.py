@@ -1963,7 +1963,9 @@ class TestDataViewSet(SerializeMixin, TestBase):
         request = self.factory.delete("/", **self.extra)
         response = view(request, pk=formid, dataid=dataid)
         self.assertEqual(response.status_code, 204)
-        first_xform_instance = self.xform.instances.filter(pk=dataid)
+        first_xform_instance = self.xform.instances(manager="all_objects").filter(
+            pk=dataid
+        )
         self.assertEqual(first_xform_instance[0].deleted_by, request.user)
 
         # second delete of same submission should return 404
@@ -2023,7 +2025,7 @@ class TestDataViewSet(SerializeMixin, TestBase):
 
         self.assertEqual(response.status_code, 204)
 
-        instance = self.xform.instances.first()
+        instance = self.xform.instances(manager="all_objects").get(pk=dataid)
         self.assertTrue(mock.called)
         mock.assert_called_once_with(instance)
         self.assertEqual(mock.call_count, 1)
@@ -2900,7 +2902,9 @@ class TestDataViewSet(SerializeMixin, TestBase):
         self.assertTrue(mock_signal.called)
 
         # get the soft deleted instance
-        first_xform_instance = self.xform.instances.get(pk=dataid)
+        first_xform_instance = self.xform.instances(manager="all_objects").get(
+            pk=dataid
+        )
         self.assertEqual(first_xform_instance.deleted_by, request.user)
 
         # return 404 if all instances dont have geoms
@@ -2918,7 +2922,7 @@ class TestDataViewSet(SerializeMixin, TestBase):
         self.assertEqual(feature["type"], "Feature")
         self.assertEqual(feature["geometry"], None)
         self.assertTrue(isinstance(feature["properties"], dict))
-        self.assertEqual(self.xform.instances.count(), 2)
+        self.assertEqual(self.xform.instances(manager="all_objects").count(), 2)
         self.assertEqual(self.xform.polygon_xpaths(), ["shape"])
         self.assertEqual(self.xform.geotrace_xpaths(), ["path"])
 
@@ -2952,7 +2956,9 @@ class TestDataViewSet(SerializeMixin, TestBase):
         self.assertTrue(mock_signal.called)
 
         # get the soft deleted instance
-        first_xform_instance = self.xform.instances.get(pk=dataid)
+        first_xform_instance = self.xform.instances(manager="all_objects").get(
+            pk=dataid
+        )
         self.assertEqual(first_xform_instance.deleted_by, request.user)
 
         # return 404 if all instances dont have geoms
