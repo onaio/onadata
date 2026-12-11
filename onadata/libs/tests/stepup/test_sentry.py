@@ -217,3 +217,18 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
             f"form {id_string} failed; grant_type authorization_code",
         )
         self.assertEqual(scrubbed["extra"]["key"], FILTERED)
+
+    def test_sensitive_variables_arguments_are_filtered(self):
+        """Sentry sends ``func_args`` as a list of argument reprs."""
+        frame = {"vars": {"func_args": ["<Device: 1>", "'742913'"], "self": "x"}}
+        event = {"exception": {"values": [{"stacktrace": {"frames": [frame]}}]}}
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        self.assertNotIn("742913", repr(scrubbed))
+        self.assertEqual(
+            scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"][
+                "self"
+            ],
+            "x",
+        )
