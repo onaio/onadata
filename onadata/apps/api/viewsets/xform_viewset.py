@@ -510,6 +510,15 @@ def _disables_encryption(xform, validated_data):
     )
 
 
+def _replaces_public_key(xform, validated_data):
+    """A new key on an encrypted form encrypts the next submissions for
+    whoever holds its private key, which for a stolen session is the same as
+    turning encryption off."""
+    return xform.encrypted and (
+        validated_data.get("public_key", xform.public_key) != xform.public_key
+    )
+
+
 # pylint: disable=too-many-ancestors
 class XFormViewSet(
     AnonymousUserPublicFormsMixin,
@@ -1115,7 +1124,8 @@ class XFormViewSet(
                 ),
                 (
                     GATE_DISABLE_FORM_ENCRYPTION,
-                    lambda: _disables_encryption(xform, validated_data),
+                    lambda: _disables_encryption(xform, validated_data)
+                    or _replaces_public_key(xform, validated_data),
                 ),
                 (
                     GATE_SHARE_FORM_ADMIN,

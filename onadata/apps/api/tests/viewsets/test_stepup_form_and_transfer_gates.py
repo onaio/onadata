@@ -14,6 +14,8 @@ from django.db import connection
 from django.shortcuts import get_object_or_404
 from django.test.utils import CaptureQueriesContext, override_settings
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from kombu.exceptions import OperationalError
 from oidc.stepup_grants import spend_grant
 
@@ -458,6 +460,74 @@ class TestDisableFormEncryptionGate(GateTestCase):
         self.assertIn("not via managed keys", str(response.data))
         self.assert_unspent(grant)
         self.assertTrue(self._encrypted())
+
+
+def _new_public_key():
+    """A PEM RSA public key, as a client sends it."""
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return (
+        private_key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+
+
+@gating(GATE_DISABLE_FORM_ENCRYPTION)
+class TestReplaceFormKeyGate(GateTestCase):
+    """A new public key on an encrypted form encrypts the next submissions for
+    whoever holds its private key. For a stolen session, that is the same as
+    turning encryption off."""
+
+    audience = GATE_DISABLE_FORM_ENCRYPTION
+
+    def setUp(self):
+        super().setUp()
+        self._publish_xls_form_to_project()
+        self.first_key = _new_public_key()
+        response = self._patch_form({"public_key": self.first_key})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.xform.refresh_from_db()
+        self.assertTrue(self.xform.encrypted)
+        self.assertFalse(self.xform.is_managed)
+        self.stored_key = self.xform.public_key
+        self.assertTrue(self.stored_key)
+
+    def _key(self):
+        self.xform.refresh_from_db()
+        return self.xform.public_key
+
+    def test_replacing_the_key_is_challenged(self):
+        """Without a grant, a new key answers 401 and the form keeps its key."""
+        response = self._patch_form({"public_key": _new_public_key()})
+
+        self.assert_challenged(response)
+        self.assertEqual(self._key(), self.stored_key)
+        self.assertIn(self.stored_key, self.xform.xml)
+
+    def test_a_grant_lets_the_key_change(self):
+        """A grant puts the new key on the form and is spent."""
+        grant = self._grant()
+
+        response = self._patch_form(
+            {"public_key": _new_public_key()}, self._with_grant(grant)
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotEqual(self._key(), self.stored_key)
+        self.assertTrue(self.xform.encrypted)
+        self.assert_spent(grant)
+
+    def test_sending_the_same_key_is_not_challenged(self):
+        """Only a different key is gated."""
+        self.assert_challenged(self._patch_form({"public_key": _new_public_key()}))
+
+        response = self._patch_form({"public_key": self.first_key})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._key(), self.stored_key)
 
 
 @gating(GATE_PUBLISH_DATA)

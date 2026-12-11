@@ -1737,6 +1737,27 @@ class PublishXmlFormReplaceTestCase(TestBase):
         self.assertEqual(xform.version, version)
         self.assertIn("base64RsaPublicKey", xform.xml)
 
+    def test_xml_with_another_key_cannot_replace_an_encrypted_form(self):
+        """The replacement would encrypt the next submissions for whoever
+        holds the other key, so it is refused and the form keeps its key."""
+        xform = self._managed_encrypted_form_with_a_submission()
+        version = xform.version
+        xml = xform.xml.replace("fake-public-key", "another-public-key")
+        self.assertIn("another-public-key", xml)
+
+        with self.assertRaisesMessage(XLSFormError, "a different public key"):
+            publish_xml_form(
+                ContentFile(xml.encode(), name="transportation.xml"),
+                self.user,
+                self.project,
+                xform.id_string,
+            )
+
+        xform.refresh_from_db()
+        self.assertEqual(xform.version, version)
+        self.assertIn("fake-public-key", xform.xml)
+        self.assertNotIn("another-public-key", xform.xml)
+
     def test_xml_with_a_key_replaces_an_encrypted_form(self):
         """An XML form that carries a public key keeps the form encrypted."""
         xform = self._managed_encrypted_form_with_a_submission()

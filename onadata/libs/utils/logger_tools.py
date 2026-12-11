@@ -1182,6 +1182,22 @@ def _set_version_in_xform_xml(xml_str, id_string, version):
     return doc.toxml()
 
 
+def _check_replacement_key(dd, public_key):
+    """Refuse to replace the encrypted form ``dd`` with an XML form whose
+    public key is missing or is not the key of ``dd``."""
+    if not public_key:
+        raise XLSFormError(
+            _(
+                "This form is encrypted, and the XML form has no public key. "
+                "To turn off encryption, use the encryption setting of the form."
+            )
+        )
+    if public_key != dd.json_dict().get("public_key"):
+        raise XLSFormError(
+            _("This form is encrypted, and the XML form has a different public key.")
+        )
+
+
 @TrackObjectEvent(
     user_field="user",
     properties={"created_by": "user", "xform_id": "pk", "xform_name": "title"},
@@ -1199,13 +1215,8 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
         dd = DataDictionary.objects.get(
             user=user, id_string=id_string, project=project, deleted_at__isnull=True
         )
-        if dd.encrypted and not json.loads(form_json).get("public_key"):
-            raise XLSFormError(
-                _(
-                    "This form is encrypted, and the XML form has no public key. "
-                    "To turn off encryption, use the encryption setting of the form."
-                )
-            )
+        if dd.encrypted:
+            _check_replacement_key(dd, json.loads(form_json).get("public_key"))
         new_version = xml_version
         if xml_version:
             new_version = dd.get_unique_version(xml_version)
