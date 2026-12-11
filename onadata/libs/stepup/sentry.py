@@ -46,8 +46,10 @@ _NAMES = "|".join(sorted(HIDDEN_NAMES))
 _QUERY_PAIR = re.compile(rf"(?<![A-Za-z0-9_])({_NAMES})=[^&\s#'\"]*")
 # A pair in a repr or JSON, such as {'code': ['x']} or "state": "y".
 _QUOTED_PAIR = re.compile(rf"""(['"])({_NAMES})\1(\s*:\s*\[?\s*)(['"])[^'"]*\4""")
-# The cache key of a step-up state ends with the state itself.
-_STATE_KEY = re.compile(r"(oidc:step-up[^:\s'\"]*:)[A-Za-z0-9_\-]+")
+# The cache key of a step-up state ends with the state itself. With
+# ``send_default_pii``, a Redis breadcrumb carries the state record after the
+# key, so the rest of the text is hidden too.
+_STATE_KEY = re.compile(r"(oidc:step-up[^:\s'\"]*:)[A-Za-z0-9_\-]+.*", re.DOTALL)
 
 
 def _hides(name) -> bool:

@@ -176,6 +176,24 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
         self.assertEqual(scrubbed["message"], "form published today")
         self.assertEqual(scrubbed["extra"]["state"], FILTERED)
 
+    def test_a_state_record_written_to_redis_is_filtered(self):
+        """With ``send_default_pii``, Sentry's Redis integration puts the
+        command's values in the breadcrumb, after the key."""
+        record = (
+            "b'\\x80\\x05\\x95code_verifier\\x94\\x8c+verifier-abcdefghijklmnop"
+            "\\x94\\x8c\\x05nonce\\x94\\x8c\\x16nonce-abcdefghijklmnop'"
+        )
+        crumb = {
+            "category": "redis",
+            "message": f"SET ':1:oidc:step-up:st4te-abcdefghijklmnop' {record} 600",
+        }
+
+        scrubbed = scrub_step_up_secrets({"breadcrumbs": {"values": [crumb]}}, None)
+
+        message = scrubbed["breadcrumbs"]["values"][0]["message"]
+        self.assertEqual(message, f"SET ':1:oidc:step-up:{FILTERED}")
+        self.assertIn("verifier-abcdefghijklmnop", crumb["message"])
+
     def test_a_found_secret_is_hidden_wherever_it_occurs(self):
         """Sentry quotes frame strings and keeps the header's case. A secret
         found under a hidden name is also hidden in other text."""

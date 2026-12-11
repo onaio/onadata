@@ -480,6 +480,9 @@ profile gets no challenge.
    tokens, also inside dicts, query strings and the text of a ``QueryDict``.
    It also hides each such value where it occurs in other text, such as the
    step-up state in a cache key.
+   Keep ``send_default_pii`` off. With it on, Sentry's Redis integration
+   sends the values of each cache command in a breadcrumb. The hook hides
+   the text after a step-up state key, but not the values of other keys.
 
    Sentry does not pass performance traces to ``before_send``. If tracing is
    on, also give the hook as ``before_send_transaction``. Without it, a cache
