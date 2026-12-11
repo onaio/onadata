@@ -508,6 +508,19 @@ class TestXForm(TestBase):
         calls = [call(self.project.pk), call(self.project.pk)]
         mock_clear_project_cache.assert_has_calls(calls, any_order=True)
 
+    def test_restore_deleted_source_form(self):
+        """Restoring a source form restores the merged dataset deleted with it"""
+        merged_xf = self._create_merged_dataset()
+        xform = XForm.objects.get(id_string="a")
+        xform.soft_delete(self.user)
+        merged_xf.refresh_from_db()
+        self.assertIsNotNone(merged_xf.deleted_at)
+
+        xform.restore()
+
+        merged_xf.refresh_from_db()
+        self.assertIsNone(merged_xf.deleted_at)
+
     def test_update_num_of_decrypted_submissions_unmanaged(self):
         """update_num_of_decrypted_submissions() returns unmanaged form"""
         self._publish_transportation_form()

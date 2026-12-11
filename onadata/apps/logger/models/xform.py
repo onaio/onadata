@@ -1484,13 +1484,17 @@ class XForm(XFormMixin, BaseModel):
             ]
         )
         # Restore associated filtered datasets
-        for dataview in self.dataview_set.all():
+        for dataview in self.dataview_set(manager="all_objects").all():
             dataview.restore()
         # Restore associated Merged-Datasets
-        for merged_dataset in self.mergedxform_ptr.filter(deleted_at__isnull=False):
+        for merged_dataset in self.mergedxform_ptr(manager="all_objects").filter(
+            deleted_at__isnull=False
+        ):
             merged_dataset.restore()
         # Restore associated Form Media Files
-        for metadata in self.metadata_set.filter(deleted_at__isnull=False):
+        for metadata in self.metadata_set(manager="all_objects").filter(
+            deleted_at__isnull=False
+        ):
             metadata.restore()
 
         self._refresh_merged_datasets()
