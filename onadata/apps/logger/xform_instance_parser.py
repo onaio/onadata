@@ -561,7 +561,10 @@ def get_entity_group_data(entity_node):
                 Node.CDATA_SECTION_NODE,
             ):
                 group_data[xpath_from_xml_node(child)] = child.childNodes[0].nodeValue
-            elif not child.childNodes:
+            elif all(
+                node.nodeType in (Node.COMMENT_NODE, Node.PROCESSING_INSTRUCTION_NODE)
+                for node in child.childNodes
+            ):
                 group_data[xpath_from_xml_node(child)] = ""
             else:
                 collect(child)
