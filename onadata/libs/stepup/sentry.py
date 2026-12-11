@@ -55,10 +55,19 @@ def _hides(name) -> bool:
     return text in HIDDEN_NAMES or "grant" in text
 
 
+# Common names whose values are hidden where they occur, but not looked for
+# in other text, because they often hold ordinary data such as a form id.
+_NOT_SEARCHED = frozenset({"key", "bin_key", "token", "otp_token", "grant_type"})
+
+
+def _searched(name) -> bool:
+    return _hides(name) and str(name).lower() not in _NOT_SEARCHED
+
+
 def _secrets_in(value, found):
     if isinstance(value, dict):
         for name, item in value.items():
-            if _hides(name) and isinstance(item, str):
+            if _searched(name) and isinstance(item, str):
                 found.add(item.strip("'\""))
             _secrets_in(item, found)
     elif isinstance(value, (list, tuple)):

@@ -200,3 +200,20 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
         self.assertEqual(
             scrubbed["exception"]["values"][0]["value"], f"no entry for {FILTERED}"
         )
+
+    def test_common_names_are_hidden_only_where_they_occur(self):
+        """A form id under ``key`` is hidden as that variable, but stays
+        readable in the message."""
+        id_string = "transportation_2011_07_25"
+        event = {
+            "message": f"form {id_string} failed; grant_type authorization_code",
+            "extra": {"key": id_string, "grant_type": "authorization_code"},
+        }
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        self.assertEqual(
+            scrubbed["message"],
+            f"form {id_string} failed; grant_type authorization_code",
+        )
+        self.assertEqual(scrubbed["extra"]["key"], FILTERED)
