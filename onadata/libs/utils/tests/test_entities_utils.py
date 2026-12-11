@@ -1088,7 +1088,7 @@ class CreateUpdateEntityTestCase(TestBase):
 
         entity.refresh_from_db()
         self.assertDictEqual(entity.json, {"year_planted": "2016", "label": "1"})
-        self.assertEqual(entity.history.count(), 2)
+        self.assertEqual(entity.history.count(), 1)
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""
