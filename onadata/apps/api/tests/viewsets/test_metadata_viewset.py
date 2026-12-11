@@ -502,8 +502,7 @@ class TestMetaDataViewSet(TestAbstractViewSet):
         self.xform.soft_delete()
         request = self.factory.get("/", data, **self.extra)
         response = self.view(request)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data, [])
+        self.assertEqual(response.status_code, 404)
 
     def test_project_metadata_has_project_field(self):
         self._add_project_metadata(
