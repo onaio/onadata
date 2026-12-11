@@ -9,7 +9,7 @@ from uuid import UUID
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import OuterRef, QuerySet, Subquery
 from django.utils.translation import gettext as _
 
 from multidb.pinning import use_master
@@ -313,10 +313,17 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     if not entity_nodes:
         return
 
+    # An edit can restore an earlier version's XML, so only each Entity's
+    # latest update from this submission counts as already applied
+    latest_history_qs = EntityHistory.objects.filter(
+        instance=instance, entity_id=OuterRef("entity_id")
+    ).order_by("-pk")
     applied_entity_ids = set(
-        EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
-            "entity_id", flat=True
-        )
+        EntityHistory.objects.filter(
+            instance=instance,
+            xml=instance.xml,
+            pk=Subquery(latest_history_qs.values("pk")[:1]),
+        ).values_list("entity_id", flat=True)
     )
 
     # A repeat can create multiple Entities or update the same Entity more
