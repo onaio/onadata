@@ -143,7 +143,7 @@ class TestStepUpViewSet(TestAbstractViewSet):
             "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
             return_value=("https://idp.test/authorize?acr_values=mfa", "state-1"),
         ):
-            response = self.client.get(
+            response = self.client.post(
                 reverse("stepup-start"),
                 {"audience": "require-auth-toggle"},
                 HTTP_ACCEPT="text/html,*/*;q=0.8",
@@ -163,7 +163,7 @@ class TestStepUpViewSet(TestAbstractViewSet):
             "onadata.apps.api.viewsets.stepup_viewset.start_step_up",
             return_value=("https://idp.test/authorize?acr_values=mfa", "state-1"),
         ):
-            response = self.client.get(
+            response = self.client.post(
                 reverse("stepup-start"),
                 {"audience": "require-auth-toggle"},
                 HTTP_ACCEPT="text/html",
