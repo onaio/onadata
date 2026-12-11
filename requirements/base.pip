@@ -265,7 +265,7 @@ oauthlib==4.0.1
     #   -r requirements/base.in
     #   django-oauth-toolkit
     #   requests-oauthlib
-ona-oidc @ git+https://github.com/onaio/ona-oidc.git@8b359466b2bc607f6d1e35e9fbe3b746f3999bf5
+ona-oidc @ git+https://github.com/onaio/ona-oidc.git@7bddda791b1f8309a39b230a3085a2259855a340
     # via -r requirements/base.in
 openpyxl==3.1.5
     # via
@@ -314,7 +314,7 @@ python-dateutil==2.9.0.post0
     #   celery
     #   onadata
     #   tableschema
-python-digest @ git+https://github.com/onaio/python-digest.git@7bddda791b1f8309a39b230a3085a2259855a340
+python-digest @ git+https://github.com/onaio/python-digest.git@08267ca8afc1a52f91352ebb5385e8e6d074fc36
     # via -r requirements/base.in
 python-json2xlsclient @ git+https://github.com/onaio/python-json2xlsclient.git@62b4645f7b4f2684421a13ce98da0331a9dd66a0
     # via -r requirements/base.in
