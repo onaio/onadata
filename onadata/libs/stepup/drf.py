@@ -189,8 +189,10 @@ class RequiresStepUp:
         """DRF's update with a gate between validating and writing.
 
         ``refusal_for(instance, validated_data)`` returns None to proceed or a
-        Response to answer instead. Validating first means a request the write
-        would reject is answered 400 before any grant is spent.
+        Response to answer instead. Validating first means a request that
+        validation rejects is answered 400 before any grant is spent. A refusal
+        that only the save makes, such as a version that ``XForm.save``
+        rejects, comes after the grant is spent.
 
         Where the deployment gates any action, the row stays locked from the
         gate decision to the end of the save. A concurrent change, such as an
