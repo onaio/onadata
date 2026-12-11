@@ -73,7 +73,7 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
 
     @action(
         detail=False,
-        methods=["get"],
+        methods=["post"],
         url_path="start",
         renderer_classes=(JSONRenderer,),
     )
@@ -85,7 +85,8 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         caller must open its popup inside the click handler, because browsers
         block a popup opened later from an async response.
         """
-        audience = str(request.query_params.get("audience", "")).strip()
+        data = request.data if isinstance(request.data, Mapping) else {}
+        audience = str_field(data, "audience")
         if not audience or not is_gated(audience):
             return Response({"error": NOT_GATED}, status=status.HTTP_400_BAD_REQUEST)
         if is_local_mode():

@@ -46,7 +46,8 @@ To do an action that a deployment can gate, do these steps:
      ``/api/v1/stepup/callback``. A browser must open this popup from the
      click of the user, because browsers block a popup from a later response.
      To get the URL before the gated request, call
-     ``GET /api/v1/stepup/start?audience=...``. It answers only in JSON.
+     ``POST /api/v1/stepup/start`` with an ``audience`` field in the body.
+     It answers only in JSON. With a Django session, it checks CSRF.
 
 4. Send the same request again with the grant. Put the grant in a ``grant``
    field in the body. If the request has no body, put the grant in the
@@ -98,7 +99,7 @@ A gated request can also get these answers:
   an authenticator.
 - **503** with ``"error": "step_up_unavailable"``. The deployment is in
   federated mode, but no provider is configured, or the provider has no
-  endpoints. ``GET /api/v1/stepup/start`` gives the same answer. Start and
+  endpoints. ``POST /api/v1/stepup/start`` gives the same answer. Start and
   ``POST /api/v1/totp/verify`` also give it if the cache does not store the
   step-up state or the grant. Try again later.
 - **400** with ``"error": "one_gated_change_per_request"`` and an

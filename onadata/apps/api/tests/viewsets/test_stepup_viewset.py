@@ -87,8 +87,13 @@ class TestStepUpViewSet(TestAbstractViewSet):
     """Where the popup starts, and what comes back to it."""
 
     def _start(self, audience):
-        view = StepUpViewSet.as_view({"get": "start"})
-        return view(self.factory.get("/", {"audience": audience}, **self.extra))
+        view = StepUpViewSet.as_view({"post": "start"})
+        return view(self.factory.post("/", {"audience": audience}, **self.extra))
+
+    def test_start_accepts_only_post(self):
+        """A GET from another site cannot start a flow. A POST checks CSRF
+        for a Django session."""
+        self.assertEqual(StepUpViewSet.start.mapping, {"post": "start"})
 
     def _callback(self, accept=None, **params):
         view = StepUpViewSet.as_view({"get": "callback"})
