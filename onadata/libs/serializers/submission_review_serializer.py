@@ -6,7 +6,7 @@ from __future__ import unicode_literals
 
 from django.db import transaction
 
-from multidb.pinning import use_master
+from multidb.pinning import pin_this_thread, this_thread_is_pinned, unpin_this_thread
 from rest_framework import exceptions, serializers
 
 from onadata.apps.logger.models import Note, SubmissionReview
@@ -81,22 +81,29 @@ class SubmissionReviewSerializer(serializers.ModelSerializer):
         """
         note_data = validated_data.pop("note")
 
-        with use_master, transaction.atomic():
-            try:
-                instance = SubmissionReview.objects.select_for_update().get(
-                    pk=instance.pk, deleted_at__isnull=True
-                )
-            except SubmissionReview.DoesNotExist as exc:
-                raise exceptions.NotFound() from exc
+        # use_master keeps one entry state per thread, which nested calls overwrite
+        was_pinned = this_thread_is_pinned()
+        pin_this_thread()
+        try:
+            with transaction.atomic():
+                try:
+                    instance = SubmissionReview.objects.select_for_update().get(
+                        pk=instance.pk, deleted_at__isnull=True
+                    )
+                except SubmissionReview.DoesNotExist as exc:
+                    raise exceptions.NotFound() from exc
 
-            note = instance.note
-            note.note = note_data["note"]
-            note.save()
+                note = instance.note
+                note.note = note_data["note"]
+                note.save()
 
-            update_fields = ["date_modified"]
-            if "status" in validated_data:
-                instance.status = validated_data["status"]
-                update_fields.append("status")
-            instance.save(update_fields=update_fields)
+                update_fields = ["date_modified"]
+                if "status" in validated_data:
+                    instance.status = validated_data["status"]
+                    update_fields.append("status")
+                instance.save(update_fields=update_fields)
+        finally:
+            if not was_pinned:
+                unpin_this_thread()
 
         return instance

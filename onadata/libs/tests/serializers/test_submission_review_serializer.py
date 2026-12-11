@@ -6,6 +6,7 @@ from __future__ import unicode_literals
 
 from django.http import HttpRequest
 from django.utils import timezone
+from multidb.pinning import this_thread_is_pinned, unpin_this_thread
 from rest_framework.exceptions import NotFound, ValidationError
 
 from onadata.apps.logger.models import Instance, Note, SubmissionReview
@@ -156,6 +157,25 @@ class TestSubmissionReviewSerializer(TestBase):
         serializer_instance.save()
 
         self.assertEqual(serializer_instance.data["status"], SubmissionReview.REJECTED)
+
+    def test_comment_edit_leaves_unpinned_thread_unpinned(self):
+        """Editing only the comment leaves later reads on the read replicas"""
+        self._create_submission_review()
+        submission_review = SubmissionReview.objects.first()
+        request = HttpRequest()
+        request.user = self.user
+        serializer_instance = SubmissionReviewSerializer(
+            instance=submission_review,
+            data={"note": "Goodbye"},
+            partial=True,
+            context={"request": request},
+        )
+        self.assertTrue(serializer_instance.is_valid())
+        unpin_this_thread()
+
+        serializer_instance.save()
+
+        self.assertFalse(this_thread_is_pinned())
 
     def _edit_review_after(self, side_effect, data):
         """Edits the review with data, running side_effect once it is loaded"""
