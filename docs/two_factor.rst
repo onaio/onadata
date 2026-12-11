@@ -437,9 +437,12 @@ profile gets no challenge.
    ``client_unconfigured`` if ona-oidc cannot read the client settings or
    ``ISSUER``, or
    ``claim_unconfigured`` if ``CLAIM`` or ``SATISFIED_BY`` is not valid.
-   ``start`` answers **400** with ``not_gated`` if this deployment does not
-   gate the audience. It gives the same answer, in either mode, if the body
-   is not a JSON object or has no ``audience`` text. In local mode, it
+   ``start`` reads a JSON, form-encoded or multipart body. Another content
+   type gets **415**, and a body that is not valid JSON gets **400** with a
+   ``detail``. ``start`` answers **400** with ``not_gated`` if this
+   deployment does not gate the audience. It gives the same answer, in
+   either mode, if the ``audience`` is missing or is not text, or if the
+   body is JSON but not an object. In local mode, it
    answers **400** with ``not_federated`` for a gated audience. On
    ``not_gated``, a client sends its request with no grant. The server
    still gates that request, so a gated action then gets its usual
