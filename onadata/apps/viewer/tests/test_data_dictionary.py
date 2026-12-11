@@ -66,6 +66,15 @@ class DataDictionaryTestCase(TestBase):
         data_dict.json = workbook_json
         data_dict.save()
 
+    def test_soft_delete(self):
+        """A published form can be soft deleted"""
+        data_dict = self._publish_markdown(self.registration_form, self.user)
+
+        data_dict.soft_delete()
+
+        data_dict.refresh_from_db()
+        self.assertIsNotNone(data_dict.deleted_at)
+
     def test_create_registration_form(self):
         """Registration form created successfully"""
         xform = self._publish_markdown(self.registration_form, self.user)
