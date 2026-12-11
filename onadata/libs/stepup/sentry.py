@@ -11,7 +11,9 @@ import re
 
 FILTERED = "[Filtered]"
 #: Names whose values are hidden: the OIDC callback parameters and tokens,
-#: and the local names in onadata.libs.stepup that hold a grant or a verifier.
+#: the local names in onadata.libs.stepup that hold a grant or a verifier,
+#: and the TOTP seed and code. Sentry ignores ``sensitive_variables``, so
+#: ``func_args``, where that decorator keeps the arguments, is hidden too.
 HIDDEN_NAMES = frozenset(
     {
         "code",
@@ -29,17 +31,21 @@ HIDDEN_NAMES = frozenset(
         "refresh_token",
         "presented",
         "from_body",
+        "key",
+        "bin_key",
+        "token",
+        "otp_token",
+        "func_args",
     }
 )
-# A secret shorter than this is not looked for in other text, so that a
-# short value, such as "1", does not hide unrelated text.
-_MIN_SECRET_LENGTH = 8
+# A value shorter than this is hidden only under its own name. It is not
+# looked for in other text, so that a word such as "published" stays.
+# States, codes and grants are longer.
+_MIN_SECRET_LENGTH = 16
 _NAMES = "|".join(sorted(HIDDEN_NAMES))
 _QUERY_PAIR = re.compile(rf"(?<![A-Za-z0-9_])({_NAMES})=[^&\s#'\"]*")
 # A pair in a repr or JSON, such as {'code': ['x']} or "state": "y".
-_QUOTED_PAIR = re.compile(
-    rf"""(['"])({_NAMES})\1(\s*:\s*\[?\s*)(['"])[^'"]*\4"""
-)
+_QUOTED_PAIR = re.compile(rf"""(['"])({_NAMES})\1(\s*:\s*\[?\s*)(['"])[^'"]*\4""")
 # The cache key of a step-up state ends with the state itself.
 _STATE_KEY = re.compile(r"(oidc:step-up[^:\s'\"]*:)[A-Za-z0-9_\-]+")
 

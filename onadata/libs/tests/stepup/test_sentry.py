@@ -138,7 +138,40 @@ class ScrubStepUpSecretsTestCase(SimpleTestCase):
         ]
         self.assertEqual(frame_vars["claims"]["sub"], "user-1")
         self.assertEqual(scrubbed["request"]["data"]["next"], "/x")
-        self.assertEqual(
-            scrubbed["breadcrumbs"]["values"][1]["message"], "SELECT 1"
-        )
+        self.assertEqual(scrubbed["breadcrumbs"]["values"][1]["message"], "SELECT 1")
         self.assertIn(state, repr(event))
+
+    def test_totp_secrets_in_frames_are_filtered(self):
+        """A database error in TOTP verify sends the seed and the code."""
+        frame = {
+            "vars": {
+                "key": "b'\\x01seed-bytes'",
+                "token": "528258",
+                "func_args": {"token": "528258"},
+                "step": 30,
+            }
+        }
+        event = {"exception": {"values": [{"stacktrace": {"frames": [frame]}}]}}
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        self.assertNotIn("seed-bytes", repr(scrubbed))
+        self.assertNotIn("528258", repr(scrubbed))
+        self.assertEqual(
+            scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"][
+                "step"
+            ],
+            30,
+        )
+
+    def test_a_short_word_value_is_not_hidden_elsewhere(self):
+        """Only secret-sized values are looked for in other text."""
+        event = {
+            "message": "form published today",
+            "extra": {"state": "published"},
+        }
+
+        scrubbed = scrub_step_up_secrets(event, None)
+
+        self.assertEqual(scrubbed["message"], "form published today")
+        self.assertEqual(scrubbed["extra"]["state"], FILTERED)
