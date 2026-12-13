@@ -751,7 +751,11 @@ class TestMoveFormIntoPublicProjectGate(GateTestCase):
         response = self._patch_project(self.public_project, self._with_grant(grant))
 
         self.assertEqual(response.status_code, 400, response.data)
-        self.assertIn("project", response.data)
+        self.assertEqual(
+            str(response.data["project"][0]),
+            "A form with the same id_string or sms_id_string already exists "
+            "in this project.",
+        )
         self.assert_unspent(grant)
         self._reload()
         self.assertEqual(self.xform.project, self.private_project)

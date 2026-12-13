@@ -571,8 +571,8 @@ class XFormSerializer(XFormBaseSerializer):
                 raise serializers.ValidationError(
                     {
                         "project": _(
-                            "Form with the same id_string already exists in "
-                            "this account"
+                            "A form with the same id_string or sms_id_string "
+                            "already exists in this project."
                         )
                     }
                 )
