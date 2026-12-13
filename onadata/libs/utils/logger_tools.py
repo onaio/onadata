@@ -1183,9 +1183,9 @@ def _set_version_in_xform_xml(xml_str, id_string, version):
 
 
 def same_public_key(key, other):
-    """Whether ``key`` and ``other`` are one key. PEM text can break its
-    lines anywhere, and an XML attribute turns its line breaks into spaces,
-    so blanks do not count."""
+    """Whether ``key`` and ``other`` are the same text apart from blanks. PEM
+    text can break its lines anywhere, and an XML attribute turns its line
+    breaks into spaces, so blanks do not count."""
     return "".join((key or "").split()) == "".join((other or "").split())
 
 

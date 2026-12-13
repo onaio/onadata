@@ -16,6 +16,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.http.request import HttpRequest
+from django.test import SimpleTestCase
 from django.test.utils import override_settings
 from django.utils import timezone
 
@@ -47,6 +48,7 @@ from onadata.libs.utils.logger_tools import (
     publish_xml_form,
     response_with_mimetype_and_name,
     safe_create_instance,
+    same_public_key,
 )
 from onadata.libs.utils.user_auth import get_user_default_project
 
@@ -1958,3 +1960,34 @@ class PublishXLSFormTestCase(TestBase):
         self.assertEqual(len(log_context.output), 1)
         self.assertIn(str(xform.pk), log_context.output[0])
         self.assertIn(encrypted_version, log_context.output[0])
+
+
+def _public_key_body():
+    pem = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+    return "\n".join(pem.strip().splitlines()[1:-1])
+
+
+class SamePublicKeyTestCase(SimpleTestCase):
+    """same_public_key compares key text apart from its blanks."""
+
+    def setUp(self):
+        self.key = _public_key_body()
+        self.assertIn("\n", self.key)
+
+    def test_a_key_matches_itself_in_another_layout(self):
+        self.assertTrue(same_public_key(self.key, self.key))
+        self.assertTrue(same_public_key(self.key, "".join(self.key.split())))
+        self.assertTrue(same_public_key(self.key, self.key.replace("\n", " ")))
+
+    def test_a_different_key_does_not_match(self):
+        self.assertFalse(same_public_key(self.key, _public_key_body()))
+        self.assertFalse(same_public_key(self.key, self.key[:-1]))
+        self.assertFalse(same_public_key(self.key, ""))
