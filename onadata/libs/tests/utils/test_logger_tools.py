@@ -19,6 +19,8 @@ from django.http.request import HttpRequest
 from django.test.utils import override_settings
 from django.utils import timezone
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from defusedxml import minidom
 from defusedxml.ElementTree import ParseError
 
@@ -30,7 +32,7 @@ from onadata.apps.logger.models.xform import XForm, XLSFormError
 from onadata.apps.logger.models.xform_version import XFormVersion
 from onadata.apps.logger.xform_instance_parser import AttachmentNameError
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.kms.tools import encrypt_xform
+from onadata.libs.kms.tools import clean_public_key, encrypt_xform
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.test_utils.pyxform_test_case import PyxformTestCase
 from onadata.libs.utils.common_tags import MEDIA_ALL_RECEIVED, MEDIA_COUNT, TOTAL_MEDIA
@@ -1770,6 +1772,71 @@ class PublishXmlFormReplaceTestCase(TestBase):
         self.assertNotEqual(xform.version, version)
         self.assertTrue(xform.encrypted)
         self.assertIn("base64RsaPublicKey", xform.xml)
+
+    def _form_encrypted_with_a_managed_key(self):
+        """A form encrypted as KMS encrypts it, with one submission. Its key
+        has line breaks, as every PEM key from KMS does."""
+        self._publish_transportation_form()
+        kms_key = self._create_kms_key(self.user)
+        kms_key.public_key = _managed_public_key()
+        kms_key.save()
+        self._encrypt_xform(self.xform, kms_key)
+        XForm.objects.filter(pk=self.xform.pk).update(num_of_submissions=1)
+        self.xform.refresh_from_db()
+        self.assertTrue(self.xform.is_managed)
+        self.assertIn("\n", self.xform.json_dict()["public_key"])
+        return self.xform
+
+    def test_own_xml_replaces_a_form_with_a_managed_key(self):
+        """The XML parser reads the line breaks in the key as spaces. The key
+        is still the same key."""
+        xform = self._form_encrypted_with_a_managed_key()
+        version = xform.version
+
+        publish_xml_form(
+            ContentFile(xform.xml.encode(), name="transportation.xml"),
+            self.user,
+            xform.project,
+            xform.id_string,
+        )
+
+        xform.refresh_from_db()
+        self.assertNotEqual(xform.version, version)
+        self.assertTrue(xform.encrypted)
+
+    def test_another_key_cannot_replace_a_managed_key(self):
+        """A key that differs in more than its blanks is refused."""
+        xform = self._form_encrypted_with_a_managed_key()
+        version = xform.version
+        stored_key = xform.json_dict()["public_key"]
+        self.assertIn(stored_key, xform.xml)
+        xml = xform.xml.replace(stored_key, _managed_public_key())
+
+        with self.assertRaisesMessage(XLSFormError, "a different public key"):
+            publish_xml_form(
+                ContentFile(xml.encode(), name="transportation.xml"),
+                self.user,
+                xform.project,
+                xform.id_string,
+            )
+
+        xform.refresh_from_db()
+        self.assertEqual(xform.version, version)
+        self.assertEqual(xform.json_dict()["public_key"], stored_key)
+
+
+def _managed_public_key():
+    """A public key as KMS stores it: the PEM body with its line breaks."""
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = (
+        private_key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+    return clean_public_key(pem)
 
 
 class PublishXLSFormTestCase(TestBase):

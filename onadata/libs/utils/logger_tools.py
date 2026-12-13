@@ -1182,6 +1182,13 @@ def _set_version_in_xform_xml(xml_str, id_string, version):
     return doc.toxml()
 
 
+def same_public_key(key, other):
+    """Whether ``key`` and ``other`` are one key. PEM text can break its
+    lines anywhere, and an XML attribute turns its line breaks into spaces,
+    so blanks do not count."""
+    return "".join((key or "").split()) == "".join((other or "").split())
+
+
 def _check_replacement_key(dd, public_key):
     """Refuse to replace the encrypted form ``dd`` with an XML form whose
     public key is missing or is not the key of ``dd``."""
@@ -1192,7 +1199,7 @@ def _check_replacement_key(dd, public_key):
                 "To turn off encryption, use the encryption setting of the form."
             )
         )
-    if public_key != dd.json_dict().get("public_key"):
+    if not same_public_key(public_key, dd.json_dict().get("public_key")):
         raise XLSFormError(
             _("This form is encrypted, and the XML form has a different public key.")
         )
