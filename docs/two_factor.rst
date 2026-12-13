@@ -438,8 +438,9 @@ profile gets no challenge.
    ``ISSUER``, or
    ``claim_unconfigured`` if ``CLAIM`` or ``SATISFIED_BY`` is not valid.
    ``start`` reads a JSON, form-encoded or multipart body. Another content
-   type gets **415**, and a body that is not valid JSON gets **400** with a
-   ``detail``. ``start`` answers **400** with ``not_gated`` if this
+   type gets **415**, and a body that is not empty and is not valid JSON
+   gets **400** with a ``detail``. An empty body has no ``audience``.
+   ``start`` answers **400** with ``not_gated`` if this
    deployment does not gate the audience. It gives the same answer, in
    either mode, if the ``audience`` is missing or is not text, or if the
    body is JSON but not an object. In local mode, it
