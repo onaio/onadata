@@ -73,6 +73,7 @@ def form_ids_taken(xform, user, project):
     """Whether another active form of ``user`` in ``project`` has the
     ``id_string`` or the ``sms_id_string`` of ``xform``. The database refuses
     to move ``xform`` there."""
+    # pylint: disable=invalid-name
     XForm = apps.get_model("logger", "XForm")  # noqa: N806
     return (
         XForm.objects.filter(user=user, project=project, deleted_at__isnull=True)
