@@ -129,7 +129,7 @@ from onadata.libs.utils.csv_import import (
     submit_csv_async,
 )
 from onadata.libs.utils.export_tools import parse_request_export_options
-from onadata.libs.utils.logger_tools import publish_form
+from onadata.libs.utils.logger_tools import publish_form, same_public_key
 from onadata.libs.utils.string import str2bool
 from onadata.libs.utils.upload_validation import (
     DATA_IMPORT_UPLOAD_CONTEXT,
@@ -513,10 +513,21 @@ def _disables_encryption(xform, validated_data):
 def _replaces_public_key(xform, validated_data):
     """A new key on an encrypted form encrypts the next submissions for
     whoever holds its private key, which for a stolen session is the same as
-    turning encryption off."""
-    return xform.encrypted and (
-        validated_data.get("public_key", xform.public_key) != xform.public_key
-    )
+    turning encryption off. On a form with submissions, the save writes the
+    key to ``public_key`` only, and a later save after they are all deleted
+    puts it into the form.
+
+    A form published from a file that holds a key has that key in its form
+    JSON only. A request that also turns encryption off is either a disable,
+    which ``_disables_encryption`` gates, or a write that is refused."""
+    if (
+        not xform.encrypted
+        or "public_key" not in validated_data
+        or validated_data.get("enable_kms_encryption") is False
+    ):
+        return False
+    current_key = xform.public_key or xform.json_dict().get("public_key")
+    return not same_public_key(validated_data["public_key"], current_key)
 
 
 # pylint: disable=too-many-ancestors

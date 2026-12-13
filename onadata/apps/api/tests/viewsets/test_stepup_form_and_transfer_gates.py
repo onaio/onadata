@@ -529,6 +529,46 @@ class TestReplaceFormKeyGate(GateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self._key(), self.stored_key)
 
+    def test_the_same_key_in_another_layout_is_not_challenged(self):
+        """Line ends do not make a new key."""
+        self.assert_challenged(self._patch_form({"public_key": _new_public_key()}))
+        crlf_key = self.first_key.replace("\n", "\r\n")
+        self.assertNotEqual(crlf_key, self.first_key)
+
+        response = self._patch_form({"public_key": crlf_key})
+
+        self.assertEqual(response.status_code, 200, response.data)
+
+    def test_the_key_of_a_form_with_no_public_key_field_is_not_a_new_key(self):
+        """A form published with a key in its settings holds the key in its
+        form JSON only."""
+        XForm.objects.filter(pk=self.xform.pk).update(public_key="")
+        self.xform.refresh_from_db()
+        self.assertTrue(self.xform.encrypted)
+        self.assertEqual(self.xform.public_key, "")
+        self.assertEqual(self.xform.json_dict()["public_key"], self.stored_key)
+        self.assert_challenged(self._patch_form({"public_key": _new_public_key()}))
+
+        response = self._patch_form({"public_key": self.first_key})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._key(), self.stored_key)
+
+    def test_a_new_key_while_disabling_encryption_keeps_the_grant(self):
+        """The write refuses to turn off encryption that is not managed, so
+        that refusal must not cost the grant."""
+        grant = self._grant()
+
+        response = self._patch_form(
+            {"public_key": _new_public_key(), "enable_kms_encryption": False},
+            self._with_grant(grant),
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("not via managed keys", str(response.data))
+        self.assert_unspent(grant)
+        self.assertEqual(self._key(), self.stored_key)
+
 
 @gating(GATE_PUBLISH_DATA)
 class TestMoveFormIntoPublicProjectGate(GateTestCase):
