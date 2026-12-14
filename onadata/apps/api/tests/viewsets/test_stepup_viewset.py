@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.test.utils import override_settings
 from django.urls import reverse
 from django.views.debug import (
@@ -297,6 +297,46 @@ class TestStepUpViewSet(TestAbstractViewSet):
         self.assertIn('"https://app.test"', body)
         complete_step_up.assert_not_called()
         self.assert_never_cached(response)
+
+    @override_settings(
+        STEP_UP=STEP_UP_FEDERATED, STEP_UP_POPUP_ORIGIN="https://app.test"
+    )
+    def test_a_popup_refused_by_the_csrf_check_reports_permission_denied(self):
+        """A return by POST with the session cookie and no CSRF token is
+        refused with ``PermissionDenied``. The page names that reason, and
+        the state stays unspent."""
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        with patch(
+            "onadata.apps.api.viewsets.stepup_viewset.StepUpViewSet.complete_step_up",
+        ) as complete_step_up:
+            response = client.post(
+                reverse("stepup-callback"),
+                {"code": "c", "state": "s"},
+                HTTP_ACCEPT="text/html",
+            )
+
+        self.assertEqual(response.status_code, 403)
+        body = response.content.decode()
+        self.assertIn("postMessage", body)
+        self.assertIn('"error": "permission_denied"', body)
+        complete_step_up.assert_not_called()
+
+    @override_settings(STEP_UP=STEP_UP_FEDERATED, STEP_UP_POPUP_ORIGIN="app.test")
+    def test_a_refused_popup_with_no_usable_origin_stays_a_server_error(self):
+        """Without a usable ``STEP_UP_POPUP_ORIGIN`` the page cannot post to
+        the opener. The 500 tells the operator, so a refusal must not turn it
+        into a 403."""
+        self.client.logout()
+
+        response = self.client.get(
+            reverse("stepup-callback"),
+            {"code": "c", "state": "s"},
+            HTTP_ACCEPT="text/html",
+        )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("postMessage", response.content.decode())
 
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_a_json_callback_with_no_session_keeps_the_drf_error(self):
