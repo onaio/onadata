@@ -9,7 +9,7 @@ from django.core.exceptions import FieldDoesNotExist
 from guardian.shortcuts import get_objects_for_group, get_perms, get_user_perms
 from guardian.utils import get_group_obj_perms_model, get_user_obj_perms_model
 
-from onadata.apps.logger.models import Project, XForm
+from onadata.apps.logger.models import Project, ProjectInvitation, XForm
 from onadata.apps.main.models import MetaData
 from onadata.libs.permissions import (
     ROLES,
@@ -209,14 +209,20 @@ def move_appoints_admins(xform, project):
     manager of it who is not one of ``project``.
 
     The move gives the form the project's roles, then applies the form's meta
-    permissions to them."""
+    permissions to them. A pending invitation gives its role once accepted,
+    so it counts as a user with that role."""
     teams = {
         perm.group
         for perm in project.projectgroupobjectpermission_set.select_related("group")
     }
-    roles = {details["role"] for details in get_project_users(project).values()} | {
-        get_role(get_perms(team, project), project) for team in teams
-    }
+    invited = project.invitations.filter(
+        status=ProjectInvitation.Status.PENDING
+    ).values_list("role", flat=True)
+    roles = (
+        {details["role"] for details in get_project_users(project).values()}
+        | {get_role(get_perms(team, project), project) for team in teams}
+        | set(invited)
+    )
     return any(
         name in ADMIN_ROLE_NAMES
         for role in roles - ADMIN_ROLE_NAMES

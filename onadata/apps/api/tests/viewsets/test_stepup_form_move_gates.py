@@ -12,7 +12,7 @@ from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import 
     GateTestCase,
 )
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
-from onadata.apps.logger.models import XForm
+from onadata.apps.logger.models import ProjectInvitation, XForm
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
 from onadata.libs.stepup.policy import GATE_SHARE_FORM_ADMIN, GATE_TRANSFER_PROJECT
 from onadata.libs.stepup.sharing import move_appoints_admins
@@ -123,6 +123,43 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
 
         self.assert_challenged(response)
         self.assertEqual(self._project_of_the_form(), self.first_project)
+
+    def test_a_move_that_makes_an_invited_editor_owner_is_challenged(self):
+        """Accepting an invitation shares the project as its role, and the
+        form's meta permissions then apply. A pending editor invitation counts
+        as an editor of the project."""
+        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+        EditorRole.remove_obj_permissions(self.alice, self.second_project)
+        self.assertFalse(move_appoints_admins(self.xform, self.second_project))
+        ProjectInvitation.objects.create(
+            email="invitee@example.com", project=self.second_project, role="editor"
+        )
+
+        response = self._move()
+
+        self.assert_challenged(response)
+        self.assertEqual(self._project_of_the_form(), self.first_project)
+
+    def test_an_invitation_that_is_not_pending_is_not_counted(self):
+        """An accepted invitation already made its user a member, and a
+        revoked one confers nothing."""
+        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+        EditorRole.remove_obj_permissions(self.alice, self.second_project)
+        for status in (
+            ProjectInvitation.Status.ACCEPTED,
+            ProjectInvitation.Status.REVOKED,
+        ):
+            ProjectInvitation.objects.create(
+                email=f"{status}@example.com",
+                project=self.second_project,
+                role="editor",
+                status=status,
+            )
+
+        response = self._move()
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self._project_of_the_form(), self.second_project)
 
     def test_a_move_to_another_account_is_challenged_where_only_this_is_gated(self):
         """Without a transfer gate to cover it, a move into another account
