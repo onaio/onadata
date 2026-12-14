@@ -263,6 +263,57 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertEqual(response.status_code, 201, response.data)
         return XForm.objects.get(pk=response.data["id"]), sources
 
+    def _assert_a_merged_duplicate_keeps_the_grant(self, data):
+        """A merged dataset copies a new service to its source forms. A
+        source form with the same service would refuse the copy after the
+        gate, so ``data`` answers 400 first and keeps the grant."""
+        merged, (source, _other) = self._merged_dataset()
+        RestService.objects.create(
+            xform=source, name=data["name"], service_url=data["service_url"]
+        )
+        grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
+
+        response = self._request(
+            "post", {**data, "xform": merged.pk}, {"HTTP_X_STEP_UP_GRANT": grant}
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(RestService.objects.filter(xform=merged).exists())
+        self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))
+
+    def test_a_service_a_merged_source_has_keeps_the_grant(self):
+        """The generic service of a source form."""
+        self._assert_a_merged_duplicate_keeps_the_grant(self._new_service())
+
+    def test_a_textit_service_a_merged_source_has_keeps_the_grant(self):
+        """The TextIt service of a source form."""
+        self._assert_a_merged_duplicate_keeps_the_grant(
+            {
+                "name": "textit",
+                "service_url": "https://textit.io",
+                "auth_token": "token-A",
+                "flow_uuid": "flow-A",
+                "contacts": "contacts-A",
+            }
+        )
+
+    def test_a_merged_dataset_whose_sources_lack_the_service_gets_it(self):
+        """The positive half: with a grant, a service that no source form
+        has is added to the merged dataset and copied to its sources."""
+        merged, sources = self._merged_dataset()
+
+        response = self._request(
+            "post", self._new_service(xform=merged.pk), self._grant_header()
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            RestService.objects.filter(
+                xform__in=[merged, *sources], service_url=SERVICE_URL
+            ).count(),
+            3,
+        )
+
     def test_a_title_edit_keeps_the_settings_of_a_merged_source(self):
         """A merged dataset copies its TextIt settings to its source forms. A
         title edit sends nothing anywhere new, so it must not overwrite a

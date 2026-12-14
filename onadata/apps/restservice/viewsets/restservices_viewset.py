@@ -5,8 +5,11 @@ Implements the /api/v1/restservices endpoint.
 
 from django.conf import settings
 from django.utils.module_loading import import_string
+from django.utils.translation import gettext as _
 
+from rest_framework import serializers
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
 from rest_framework.viewsets import ModelViewSet
 
 from onadata.apps.api.permissions import RestServiceObjectPermissions
@@ -60,6 +63,20 @@ def _changes_destination(instance, validated_data) -> bool:
     return False
 
 
+def _a_merged_source_has_the_service(validated_data) -> bool:
+    """Whether a source form of the merged dataset that gets the service
+    already has it. ``propagate_merged_datasets`` copies a new service to each
+    source form, and the copy would break the unique key after the gate."""
+    xform = validated_data.get("xform")
+    if xform is None or not xform.is_merged_dataset:
+        return False
+    return RestService.objects.filter(
+        xform__in=xform.mergedxform.xforms.all(),
+        name=validated_data.get("name"),
+        service_url=validated_data.get("service_url"),
+    ).exists()
+
+
 # pylint: disable=too-many-ancestors
 class RestServicesViewSet(
     RequiresStepUp,
@@ -95,8 +112,21 @@ class RestServicesViewSet(
     def create(self, request, *args, **kwargs):
         """Add a service, which needs a grant where webhooks are gated."""
         return self.gated_create(
-            request, lambda _data: self.check_step_up(request, GATE_CHANGE_WEBHOOK)
+            request, lambda data: self._create_refusal(request, data)
         )
+
+    def _create_refusal(self, request, validated_data):
+        """Refuse a service that the save would refuse, before the gate can
+        spend a grant on it, then a service without a grant."""
+        if _a_merged_source_has_the_service(validated_data):
+            raise serializers.ValidationError(
+                {
+                    api_settings.NON_FIELD_ERRORS_KEY: [
+                        _("A form of this merged dataset already has this service.")
+                    ]
+                }
+            )
+        return self.check_step_up(request, GATE_CHANGE_WEBHOOK)
 
     def update(self, request, *args, **kwargs):
         """Change a service, which needs a grant if it changes where the
