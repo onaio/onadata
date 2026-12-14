@@ -356,6 +356,34 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["circumference_cm"], 42)
         self.assertEqual(entity.history.first().json["circumference_cm"], 42)
 
+    def _assert_whitespace_blank(self, value):
+        entity = self._create_tree_entity()
+
+        self._submit_entity_update(
+            f"<circumference>30</circumference><today>{value}</today>",
+            entity_xml=(
+                '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+                f' update="1" baseVersion=""><label>{value}</label></entity>'
+            ),
+        )
+
+        entity.refresh_from_db()
+        expected_json = {
+            "species": "purpleheart",
+            "circumference_cm": 30,
+            "label": "300cm purpleheart",
+        }
+        self.assertDictEqual(entity.json, expected_json)
+        self.assertDictEqual(entity.history.first().json, expected_json)
+
+    def test_encoded_space_blank(self):
+        """An encoded space clears a property and leaves the label unchanged"""
+        self._assert_whitespace_blank("&#32;")
+
+    def test_cdata_space_blank(self):
+        """A CDATA space clears a property and leaves the label unchanged"""
+        self._assert_whitespace_blank("<![CDATA[ ]]>")
+
     def test_entity_created_without_blank_properties(self):
         """A blank field in a create submission sets no property"""
         xml = self.xml.replace("<species>purpleheart</species>", "<species />")

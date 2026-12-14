@@ -575,6 +575,26 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
             {"species": "purpleheart", "circumference": "42"},
         )
 
+    def test_whitespace_only_field_blank(self):
+        """A field holding only whitespace is blank however it is encoded"""
+        for value in (" ", "&#32;", "<![CDATA[ ]]>", "&#10;&#9;"):
+            with self.subTest(value=value):
+                xml = (
+                    "<data>"
+                    f"<species>{value}</species>"
+                    "<circumference> 42 </circumference>"
+                    "<meta>"
+                    '<entity dataset="trees" create="1" id="a"/>'
+                    "</meta>"
+                    "</data>"
+                )
+                entity_node = get_meta_from_xml(xml, "entity")
+
+                self.assertEqual(
+                    get_entity_group_data(entity_node),
+                    {"species": "", "circumference": " 42 "},
+                )
+
     def test_cdata_value(self):
         """A field value stored as CDATA is returned"""
         xml = (

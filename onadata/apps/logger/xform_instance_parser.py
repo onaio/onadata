@@ -519,12 +519,17 @@ def get_entity_nodes_from_xml(xml_str):
 
 
 def _get_node_text(node):
-    """Return a node's own text, joined across comments and CDATA sections."""
-    return "".join(
+    """Return a node's own text, joined across comments and CDATA sections.
+
+    Text holding only whitespace is returned as an empty string.
+    """
+    text = "".join(
         child.nodeValue
         for child in node.childNodes
         if child.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
     )
+
+    return text if text.strip() else ""
 
 
 def get_entity_label_from_node(entity_node):
