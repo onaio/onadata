@@ -12,6 +12,11 @@ from oidc.stepup_viewsets import StepUpCallbackMixin
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
+from rest_framework.exceptions import (
+    AuthenticationFailed,
+    NotAuthenticated,
+    PermissionDenied,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer, StaticHTMLRenderer
 from rest_framework.response import Response
@@ -46,6 +51,10 @@ SERVER_FAULTS = frozenset(
     {STORAGE_FAILED, STEP_UP_UNAVAILABLE, CLIENT_UNCONFIGURED, CLAIM_UNCONFIGURED}
 )
 
+#: Refusals DRF makes before ``callback`` runs, such as for a session that
+#: expired while the provider prompt was open.
+ACCESS_REFUSALS = (AuthenticationFailed, NotAuthenticated, PermissionDenied)
+
 
 class StepUpViewSet(StepUpCallbackMixin, ViewSet):
     """Completes a federated step-up and hands the grant back to the caller."""
@@ -70,6 +79,25 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         response = super().finalize_response(request, response, *args, **kwargs)
         add_never_cache_headers(response)
         return response
+
+    def handle_exception(self, exc):
+        """Answer a popup refused access with the popup page, so its opener
+        gets a result. The page keeps the refusal's status, and the state
+        stays unspent."""
+        response = super().handle_exception(exc)
+        popup = isinstance(
+            getattr(self.request, "accepted_renderer", None), StaticHTMLRenderer
+        )
+        if self.action != "callback" or not popup:
+            return response
+        if not isinstance(exc, ACCESS_REFUSALS):
+            return response
+        page = self.step_up_popup_response(None, exc.default_code, request=self.request)
+        if page.status_code == status.HTTP_200_OK:
+            page.status_code = response.status_code
+            if response.has_header("WWW-Authenticate"):
+                page["WWW-Authenticate"] = response["WWW-Authenticate"]
+        return page
 
     @action(
         detail=False,

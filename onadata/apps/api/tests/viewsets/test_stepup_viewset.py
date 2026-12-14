@@ -272,6 +272,44 @@ class TestStepUpViewSet(TestAbstractViewSet):
         self.assertEqual(response.status_code, 200)
         self.assertIn("postMessage", response.content.decode())
 
+    @override_settings(
+        STEP_UP=STEP_UP_FEDERATED, STEP_UP_POPUP_ORIGIN="https://app.test"
+    )
+    def test_a_popup_with_no_session_still_reports_back_to_the_opener(self):
+        """The session can expire while the provider prompt is open. DRF then
+        refuses the return before the callback runs, and a plain error page
+        would leave the opener waiting. The refusal keeps its status, and the
+        state stays unspent."""
+        self.client.logout()
+        with patch(
+            "onadata.apps.api.viewsets.stepup_viewset.StepUpViewSet.complete_step_up",
+        ) as complete_step_up:
+            response = self.client.get(
+                reverse("stepup-callback"),
+                {"code": "c", "state": "s"},
+                HTTP_ACCEPT="text/html",
+            )
+
+        self.assertEqual(response.status_code, 403)
+        body = response.content.decode()
+        self.assertIn("postMessage", body)
+        self.assertIn('"error": "not_authenticated"', body)
+        self.assertIn('"https://app.test"', body)
+        complete_step_up.assert_not_called()
+        self.assert_never_cached(response)
+
+    @override_settings(STEP_UP=STEP_UP_FEDERATED)
+    def test_a_json_callback_with_no_session_keeps_the_drf_error(self):
+        """Only the popup page changes. A JSON caller still gets DRF's
+        error body."""
+        self.client.logout()
+        response = self.client.get(
+            reverse("stepup-callback"), {"code": "c", "state": "s"}
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["detail"].code, "not_authenticated")
+
     @override_settings(STEP_UP=STEP_UP_FEDERATED)
     def test_the_callback_accepts_the_django_session(self):
         """The popup returning from the provider carries cookies, not a
