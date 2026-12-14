@@ -214,6 +214,66 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         self.assertEqual(self._textit_auth_token(), "token-A")
         self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))
 
+    def _textit_data(self, xform, service_url="https://textit.io"):
+        return {
+            "name": "textit",
+            "service_url": service_url,
+            "xform": xform.pk,
+            "auth_token": "token-B",
+            "flow_uuid": "flow-B",
+            "contacts": "contacts-B",
+        }
+
+    def test_the_same_textit_url_on_another_form_is_allowed(self):
+        """A duplicate is the same form, name and URL. One TextIt server for
+        many forms is the usual case."""
+        service = self._textit_service()
+        other_form = self._publish_markdown(MD, self.user, id_string="other")
+
+        response = self._request(
+            "post",
+            self._textit_data(other_form, service.service_url),
+            self._grant_header(),
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(RestService.objects.filter(name="textit").count(), 2)
+
+    def test_another_textit_url_on_the_same_form_is_allowed(self):
+        """Another URL on the same form is another service."""
+        self._textit_service()
+
+        response = self._request(
+            "post",
+            self._textit_data(self.xform, "https://other.textit.io"),
+            self._grant_header(),
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(RestService.objects.filter(name="textit").count(), 2)
+
+    def test_an_update_onto_another_textit_service_keeps_the_grant(self):
+        """A PUT that gives one TextIt service the URL of another on the same
+        form answers 400 and does not spend the grant."""
+        service = self._textit_service()
+        RestService.objects.create(
+            xform=self.xform, name="textit", service_url="https://other.textit.io"
+        )
+        grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
+
+        response = self._request(
+            "put",
+            self._textit_data(self.xform, "https://other.textit.io"),
+            {"HTTP_X_STEP_UP_GRANT": grant},
+            pk=service.pk,
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        service.refresh_from_db()
+        self.assertEqual(service.service_url, "https://textit.io")
+        self.assertEqual(self._textit_auth_token(), "token-A")
+        self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))
+
     def test_repointing_textit_credentials_without_a_grant_is_challenged(self):
         """Without a grant, a new TextIt auth token answers 401 and the old token
         stays."""
