@@ -13,13 +13,22 @@ from onadata.apps.api.tests.viewsets.test_stepup_form_and_transfer_gates import 
 )
 from onadata.apps.api.viewsets.project_viewset import ProjectViewSet
 from onadata.apps.logger.models import ProjectInvitation, XForm
-from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole
+from onadata.libs.permissions import (
+    DataEntryRole,
+    EditorRole,
+    ManagerRole,
+    OwnerRole,
+    ReadOnlyRole,
+)
 from onadata.libs.stepup.policy import GATE_SHARE_FORM_ADMIN, GATE_TRANSFER_PROJECT
 from onadata.libs.stepup.sharing import move_appoints_admins
 from onadata.libs.test_utils.stepup import (
     EDITOR_BECOMES_OWNER,
     gating,
 )
+
+#: ``xform_meta_perms`` whose data entry slot names owner.
+DATA_ENTRY_BECOMES_OWNER = "editor-minor|owner|readonly"
 
 
 @gating(GATE_SHARE_FORM_ADMIN)
@@ -63,15 +72,20 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
         self.xform.refresh_from_db()
         return self.xform.project
 
-    def _invite_an_editor_only(self):
-        """Leave the second project with no editor but a pending editor
-        invitation, which the meta permissions make an owner."""
-        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+    def _invite_only(self, role):
+        """Leave the second project with no member but a pending invitation
+        with ``role``."""
         EditorRole.remove_obj_permissions(self.alice, self.second_project)
         self.assertFalse(move_appoints_admins(self.xform, self.second_project))
         ProjectInvitation.objects.create(
-            email="invitee@example.com", project=self.second_project, role="editor"
+            email="invitee@example.com", project=self.second_project, role=role
         )
+
+    def _invite_an_editor_only(self):
+        """``_invite_only`` an editor, whom the meta permissions make an
+        owner."""
+        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+        self._invite_only(EditorRole.name)
 
     def _patch_the_form_into_the_second_project(self, headers=None):
         return self._patch_form(
@@ -171,6 +185,27 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self._project_of_the_form(), self.second_project)
         self.assert_spent(grant)
+
+    def test_a_move_that_makes_an_invited_data_entry_owner_is_challenged(self):
+        """A pending invitation counts with its own role, not as an editor.
+        Here the data entry slot names owner."""
+        self._set_meta_perms(DATA_ENTRY_BECOMES_OWNER)
+        self._invite_only(DataEntryRole.name)
+
+        response = self._move()
+
+        self.assert_challenged(response)
+        self.assertEqual(self._project_of_the_form(), self.first_project)
+
+    def test_a_pending_readonly_invitation_is_not_counted_as_an_editor(self):
+        """The readonly slot keeps readonly, so the move appoints no one."""
+        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+        self._invite_only(ReadOnlyRole.name)
+
+        response = self._move()
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self._project_of_the_form(), self.second_project)
 
     def test_an_invitation_that_is_not_pending_is_not_counted(self):
         """An accepted invitation already made its user a member, and a
