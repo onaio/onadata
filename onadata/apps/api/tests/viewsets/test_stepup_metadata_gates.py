@@ -276,6 +276,40 @@ class TestMetaPermsGate(MetaDataGateTestCase):
         )
         self.assertLess(share_lock, project_lock)
 
+    def _first_meta_perms_lock(self, queries):
+        """The index of the first query that locks a meta permissions row."""
+        return next(
+            index
+            for index, query in enumerate(queries.captured_queries)
+            if 'FROM "main_metadata"' in query["sql"] and "FOR UPDATE" in query["sql"]
+        )
+
+    def test_a_create_locks_the_row_before_the_share_lock(self):
+        """A create of meta permissions updates the row of the form in place.
+        An update or delete of that row locks it and then takes the share lock.
+        A create that took them in the other order could deadlock with one
+        and fail after it spent its grant."""
+        metadata = self._meta_perms()
+        with CaptureQueriesContext(connection) as queries:
+            response = self._update(
+                metadata,
+                {"data_type": XFORM_META_PERMS, "data_value": DEFAULT_META_PERMS},
+            )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertLess(
+            self._first_meta_perms_lock(queries),
+            project_shares_lock(queries, self.xform.project_id),
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self._create(XFORM_META_PERMS, EDITOR_STAYS_BELOW_ADMIN)
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["id"], metadata.pk)
+        share_lock = project_shares_lock(queries, self.xform.project_id)
+        self.assertIsNotNone(share_lock, "The share lock is not taken.")
+        self.assertLess(self._first_meta_perms_lock(queries), share_lock)
+
     def test_a_slot_role_held_only_through_a_team_is_challenged(self):
         """Applying meta permissions writes a direct grant, which stays after
         the editor leaves the team that makes them a manager."""

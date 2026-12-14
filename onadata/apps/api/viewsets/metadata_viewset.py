@@ -4,6 +4,7 @@ The /api/v1/metadata API implementation.
 
 List, Create, Update, Delete MetaData objects.
 """
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
 from rest_framework import renderers, status, viewsets
@@ -33,7 +34,13 @@ from onadata.libs.renderers.renderers import (
 from onadata.apps.api.tools import get_baseviewset_class
 from onadata.libs.data import strtobool
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import gated_section, lock_projects, lock_row, locked
+from onadata.libs.stepup.drf import (
+    gated_section,
+    lock_projects,
+    lock_row,
+    lock_rows,
+    locked,
+)
 from onadata.libs.stepup.policy import (
     ADMIN_ROLE_NAMES,
     GATE_CHANGE_WEBHOOK,
@@ -135,6 +142,21 @@ def _lock_parent(content_object, *data_types):
         lock_row(type(content_object), content_object.pk)
 
 
+def _lock_meta_perms_rows(content_object, data_type):
+    """Lock the meta permissions rows of ``content_object`` that a create of
+    ``data_type`` updates in place.
+
+    An update or delete locks its row before ``_lock_parent``. A create takes
+    the same order, so that the two cannot deadlock."""
+    if data_type == XFORM_META_PERMS and content_object is not None and gated_actions():
+        lock_rows(
+            MetaData,
+            content_type=ContentType.objects.get_for_model(content_object),
+            object_id=content_object.pk,
+            data_type=XFORM_META_PERMS,
+        )
+
+
 def _first_row_after(row, of_type, data_type=None, data_value=None):
     """The value that a reader of ``of_type`` takes for the form of ``row``
     once ``row`` holds ``data_type`` and ``data_value``. With no
@@ -225,6 +247,7 @@ class MetaDataViewSet(
             content_object = self.get_serializer().get_content_object(data)
             data_type = data.get("data_type")
             data_value = data.get("data_value")
+            _lock_meta_perms_rows(content_object, data_type)
             _lock_parent(content_object, data_type)
             return self.gated_change_refusal(
                 request,
