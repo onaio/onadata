@@ -425,10 +425,9 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
     :param instance: Instance to create/update Entity from
     """
-    registration_form_qs = RegistrationForm.objects.filter(
-        xform=instance.xform, is_active=True
-    )
+    registration_form_qs = RegistrationForm.objects.filter(xform=instance.xform)
 
+    # A form with only inactive registrations can still drop earlier updates
     if not registration_form_qs.exists():
         return
 
@@ -451,7 +450,9 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     )
     updated_entity_ids = set()
     update_node_indexes: dict[str, dict] = {}
-    entity_node_groups = _group_entity_nodes(instance, registration_form_qs)
+    entity_node_groups = _group_entity_nodes(
+        instance, registration_form_qs.filter(is_active=True)
+    )
 
     for (registration_form, entity_uuid), group_nodes in entity_node_groups.items():
         created = False

@@ -588,6 +588,29 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["circumference_cm"], 40)
         self.assertEqual(entity.json["latest_visit"], "2024-06-01")
 
+    def _set_registration_active(self, xform, is_active):
+        xform.registration_forms.update(is_active=is_active)
+
+    def test_edit_restoring_update_disabled_while_registration_inactive(self):
+        """Restoring an update turned off while the registration was inactive applies it"""
+        entity, update_instance = self._create_updated_tree_entity()
+        self._set_registration_active(update_instance.xform, False)
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28").replace(
+            'update="1"', 'update="0"'
+        )
+        update_instance.save()
+        create_or_update_entity_from_instance(update_instance)
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self._set_registration_active(update_instance.xform, True)
+        update_instance.xml = self._get_tree_update_xml(30, "2024-05-28")
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
     def test_invalid_id_for_unregistered_dataset_ignored(self):
         """An invalid id in a dataset the form doesn't register is ignored"""
         entity_list = EntityList.objects.get(name="trees", project=self.project)
