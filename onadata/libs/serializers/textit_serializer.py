@@ -2,10 +2,14 @@
 """
 The TextItSerializer - supports creating TextIt integration service.
 """
+
 from django.conf import settings
+
 from rest_framework import serializers
+from rest_framework.validators import UniqueTogetherValidator
 
 from onadata.apps.main.models.meta_data import MetaData
+from onadata.apps.restservice.models import RestService
 from onadata.libs.models.textit_service import TextItService
 from onadata.libs.serializers.fields.xform_field import XFormField
 from onadata.libs.utils.common_tags import TEXTIT_DETAILS
@@ -33,6 +37,14 @@ class TextItSerializer(serializers.Serializer):
     date_modified = serializers.DateTimeField(read_only=True)
     active = serializers.BooleanField(read_only=True)
     inactive_reason = serializers.CharField(read_only=True)
+
+    class Meta:
+        validators = [
+            UniqueTogetherValidator(
+                queryset=RestService.objects.all(),
+                fields=("xform", "name", "service_url"),
+            )
+        ]
 
     def to_representation(self, instance):
         meta_data = MetaData.objects.filter(

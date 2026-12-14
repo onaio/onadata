@@ -190,6 +190,30 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         stored = MetaData.textit(self.xform) or ""
         return stored.split(settings.METADATA_SEPARATOR)[0]
 
+    def test_a_duplicate_textit_service_keeps_the_grant(self):
+        """The same TextIt service cannot be added twice, so the request answers
+        400 and does not spend the grant."""
+        service = self._textit_service()
+        grant = issue_grant(self.user.pk, CHANGE_WEBHOOK)
+
+        response = self._request(
+            "post",
+            {
+                "name": "textit",
+                "service_url": service.service_url,
+                "xform": self.xform.pk,
+                "auth_token": "token-B",
+                "flow_uuid": "flow-B",
+                "contacts": "contacts-B",
+            },
+            {"HTTP_X_STEP_UP_GRANT": grant},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(RestService.objects.filter(name="textit").count(), 1)
+        self.assertEqual(self._textit_auth_token(), "token-A")
+        self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))
+
     def test_repointing_textit_credentials_without_a_grant_is_challenged(self):
         """Without a grant, a new TextIt auth token answers 401 and the old token
         stays."""
