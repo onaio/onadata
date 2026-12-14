@@ -427,6 +427,45 @@ class TestInviteProjectAdminGate(StepUpGateTestCase):
         invitation.refresh_from_db()
         self.assertEqual(invitation.status, ProjectInvitation.Status.REVOKED)
 
+    def _assert_the_project_is_locked_before_the_gate(self, send):
+        """``send()`` locks the project row before the gate reads the forms
+        of the project. A form move locks the same row, so the gate sees the
+        form, or the move sees the invitation."""
+        with queries_and_calls(f"{PROJECT_VIEWSET}.grants_admin_role") as (
+            queries,
+            checks,
+        ):
+            self.assert_challenged(send())
+
+        self.assertEqual(len(checks), 1)
+        lock = next(
+            (
+                index
+                for index, query in enumerate(queries.captured_queries)
+                if 'FROM "logger_project"' in query["sql"]
+                and "FOR UPDATE" in query["sql"]
+            ),
+            None,
+        )
+        self.assertIsNotNone(lock, "The project row is not locked.")
+        self.assertLess(lock, checks[0])
+
+    def test_a_create_locks_the_project_before_the_gate(self, _send):
+        """An invitation create and a form move into the project run one
+        after the other."""
+        self._assert_the_project_is_locked_before_the_gate(
+            lambda: self._create(OwnerRole.name)
+        )
+
+    def test_an_update_locks_the_project_before_the_gate(self, _send):
+        """An invitation update and a form move into the project run one
+        after the other."""
+        invitation = self._pending(EditorRole.name)
+
+        self._assert_the_project_is_locked_before_the_gate(
+            lambda: self._update(invitation, OwnerRole.name)
+        )
+
     def test_an_invalid_invitation_keeps_the_grant(self, _send):
         """Validation comes first, so a mistyped email does not spend it."""
         self.assert_challenged(self._create(OwnerRole.name))

@@ -58,7 +58,7 @@ from onadata.libs.serializers.xform_serializer import (
     XFormSerializer,
 )
 from onadata.libs.stepup import RequiresStepUp
-from onadata.libs.stepup.drf import locked
+from onadata.libs.stepup.drf import gated_section, lock_projects, locked
 from onadata.libs.stepup.gate import StepUpRefused, require_gated_change
 from onadata.libs.stepup.policy import (
     GATE_INVITE_PROJECT_ADMIN,
@@ -66,6 +66,7 @@ from onadata.libs.stepup.policy import (
     GATE_SHARE_FORM_ADMIN,
     GATE_SHARE_PROJECT_ADMIN,
     GATE_TRANSFER_PROJECT,
+    gated_actions,
     is_gated,
 )
 from onadata.libs.stepup.sharing import (
@@ -109,6 +110,15 @@ def _publishes_data(project, validated_data):
 def _transfers(project, validated_data):
     new_owner = validated_data.get("organization", project.organization)
     return new_owner != project.organization
+
+
+def _lock_for_invitations(project):
+    """Where the deployment gates any action, lock the row of ``project``
+    before a gate reads its forms. A form move into the project locks the
+    same row before it counts the pending invitations, so a move and an
+    invitation cannot both pass without seeing each other."""
+    if gated_actions():
+        lock_projects(project.pk)
 
 
 # pylint: disable=too-many-ancestors
@@ -438,11 +448,13 @@ class ProjectViewSet(
             data = draft_request_data
             serializer = self.get_serializer(data=data)
             serializer.is_valid(raise_exception=True)
-            serializer.check_can_save()
-            refusal = self._invite_admin_refusal(request, serializer.validated_data)
-            if refusal is not None:
-                return refusal
-            serializer.save()
+            with gated_section():
+                _lock_for_invitations(project)
+                serializer.check_can_save()
+                refusal = self._invite_admin_refusal(request, serializer.validated_data)
+                if refusal is not None:
+                    return refusal
+                serializer.save()
             return Response(serializer.data)
 
         if method == "PUT":
@@ -464,7 +476,8 @@ class ProjectViewSet(
             raise Http404 from error
         data = request.data.copy()
         data["project"] = project.pk
-        with transaction.atomic():
+        with transaction.atomic(), gated_section(atomic=False):
+            _lock_for_invitations(project)
             invitation = locked(invitation)
             serializer = self.get_serializer(invitation, data=data)
             serializer.is_valid(raise_exception=True)

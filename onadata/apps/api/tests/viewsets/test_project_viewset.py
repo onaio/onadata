@@ -3667,7 +3667,8 @@ class CreateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.project.invitations.count(), 1)
         invitation = self.project.invitations.first()
@@ -3707,7 +3708,8 @@ class CreateProjectInvitationTestCase(TestAbstractViewSet):
             **self.extra,
         )
         request.META["HTTP_HOST"] = "onadata.com"
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.project.invitations.count(), 2)
         invitation = self.project.invitations.last()
@@ -3721,6 +3723,26 @@ class CreateProjectInvitationTestCase(TestAbstractViewSet):
             },
         )
         mock_send_mail.assert_called_with(invitation.pk, "https://onadata.com/register")
+
+    @override_settings(PROJECT_INVITATION_URL={"*": "https://example.com/register"})
+    def test_the_invitation_email_is_queued_after_the_commit(self, mock_send_mail):
+        """No email goes out for an invitation that is rolled back."""
+        request = self.factory.post(
+            "/",
+            data=json.dumps({"email": "janedoe@example.com", "role": "editor"}),
+            content_type="application/json",
+            **self.extra,
+        )
+        with self.captureOnCommitCallbacks() as callbacks:
+            response = self.view(request, pk=self.project.pk)
+            self.assertEqual(response.status_code, 200)
+            mock_send_mail.assert_not_called()
+
+        self.assertEqual(len(callbacks), 1)
+        callbacks[0]()
+        mock_send_mail.assert_called_once_with(
+            self.project.invitations.get().pk, "https://example.com/register"
+        )
 
     def test_email_required(self, mock_send_mail):
         """email is required"""
@@ -3783,7 +3805,8 @@ class CreateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         mock_send_mail.assert_called_once()
 
@@ -3797,7 +3820,8 @@ class CreateProjectInvitationTestCase(TestAbstractViewSet):
             content_type="application/json",
             **self.extra,
         )
-        response = self.view(request, pk=self.project.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.view(request, pk=self.project.pk)
         self.assertEqual(response.status_code, 200)
         mock_send_mail.assert_called_once()
 

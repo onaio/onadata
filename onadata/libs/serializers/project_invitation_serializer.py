@@ -111,7 +111,7 @@ class ProjectInvitationSerializer(serializers.ModelSerializer):
         instance = super().create(validated_data)
         instance.invited_by = self.context["request"].user
         instance.save()
-        self._send_project_invitation_email(instance.id)
+        transaction.on_commit(partial(self._send_project_invitation_email, instance.id))
 
         return instance
 
