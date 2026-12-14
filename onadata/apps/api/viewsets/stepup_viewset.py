@@ -82,8 +82,8 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
 
     def handle_exception(self, exc):
         """Answer a popup refused access with the popup page, so its opener
-        gets a result. The page keeps the refusal's status, and the state
-        stays unspent."""
+        gets a result. The page keeps the refusal's status code, unless the
+        page itself fails, and the state stays unspent."""
         response = super().handle_exception(exc)
         popup = isinstance(
             getattr(self.request, "accepted_renderer", None), StaticHTMLRenderer
@@ -95,8 +95,6 @@ class StepUpViewSet(StepUpCallbackMixin, ViewSet):
         page = self.step_up_popup_response(None, exc.default_code, request=self.request)
         if page.status_code == status.HTTP_200_OK:
             page.status_code = response.status_code
-            if response.has_header("WWW-Authenticate"):
-                page["WWW-Authenticate"] = response["WWW-Authenticate"]
         return page
 
     @action(
