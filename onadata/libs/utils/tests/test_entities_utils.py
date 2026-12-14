@@ -8,8 +8,10 @@ from unittest.mock import call, patch
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db.models.signals import post_save
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from onadata.apps.logger.models import (
@@ -401,8 +403,12 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["year_planted"], "2020")
         self.assertEqual(entity.history.count(), history_count)
 
-    def test_edit_parses_shared_earlier_version_once(self):
-        """An edit reads an earlier version shared by repeat rows only once"""
+    def _create_edited_repeat_instance(self, edited_version="202607241130"):
+        """Return a submission updating three Entities, edited since it was applied
+
+        :param edited_version: The form version of the edit
+        :return: The edited submission and the XML of its applied version
+        """
         md = """
         | survey   |
         |          | type         | name         | label        | save_to      |
@@ -431,7 +437,7 @@ class CreateUpdateEntityTestCase(TestBase):
                 uuid=entity_uuid,
             )
 
-        def get_xml(tree_id):
+        def get_xml(tree_id, version):
             rows = "".join(
                 "<tree>"
                 f"<tree_id>{tree_id}</tree_id>"
@@ -446,7 +452,7 @@ class CreateUpdateEntityTestCase(TestBase):
 
             return (
                 '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
-                '"http://openrosa.org/xforms" id="trees" version="202607241130">'
+                f'"http://openrosa.org/xforms" id="trees" version="{version}">'
                 "<formhub><uuid>080c4868778a4c9fa20e71f6dc3ef285</uuid></formhub>"
                 f"{rows}"
                 "<meta>"
@@ -455,11 +461,28 @@ class CreateUpdateEntityTestCase(TestBase):
                 "</data>"
             )
 
-        earlier_xml = get_xml("1")
+        earlier_xml = get_xml("1", "202607241130")
         instance = Instance.objects.create(xml=earlier_xml, user=self.user, xform=xform)
         create_or_update_entity_from_instance(instance)
-        instance.xml = get_xml("2")
+
+        if edited_version != "202607241130":
+            XFormVersion.objects.create(
+                xform=xform,
+                version=edited_version,
+                xml=xform.xml,
+                json=XFormVersion.objects.get(xform=xform).json,
+            )
+            XForm.objects.filter(pk=xform.pk).update(version=edited_version)
+            instance = Instance.objects.get(pk=instance.pk)
+
+        instance.xml = get_xml("2", edited_version)
         instance.save()
+
+        return instance, earlier_xml
+
+    def test_edit_parses_shared_earlier_version_once(self):
+        """An edit reads an earlier version shared by repeat rows only once"""
+        instance, earlier_xml = self._create_edited_repeat_instance()
 
         with patch(
             "onadata.libs.utils.entities_utils.get_entity_nodes_from_xml",
@@ -470,6 +493,22 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(
             mock_get_entity_nodes.call_args_list.count(call(earlier_xml)), 1
         )
+
+    def test_edit_loads_form_versions_once(self):
+        """An edit of repeat rows loads each form version's fields only once"""
+        instance, _ = self._create_edited_repeat_instance(edited_version="202607241131")
+
+        with CaptureQueriesContext(connection) as queries:
+            create_or_update_entity_from_instance(instance)
+
+        form_version_queries = [
+            query["sql"]
+            for query in queries
+            if 'FROM "logger_xformversion"' in query["sql"]
+        ]
+        # The save_to mapping of both versions and the earlier version's
+        # numeric fields
+        self.assertEqual(len(form_version_queries), 3)
 
     def test_edit_restoring_disabled_update_applies_it(self):
         """Restoring an update an earlier edit turned off applies its values"""
