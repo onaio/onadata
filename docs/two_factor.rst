@@ -325,13 +325,15 @@ Audience                       Action
                                ``xform_meta_perms`` of a form on ``/api/v1/metadata``,
                                if a slot newly names owner or manager, or if the
                                write makes a current user one; a move of a form
-                               through ``/api/v1/projects/{pk}/forms``, if its meta
-                               permissions make the users of the project owners or
-                               managers of the form, unless ``transfer-project``
-                               covers the move; a change to the ``created_by`` of a
-                               form on ``/api/v1/forms/{pk}``, because the creator
-                               is made an owner when the project's permissions
-                               are applied to the form again
+                               through ``/api/v1/projects/{pk}/forms``, or by a
+                               change to the ``project`` of a form on
+                               ``/api/v1/forms/{pk}``, if its meta permissions make
+                               the users of the project owners or managers of the
+                               form, unless ``transfer-project`` covers the move; a
+                               change to the ``created_by`` of a form on
+                               ``/api/v1/forms/{pk}``, because the creator is made
+                               an owner when the project's permissions are applied
+                               to the form again
 ``share-project-admin``        a share of a project with the owner or manager role
                                through ``/api/v1/projects/{pk}/share``, unless each
                                user already has that role by a direct grant on the

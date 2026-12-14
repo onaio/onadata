@@ -97,6 +97,7 @@ from onadata.libs.stepup.policy import (
 from onadata.libs.stepup.sharing import (
     admin_roles_granted,
     holds_roles,
+    move_needs_admin_grant,
     moves_form_to_another_account,
 )
 from onadata.libs.utils.api_export_tools import (
@@ -495,6 +496,13 @@ def _changes_creator(xform, validated_data):
     """A form's creator becomes an owner of it whenever the project's
     permissions are applied to the form again."""
     return validated_data.get("created_by", xform.created_by) != xform.created_by
+
+
+def _move_appoints_admins(xform, validated_data):
+    """A change of the form's project is a move, gated as
+    ``ProjectViewSet.forms`` gates it."""
+    project = validated_data.get("project", xform.project)
+    return project != xform.project and move_needs_admin_grant(xform, project)
 
 
 def _disables_encryption(xform, validated_data):
@@ -1140,7 +1148,8 @@ class XFormViewSet(
                 ),
                 (
                     GATE_SHARE_FORM_ADMIN,
-                    lambda: _changes_creator(xform, validated_data),
+                    lambda: _changes_creator(xform, validated_data)
+                    or _move_appoints_admins(xform, validated_data),
                 ),
             ),
         )

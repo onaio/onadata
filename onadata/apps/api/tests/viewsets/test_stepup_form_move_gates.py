@@ -63,6 +63,22 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
         self.xform.refresh_from_db()
         return self.xform.project
 
+    def _invite_an_editor_only(self):
+        """Leave the second project with no editor but a pending editor
+        invitation, which the meta permissions make an owner."""
+        self._set_meta_perms(EDITOR_BECOMES_OWNER)
+        EditorRole.remove_obj_permissions(self.alice, self.second_project)
+        self.assertFalse(move_appoints_admins(self.xform, self.second_project))
+        ProjectInvitation.objects.create(
+            email="invitee@example.com", project=self.second_project, role="editor"
+        )
+
+    def _patch_the_form_into_the_second_project(self, headers=None):
+        return self._patch_form(
+            {"project": f"http://testserver/api/v1/projects/{self.second_project.pk}"},
+            headers,
+        )
+
     def test_a_move_that_makes_an_editor_owner_is_challenged(self):
         """The 401 names the audience and the form stays where it was."""
         self._set_meta_perms(EDITOR_BECOMES_OWNER)
@@ -128,17 +144,33 @@ class TestMoveFormWithAdminMetaPermsGate(GateTestCase):
         """Accepting an invitation shares the project as its role, and the
         form's meta permissions then apply. A pending editor invitation counts
         as an editor of the project."""
-        self._set_meta_perms(EDITOR_BECOMES_OWNER)
-        EditorRole.remove_obj_permissions(self.alice, self.second_project)
-        self.assertFalse(move_appoints_admins(self.xform, self.second_project))
-        ProjectInvitation.objects.create(
-            email="invitee@example.com", project=self.second_project, role="editor"
-        )
+        self._invite_an_editor_only()
 
         response = self._move()
 
         self.assert_challenged(response)
         self.assertEqual(self._project_of_the_form(), self.first_project)
+
+    def test_a_move_by_update_that_appoints_admins_is_challenged(self):
+        """A change of the form's project is the same move, so it is gated
+        the same way."""
+        self._invite_an_editor_only()
+
+        response = self._patch_the_form_into_the_second_project()
+
+        self.assert_challenged(response)
+        self.assertEqual(self._project_of_the_form(), self.first_project)
+
+    def test_a_grant_lets_the_form_move_by_update(self):
+        """With a grant the update moves the form and spends the grant."""
+        self._invite_an_editor_only()
+        grant = self._grant()
+
+        response = self._patch_the_form_into_the_second_project(self._with_grant(grant))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._project_of_the_form(), self.second_project)
+        self.assert_spent(grant)
 
     def test_an_invitation_that_is_not_pending_is_not_counted(self):
         """An accepted invitation already made its user a member, and a

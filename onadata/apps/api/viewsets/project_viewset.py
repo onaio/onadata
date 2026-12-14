@@ -71,7 +71,7 @@ from onadata.libs.stepup.policy import (
 from onadata.libs.stepup.sharing import (
     grants_admin_role,
     holds_roles,
-    move_appoints_admins,
+    move_needs_admin_grant,
     moves_form_to_another_account,
     project_admin_roles_granted,
 )
@@ -191,20 +191,12 @@ class ProjectViewSet(
         form and its data. A form with neither public visibility nor public
         data takes on a public project's visibility. The form's meta
         permissions, re-applied after the move, can make the new project's
-        users its owners or managers. Where transfers are gated, the transfer
-        grant covers that."""
-        transfers = moves_form_to_another_account(xform, project)
-
-        def appoints_admins_not_covered_by_a_transfer():
-            if transfers and is_gated(GATE_TRANSFER_PROJECT):
-                return False
-            return move_appoints_admins(xform, project)
-
+        users its owners or managers."""
         require_gated_change(
             request,
             (
-                (GATE_TRANSFER_PROJECT, transfers),
-                (GATE_SHARE_FORM_ADMIN, appoints_admins_not_covered_by_a_transfer),
+                (GATE_TRANSFER_PROJECT, moves_form_to_another_account(xform, project)),
+                (GATE_SHARE_FORM_ADMIN, lambda: move_needs_admin_grant(xform, project)),
                 (
                     GATE_PUBLISH_DATA,
                     project.shared and not (xform.shared or xform.shared_data),

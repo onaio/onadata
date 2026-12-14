@@ -18,7 +18,11 @@ from onadata.libs.permissions import (
     get_role,
     get_team_project_default_permissions,
 )
-from onadata.libs.stepup.policy import ADMIN_ROLE_NAMES
+from onadata.libs.stepup.policy import (
+    ADMIN_ROLE_NAMES,
+    GATE_TRANSFER_PROJECT,
+    is_gated,
+)
 from onadata.libs.utils.common_tags import XFORM_META_PERMS
 from onadata.libs.utils.project_utils import get_project_users
 from onadata.libs.utils.xform_utils import (
@@ -237,6 +241,19 @@ def moves_form_to_another_account(xform, project):
     A form can sit in a project of an account that does not own it. A move
     into a project of its owner then takes the data out of the other account."""
     return {xform.user_id, xform.project.organization_id} != {project.organization_id}
+
+
+def move_needs_admin_grant(xform, project):
+    """Whether moving ``xform`` into ``project`` needs the share-form-admin
+    grant: the move appoints admins, and no transfer grant covers them.
+
+    Where transfers are gated, a move into another account asks for the
+    transfer grant, and that grant covers the admins the move appoints."""
+    if moves_form_to_another_account(xform, project) and is_gated(
+        GATE_TRANSFER_PROJECT
+    ):
+        return False
+    return move_appoints_admins(xform, project)
 
 
 def _role_shared_with_member(members_team, project, user, role_name):
