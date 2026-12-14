@@ -349,6 +349,26 @@ class TestMetaPermsGate(MetaDataGateTestCase):
         self.assert_unspent(grant)
         self.assertEqual(self._meta_perms().data_value, DEFAULT_META_PERMS)
 
+    def test_meta_permissions_on_a_project_keep_the_grant(self):
+        """Meta permissions apply to a form only, so a write on a project
+        answers 400 before the gate, not 500 after it."""
+        grant = self._grant()
+        request = self.factory.post(
+            "/",
+            data={
+                "data_type": XFORM_META_PERMS,
+                "data_value": EDITOR_BECOMES_OWNER,
+                "project": self.project.pk,
+            },
+            **{**self.extra, **self._with_grant(grant)},
+        )
+
+        response = MetaDataViewSet.as_view({"post": "create"})(request)
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assert_unspent(grant)
+        self.assertEqual(self._meta_perms().data_value, DEFAULT_META_PERMS)
+
 
 @gating(GATE_PUBLISH_DATA)
 class TestPublicLinkGate(MetaDataGateTestCase):

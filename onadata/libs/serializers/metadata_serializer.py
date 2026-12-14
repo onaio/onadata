@@ -309,8 +309,20 @@ class MetaDataSerializer(serializers.HyperlinkedModelSerializer):
                         "or an invalid role was provided."
                     )
                 )
+            self._require_a_form(attrs, instance)
 
         return attrs
+
+    def _require_a_form(self, attrs, instance):
+        """Meta permissions apply to a form only. A write on anything else
+        fails after the gate, so refuse it here."""
+        content_object = self.get_content_object(attrs) or getattr(
+            instance, "content_object", None
+        )
+        if not isinstance(content_object, XForm):
+            raise serializers.ValidationError(
+                {"xform": _("Meta permissions apply to a form only.")}
+            )
 
     def get_content_object(self, validated_data):
         """
