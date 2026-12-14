@@ -328,7 +328,8 @@ Audience                       Action
                                through ``/api/v1/projects/{pk}/forms``, or by a
                                change to the ``project`` of a form on
                                ``/api/v1/forms/{pk}``, if its meta permissions make
-                               the users of the project owners or managers of the
+                               the users of the project, or the users of its
+                               pending invitations, owners or managers of the
                                form, unless ``transfer-project`` covers the move; a
                                change to the ``created_by`` of a form on
                                ``/api/v1/forms/{pk}``, because the creator is made
@@ -429,7 +430,13 @@ profile gets no challenge.
    https URL with a valid host, such as ``https://app.example``. The page
    uses only the origin and drops a path. If the setting is not such a URL,
    or has a space at the start or the end, the page answers **500** before
-   it reads the state. The state then stays usable. Other callers get
+   it reads the state. The state then stays usable. If OnaData refuses the
+   request before the callback runs, for example because the session has
+   expired, the page answers **403** and posts
+   ``{"type": "oidc-step-up", "error": "not_authenticated"}``. The other
+   values of ``error`` are ``authentication_failed`` and
+   ``permission_denied``. The state stays usable. Sign in again and start a
+   new step-up. Other callers get
    ``{"grant": "..."}``,
    or **403** ``step_up_failed`` with a ``reason``. If the cache does not
    store the state or the grant, they get **503** ``step_up_unavailable``

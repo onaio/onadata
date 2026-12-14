@@ -127,9 +127,9 @@ def _lock_parent(content_object, *data_types):
     the write. Each one sees the rows that the one before it left. Only a
     gate reads those rows, so a deployment that gates nothing takes no lock.
 
-    A write of meta permissions takes the share lock of the project first. A
-    repeat share checks them under that lock and then applies them, so they
-    cannot change in between."""
+    A write of meta permissions takes the share lock of the project before
+    the project and parent locks. A repeat share checks them under that lock
+    and then applies them, so they cannot change in between."""
     if (
         content_object is not None
         and FIRST_ROW_TYPES.intersection(data_types)
