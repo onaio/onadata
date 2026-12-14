@@ -344,6 +344,18 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["label"], "300cm purpleheart")
         self.assertEqual(entity.history.first().json["label"], "300cm purpleheart")
 
+    def test_entity_updated_with_value_split_by_comment(self):
+        """A field value split by a comment updates its property"""
+        entity = self._create_tree_entity()
+
+        self._submit_entity_update(
+            "<circumference>4<!-- note -->2</circumference><today>2024-05-28</today>"
+        )
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 42)
+        self.assertEqual(entity.history.first().json["circumference_cm"], 42)
+
     def test_entity_created_without_blank_properties(self):
         """A blank field in a create submission sets no property"""
         xml = self.xml.replace("<species>purpleheart</species>", "<species />")

@@ -557,6 +557,24 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
             {"species": "", "circumference": ""},
         )
 
+    def test_value_split_across_nodes(self):
+        """A field value split by a comment or CDATA section is returned whole"""
+        xml = (
+            "<data>"
+            "<species>purple<![CDATA[heart]]></species>"
+            "<circumference>4<!-- note -->2</circumference>"
+            "<meta>"
+            '<entity dataset="trees" create="1" id="a"><label>1</label></entity>'
+            "</meta>"
+            "</data>"
+        )
+        entity_node = get_meta_from_xml(xml, "entity")
+
+        self.assertEqual(
+            get_entity_group_data(entity_node),
+            {"species": "purpleheart", "circumference": "42"},
+        )
+
     def test_cdata_value(self):
         """A field value stored as CDATA is returned"""
         xml = (

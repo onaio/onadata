@@ -518,6 +518,15 @@ def get_entity_nodes_from_xml(xml_str):
     return entity_nodes
 
 
+def _get_node_text(node):
+    """Return a node's own text, joined across comments and CDATA sections."""
+    return "".join(
+        child.nodeValue
+        for child in node.childNodes
+        if child.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
+    )
+
+
 def get_entity_label_from_node(entity_node):
     """Return the label defined within a submission's entity node."""
     for child in entity_node.childNodes:
@@ -525,11 +534,7 @@ def get_entity_label_from_node(entity_node):
             "label",
             "orx:label",
         ):
-            return "".join(
-                node.nodeValue
-                for node in child.childNodes
-                if node.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
-            )
+            return _get_node_text(child)
 
     return None
 
@@ -560,18 +565,10 @@ def get_entity_group_data(entity_node):
             if child.tagName.lower() in ("meta", "orx:meta"):
                 continue
 
-            if len(child.childNodes) == 1 and child.childNodes[0].nodeType in (
-                Node.TEXT_NODE,
-                Node.CDATA_SECTION_NODE,
-            ):
-                group_data[xpath_from_xml_node(child)] = child.childNodes[0].nodeValue
-            elif all(
-                node.nodeType in (Node.COMMENT_NODE, Node.PROCESSING_INSTRUCTION_NODE)
-                for node in child.childNodes
-            ):
-                group_data[xpath_from_xml_node(child)] = ""
-            else:
+            if any(node.nodeType == Node.ELEMENT_NODE for node in child.childNodes):
                 collect(child)
+            else:
+                group_data[xpath_from_xml_node(child)] = _get_node_text(child)
 
     collect(group_node)
 
