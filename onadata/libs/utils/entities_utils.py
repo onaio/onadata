@@ -13,7 +13,6 @@ from django.db.models import OuterRef, QuerySet, Subquery
 from django.utils.translation import gettext as _
 
 from multidb.pinning import use_master
-from pyxform.builder import SurveyElementBuilder
 
 from onadata.apps.logger.models import (
     Entity,
@@ -38,7 +37,6 @@ from onadata.libs.utils.cache_tools import (
     ELIST_NUM_ENTITIES_IDS,
     ELIST_NUM_ENTITIES_LOCK,
 )
-from onadata.libs.utils.common_tools import get_abbreviated_xpath
 from onadata.libs.utils.model_tools import (
     adjust_counter,
     commit_cached_counters,
@@ -58,16 +56,21 @@ def _get_numeric_fields(xform: XForm, version: str | None) -> list[str]:
     if not version or version == xform.version:
         return get_numeric_fields(xform)
 
+    # An archived version may not build with the installed pyxform, so its
+    # fields are read from the stored JSON
     xform_version = XFormVersion.objects.get(version=version, xform=xform)
-    survey = SurveyElementBuilder().create_survey_element_from_dict(
-        json.loads(xform_version.json)
-    )
+    numeric_fields = []
 
-    return [
-        get_abbreviated_xpath(element.get_xpath())
-        for element in survey.iter_descendants()
-        if getattr(element, "type", None) in ("decimal", "integer")
-    ]
+    def collect(form_fields, xpath_prefix=""):
+        for field in form_fields:
+            if field.get("type") in ("decimal", "integer"):
+                numeric_fields.append(f"{xpath_prefix}{field['name']}")
+            elif field.get("children"):
+                collect(field["children"], f"{xpath_prefix}{field['name']}/")
+
+    collect(json.loads(xform_version.json).get("children", []))
+
+    return numeric_fields
 
 
 def get_entity_json_from_instance(

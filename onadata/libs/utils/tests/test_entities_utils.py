@@ -19,6 +19,7 @@ from onadata.apps.logger.models import (
     Instance,
     Project,
     RegistrationForm,
+    XForm,
     XFormVersion,
 )
 from onadata.apps.logger.models.instance import create_or_update_entity
@@ -550,6 +551,42 @@ class CreateUpdateEntityTestCase(TestBase):
         entity.refresh_from_db()
         self.assertEqual(entity.json["circumference_cm"], 40)
         self.assertEqual(entity.history.count(), 1)
+
+    def test_edit_with_select_without_list_name_in_earlier_version(self):
+        """An edit applies when the earlier form version has inline choices"""
+        entity, update_instance = self._create_updated_tree_entity()
+        xform = update_instance.xform
+        earlier_version = XFormVersion.objects.get(xform=xform, version="2024050801")
+        XFormVersion.objects.create(
+            xform=xform,
+            version="2024050802",
+            xml=earlier_version.xml,
+            json=earlier_version.json,
+        )
+        XForm.objects.filter(pk=xform.pk).update(version="2024050802")
+        # Versions archived before the pyxform upgrade have no list name
+        earlier_json = json.loads(earlier_version.json)
+        earlier_json["children"].append(
+            {
+                "type": "select one",
+                "name": "health",
+                "label": "Health",
+                "children": [{"name": "good", "label": "Good"}],
+            }
+        )
+        earlier_version.json = json.dumps(earlier_json)
+        earlier_version.save()
+        update_instance = Instance.objects.get(pk=update_instance.pk)
+        update_instance.xml = self._get_tree_update_xml(
+            30, "2024-06-01", version="2024050802"
+        )
+        update_instance.save()
+
+        create_or_update_entity_from_instance(update_instance)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 40)
+        self.assertEqual(entity.json["latest_visit"], "2024-06-01")
 
     def test_invalid_id_for_unregistered_dataset_ignored(self):
         """An invalid id in a dataset the form doesn't register is ignored"""
