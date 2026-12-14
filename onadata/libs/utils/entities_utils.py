@@ -390,7 +390,16 @@ def _record_dropped_updates(
         .select_related("entity__entity_list", "registration_form")
     )
 
+    requested_updates = _index_update_nodes(instance.xml)
+
     for history in dropped_history_qs:
+        entity_key = (history.entity.entity_list.name, history.entity.uuid)
+
+        # An inactive registration ignores an update the edit still requests.
+        # Its answers stay pending against the last applied version.
+        if entity_key in requested_updates:
+            continue
+
         if _get_applied_update_nodes(
             history,
             history.entity.entity_list.name,
