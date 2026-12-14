@@ -210,6 +210,10 @@ class TestChangeWebhookGate(StepUpGateTestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data,
+            {"non_field_errors": ["The service already created for this form."]},
+        )
         self.assertEqual(RestService.objects.filter(name="textit").count(), 1)
         self.assertEqual(self._textit_auth_token(), "token-A")
         self.assertTrue(spend_grant(self.user.pk, CHANGE_WEBHOOK, grant))

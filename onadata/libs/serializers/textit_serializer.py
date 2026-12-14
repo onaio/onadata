@@ -4,6 +4,7 @@ The TextItSerializer - supports creating TextIt integration service.
 """
 
 from django.conf import settings
+from django.utils.translation import gettext_lazy as _
 
 from rest_framework import serializers
 from rest_framework.validators import UniqueTogetherValidator
@@ -43,6 +44,7 @@ class TextItSerializer(serializers.Serializer):
             UniqueTogetherValidator(
                 queryset=RestService.objects.all(),
                 fields=("xform", "name", "service_url"),
+                message=_("The service already created for this form."),
             )
         ]
 
