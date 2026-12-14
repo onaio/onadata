@@ -1,6 +1,7 @@
 """Tests for module onadata.libs.utils.entity_utils"""
 
 import json
+import traceback
 from datetime import datetime, timedelta
 from datetime import timezone as dtz
 from io import StringIO
@@ -13,6 +14,8 @@ from django.db.models.signals import post_save
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+
+from pyxform.errors import PyXFormError
 
 from onadata.apps.logger.models import (
     Entity,
@@ -590,6 +593,75 @@ class CreateUpdateEntityTestCase(TestBase):
         entity.refresh_from_db()
         self.assertEqual(entity.json["circumference_cm"], 40)
         self.assertEqual(entity.history.count(), 1)
+
+    def test_edit_after_republish_with_archived_calculation_trigger(self):
+        """An edit can update an entity when an archived form has a trigger."""
+        md = """
+        | survey |
+        | | type | name | label | save_to | trigger | calculation |
+        | | select_one_from_file trees.csv | tree | Select a tree | | | |
+        | | integer | circumference | Circumference | circumference_cm | | |
+        | | calculate | doubled | | | ${circumference} | 2 * ${circumference} |
+        | | date | today | Today's date | latest_visit | | |
+        | settings |
+        | | form_title | form_id | version |
+        | | Trees update | trees_update | 2024050801 |
+        | entities |
+        | | list_name | entity_id |
+        | | trees | ${tree} |
+        """
+        entity = Entity.objects.create(
+            entity_list=EntityList.objects.get(name="trees", project=self.project),
+            json={"circumference_cm": 40, "label": "Tree"},
+            uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+        )
+        xform = self._publish_markdown(md, self.user, id_string="trees_update")
+        instance = Instance.objects.create(
+            xml=self._get_tree_update_xml(30, "2024-05-28"),
+            user=self.user,
+            xform=xform,
+        )
+        create_or_update_entity_from_instance(instance)
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 30)
+
+        archived = XFormVersion.objects.get(xform=xform, version=instance.version)
+        trigger_question = next(
+            question
+            for question in json.loads(archived.json)["children"]
+            if question["name"] == "doubled"
+        )
+        self.assertEqual(trigger_question["trigger"], ["circumference"])
+
+        version = "2024050802"
+        survey, workbook_json = self.md_to_pyxform_survey_and_json(
+            md.replace("2024050801", version),
+            kwargs={"name": "data", "id_string": "trees_update"},
+        )
+        xform = DataDictionary.objects.get(pk=xform.pk)
+        xform.xml = survey.to_xml()
+        xform.json = workbook_json
+        xform.version = version
+        xform.save()
+        XFormVersion.objects.create(
+            xform=xform, version=version, xml=xform.xml, json=json.dumps(workbook_json)
+        )
+        instance.refresh_from_db()
+        instance.xml = self._get_tree_update_xml(60, "2024-05-28", version=version)
+        instance.save()
+
+        edit_error = None
+        try:
+            create_or_update_entity_from_instance(instance)
+        except PyXFormError:
+            # Django's parallel runner cannot deserialize PyXForm's error code.
+            edit_error = traceback.format_exc()
+
+        if edit_error is not None:
+            self.fail(edit_error)
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["circumference_cm"], 60)
 
     def test_edit_with_select_without_list_name_in_earlier_version(self):
         """An edit applies when the earlier form version has inline choices"""
