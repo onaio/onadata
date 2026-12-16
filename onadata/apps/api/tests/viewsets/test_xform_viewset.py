@@ -4602,6 +4602,37 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             self.assertEqual(response.status_code, 200)
             self.assertEqual({item["version"] for item in response.data}, versions)
 
+    def test_replace_form_with_xml_updates_title(self):
+        """Replacing a form with XML uses the title in the XML"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            with open(path, encoding="utf-8") as xml_file:
+                xml = xml_file.read().replace(
+                    "<h:title>transportation_2011_07_25</h:title>",
+                    "<h:title>Transport survey</h:title>",
+                )
+            xml_file = SimpleUploadedFile(
+                "transportation.xml", xml.encode(), content_type="text/xml"
+            )
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            request = self.factory.patch("/", data={"xml_file": xml_file}, **self.extra)
+            response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["title"], "Transport survey")
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.title, "Transport survey")
+            self.assertIn("<h:title>Transport survey</h:title>", self.xform.xml)
+
     def test_replace_form_with_xml_of_another_form(self):
         """Replacing a form with XML whose form id differs is rejected"""
         with HTTMock(enketo_mock):

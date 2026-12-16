@@ -1226,6 +1226,7 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
         if new_version != xml_version:
             xml = _set_version_in_xform_xml(xml, dd.id_string, new_version)
         dd.version = new_version
+        dd.title = survey.title
         dd.xml = xml
         dd.json = form_json
         dd.mark_start_time_boolean()
