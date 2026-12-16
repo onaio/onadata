@@ -488,7 +488,8 @@ def get_entity_nodes_from_xml(xml_str):
     within a repeat, so entity nodes are collected from every meta section and
     not just the top-level one.
     """
-    xml = clean_and_parse_xml(xml_str)
+    # clean_and_parse_xml would strip spaces that belong to a field's value
+    xml = minidom.parseString(smart_str(xml_str.strip()))
     entity_nodes = []
 
     def is_meta(node):

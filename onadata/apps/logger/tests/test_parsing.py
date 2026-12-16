@@ -575,6 +575,24 @@ class GetEntityGroupDataTestCase(SimpleTestCase):
             {"species": "purpleheart", "circumference": "42"},
         )
 
+    def test_space_between_cdata_sections_kept(self):
+        """A space separating CDATA sections is part of the value"""
+        value = "<![CDATA[red]]> <![CDATA[oak]]>"
+        xml = (
+            "<data>"
+            f"<species>{value}</species>"
+            "<meta>"
+            '<entity dataset="trees" create="1" id="a">'
+            f"<label>{value}</label>"
+            "</entity>"
+            "</meta>"
+            "</data>"
+        )
+        entity_node = get_entity_nodes_from_xml(xml)[0]
+
+        self.assertEqual(get_entity_group_data(entity_node), {"species": "red oak"})
+        self.assertEqual(get_entity_label_from_node(entity_node), "red oak")
+
     def test_whitespace_only_field_blank(self):
         """A field holding only whitespace is blank however it is encoded"""
         for value in (" ", "&#32;", "<![CDATA[ ]]>", "&#10;&#9;"):

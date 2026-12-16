@@ -356,6 +356,26 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(entity.json["circumference_cm"], 42)
         self.assertEqual(entity.history.first().json["circumference_cm"], 42)
 
+    def test_entity_updated_with_space_between_cdata_sections(self):
+        """A space separating CDATA sections is saved in the property and label"""
+        entity = self._create_tree_entity()
+        value = "<![CDATA[red]]> <![CDATA[oak]]>"
+
+        self._submit_entity_update(
+            f"<today>{value}</today>",
+            entity_xml=(
+                '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48"'
+                f' update="1" baseVersion=""><label>{value}</label></entity>'
+            ),
+        )
+
+        entity.refresh_from_db()
+        history_json = entity.history.first().json
+        self.assertEqual(entity.json["latest_visit"], "red oak")
+        self.assertEqual(entity.json["label"], "red oak")
+        self.assertEqual(history_json["latest_visit"], "red oak")
+        self.assertEqual(history_json["label"], "red oak")
+
     def _assert_whitespace_blank(self, value):
         entity = self._create_tree_entity()
 
