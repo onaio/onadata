@@ -681,16 +681,14 @@ class TestXFormSubmissionViewSet(TestAbstractViewSet, TransactionTestCase):
         self.assertTrue(response.has_header("Date"))
         self.assertEqual(response["Location"], "http://testserver/submission")
 
-    def test_invalid_entity_id(self):
-        """An invalid entity reference rejects the entire submission."""
-        self._simulate_existing_entity()
-        xform = self._publish_entity_update_form(self.user, self.project)
+    def _post_entity_updates(self, xform, second_id):
         xml = (
             '<data id="trees_update" version="2024050801">'
-            "<tree>12345</tree><circumference>400</circumference>"
+            f"<tree>{self.entity.uuid}</tree><circumference>400</circumference>"
             "<meta>"
             f"<instanceID>uuid:{get_uuid(hex_only=False)}</instanceID>"
-            '<entity dataset="trees" id="12345" update="1"/>'
+            f'<entity dataset="trees" id="{self.entity.uuid}" update="1"/>'
+            f'<entity dataset="trees" id="{second_id}" update="1"/>'
             "</meta></data>"
         )
         request = self.factory.post(
@@ -699,14 +697,39 @@ class TestXFormSubmissionViewSet(TestAbstractViewSet, TransactionTestCase):
             **self.extra,
         )
 
-        response = self.view(request, xform_pk=xform.pk)
+        return self.view(request, xform_pk=xform.pk)
 
-        self.assertContains(
-            response, "Entity ID must be a valid UUID.", status_code=400
-        )
-        self.assertNotIn(b"12345", response.content)
-        self.assertFalse(xform.instances.exists())
-        self.assertFalse(self.entity.history.exists())
+    def test_invalid_entity_id(self):
+        """A malformed entity ID rejects the entire submission."""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user, self.project)
+        original_json = self.entity.json.copy()
+
+        for malformed_id in ("987654321012345", " "):
+            with self.subTest(entity_id=malformed_id):
+                response = self._post_entity_updates(xform, malformed_id)
+
+                self.assertContains(
+                    response, "Entity ID must be a valid UUID.", status_code=400
+                )
+                if malformed_id.strip():
+                    self.assertNotIn(malformed_id.encode(), response.content)
+                self.assertFalse(xform.instances.exists())
+                self.entity.refresh_from_db()
+                self.assertEqual(self.entity.json, original_json)
+                self.assertFalse(self.entity.history.exists())
+
+    def test_empty_entity_id(self):
+        """An empty entity ID is skipped and the first update is saved."""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user, self.project)
+
+        response = self._post_entity_updates(xform, "")
+
+        self.assertEqual(response.status_code, 201)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 400)
+        self.assertEqual(self.entity.history.count(), 1)
 
     def test_post_empty_submission(self):
         """

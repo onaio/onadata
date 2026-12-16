@@ -2090,6 +2090,7 @@ class CreateUpdateEntityTestCase(TestBase):
             create_or_update_entity_from_instance(instance)
 
         self.assertEqual(Entity.objects.count(), 0)
+        self.assertFalse(EntityHistory.objects.exists())
 
 
 class EntityListNumEntitiesBase(TestBase):
