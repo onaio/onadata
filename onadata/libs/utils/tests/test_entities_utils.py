@@ -1,11 +1,15 @@
 """Tests for module onadata.libs.utils.entity_utils"""
 
+import threading
+import time
 from datetime import datetime, timedelta
 from datetime import timezone as dtz
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.test import override_settings
 from django.utils import timezone
@@ -22,6 +26,7 @@ from onadata.apps.logger.models.instance import create_or_update_entity
 from onadata.apps.logger.xform_instance_parser import InstanceFormatError
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import CSVImportError
+from onadata.libs.serializers.entity_serializer import EntitySerializer
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
     adjust_elist_num_entities,
@@ -99,10 +104,13 @@ class CreateUpdateEntityTestCase(TestBase):
 
         self.assertDictEqual(entity.json, expected_json)
         self.assertEqual(str(entity.uuid), "dbee4c32-a922-451c-9df7-42f40bf78f48")
+        self.assertEqual(entity.version, 1)
         self.assertEqual(entity.history.count(), 1)
 
         entity_history = entity.history.first()
         registration_form = RegistrationForm.objects.get(xform=self.xform)
+
+        self.assertEqual(entity_history.version, 1)
 
         self.assertEqual(entity_history.registration_form, registration_form)
         self.assertEqual(entity_history.instance, self.instance)
@@ -193,10 +201,12 @@ class CreateUpdateEntityTestCase(TestBase):
         }
 
         self.assertDictEqual(entity.json, expected_json)
+        self.assertEqual(entity.version, 2)
 
         entity_history = entity.history.first()
         registration_form = RegistrationForm.objects.get(xform=update_xform)
 
+        self.assertEqual(entity_history.version, 2)
         self.assertEqual(entity_history.registration_form, registration_form)
         self.assertEqual(entity_history.instance, update_instance)
         self.assertEqual(entity_history.xml, update_xml)
@@ -246,6 +256,7 @@ class CreateUpdateEntityTestCase(TestBase):
         entity.refresh_from_db()
         self.assertIsNotNone(entity.deleted_at)
         self.assertDictEqual(entity.json, entity_json)
+        self.assertEqual(entity.version, 1)
         self.assertEqual(entity.history.count(), 0)
 
     def _submit_entity_update(self, fields_xml, entity_xml=None):
@@ -1024,7 +1035,106 @@ class CreateUpdateEntityTestCase(TestBase):
 
         entity.refresh_from_db()
         self.assertDictEqual(entity.json, {"year_planted": "2016", "label": "1"})
-        self.assertEqual(entity.history.count(), 2)
+        self.assertEqual(entity.version, 3)
+        self.assertEqual(
+            list(entity.history.order_by("pk").values_list("version", flat=True)),
+            [2, 3],
+        )
+
+    def _run_while_first_is_uncommitted(self, first, second):
+        """Run `second` while the change made by `first` is not yet committed"""
+        applied = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        def run_first():
+            try:
+                with transaction.atomic():
+                    first()
+                    applied.set()
+                    release.wait(timeout=10)
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+                applied.set()
+            finally:
+                connection.close()
+
+        def run_second():
+            try:
+                second()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        first_thread = threading.Thread(target=run_first)
+        second_thread = threading.Thread(target=run_second)
+        first_thread.start()
+        applied.wait(timeout=10)
+        second_thread.start()
+        # Let the second reach the point where it waits for the first
+        time.sleep(0.5)
+        release.set()
+        first_thread.join(timeout=10)
+        second_thread.join(timeout=10)
+        self.assertEqual(errors, [])
+
+    def test_concurrent_creates_of_same_entity(self):
+        """Two submissions creating the same Entity at once are both stored"""
+        other_instance = Instance.objects.create(
+            xml=self.xml.replace(
+                "9d3f042e-cfec-4d2a-8b5b-212e3b04802b",
+                "5e1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+            ),
+            user=self.user,
+            xform=self.xform,
+        )
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(self.instance),
+            lambda: create_or_update_entity_from_instance(other_instance),
+        )
+
+        self.assertEqual(Entity.objects.count(), 1)
+        entity = Entity.objects.get()
+        self.assertEqual(entity.version, 1)
+        self.assertEqual(entity.history.get().instance, self.instance)
+
+    def test_concurrent_updates_keep_both_changes(self):
+        """Concurrent updates to different properties keep both changes"""
+        update_xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        update_instance = self._create_entity_update_instance(
+            update_xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        def api_update():
+            entity = Entity.objects.get(pk=self.entity.pk)
+            serializer = EntitySerializer(
+                entity,
+                data={"data": {"species": "mora"}},
+                context={
+                    "request": SimpleNamespace(user=self.user),
+                    "entity_list": self.entity_list,
+                },
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(update_instance),
+            api_update,
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.json["latest_visit"], "2024-05-28")
+        self.assertEqual(self.entity.json["species"], "mora")
+        self.assertEqual(self.entity.version, 3)
+        self.assertEqual(
+            list(self.entity.history.order_by("pk").values_list("version", flat=True)),
+            [2, 3],
+        )
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""
@@ -2553,6 +2663,7 @@ class ImportEntitiesFromCSVTestCase(TestBase):
         self.assertEqual(self.entity.json.get("label"), "450cm purpleheart")
         self.assertEqual(self.entity.json.get("species"), "purpleheart")
         self.assertEqual(self.entity.json.get("circumference_cm"), "450")
+        self.assertEqual(self.entity.version, 2)
 
     @patch("onadata.libs.serializers.entity_serializer.EntitySerializer.is_valid")
     def test_errors(self, mock_is_valid):

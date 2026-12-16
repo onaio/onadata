@@ -57,6 +57,7 @@ class EntityTestCase(TestBase):
         self.assertIsNone(entity.deleted_by)
         self.assertEqual(entity.json, {})
         self.assertIsInstance(entity.uuid, uuid.UUID)
+        self.assertEqual(entity.version, 1)
 
     @patch("django.utils.timezone.now")
     def test_soft_delete(self, mock_now):
@@ -83,6 +84,19 @@ class EntityTestCase(TestBase):
         entity.refresh_from_db()
         # deleted_at should remain unchanged
         self.assertEqual(entity.deleted_at, deleted_at)
+
+    def test_soft_delete_stale_copy_keeps_first_delete(self):
+        """Soft deleting an outdated copy keeps the delete already stored"""
+        entity = Entity.objects.create(entity_list=self.entity_list)
+        stale_entity = Entity.objects.get(pk=entity.pk)
+        entity.soft_delete(self.user)
+        deleted_at = Entity.objects.get(pk=entity.pk).deleted_at
+
+        stale_entity.soft_delete()
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.deleted_at, deleted_at)
+        self.assertEqual(entity.deleted_by, self.user)
 
     def test_soft_delete_deleted_by_optional(self):
         """deleted_by is optional when soft deleting"""
@@ -229,3 +243,4 @@ class EntityHistoryTestCase(TestBase):
         self.assertIsNone(history.form_version)
         self.assertIsNone(history.created_by)
         self.assertEqual(history.mutation_type, "create")
+        self.assertEqual(history.version, 1)

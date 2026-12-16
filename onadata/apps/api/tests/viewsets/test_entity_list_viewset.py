@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.files.uploadedfile import InMemoryUploadedFile, SimpleUploadedFile
+from django.http import Http404
 from django.test import override_settings
 from django.utils import timezone
 
@@ -32,6 +33,7 @@ from onadata.libs.exceptions import CSVImportError
 from onadata.libs.models.share_project import ShareProject
 from onadata.libs.pagination import StandardPageNumberPagination
 from onadata.libs.permissions import ROLES, OwnerRole
+from onadata.libs.serializers.entity_serializer import EntitySerializer
 from onadata.libs.utils.user_auth import get_user_default_project
 
 
@@ -1054,8 +1056,10 @@ class CreateEntityTestCase(TestAbstractViewSet):
             },
         )
         self.assertEqual(entity.json, expected_json)
+        self.assertEqual(entity.version, 1)
         self.assertEqual(self.entity_list.last_entity_update_time, mock_date)
         history = EntityHistory.objects.first()
+        self.assertEqual(history.version, 1)
         self.assertEqual(history.entity, entity)
         self.assertIsNone(history.registration_form)
         self.assertIsNone(history.instance)
@@ -1330,9 +1334,11 @@ class UpdateEntityTestCase(TestAbstractViewSet):
             },
         )
         self.assertDictEqual(self.entity.json, expected_json)
+        self.assertEqual(self.entity.version, 2)
         self.assertEqual(self.entity_list.last_entity_update_time, mock_date)
         self.assertEqual(EntityHistory.objects.count(), 1)
         history = EntityHistory.objects.first()
+        self.assertEqual(history.version, 2)
         self.assertEqual(history.entity, self.entity)
         self.assertIsNone(history.registration_form)
         self.assertIsNone(history.instance)
@@ -1507,6 +1513,44 @@ class UpdateEntityTestCase(TestAbstractViewSet):
 
             else:
                 self.assertEqual(response.status_code, 200)
+
+    def _entity_serializer(self, entity, data):
+        return EntitySerializer(
+            entity,
+            data=data,
+            context={"request": Mock(user=self.user), "entity_list": self.entity_list},
+        )
+
+    def test_update_of_copy_loaded_before_delete(self):
+        """An update of a copy loaded before a delete does not undo the delete"""
+        stale_entity = Entity.objects.get(pk=self.entity.pk)
+        self.entity.soft_delete(self.user)
+        serializer = self._entity_serializer(stale_entity, {"label": "30cm mora"})
+        serializer.is_valid(raise_exception=True)
+
+        with self.assertRaises(Http404):
+            serializer.save()
+
+        self.entity.refresh_from_db()
+        self.assertIsNotNone(self.entity.deleted_at)
+        self.assertEqual(self.entity.json["label"], "300cm purpleheart")
+        self.assertEqual(self.entity.version, 1)
+        self.assertEqual(self.entity.history.count(), 0)
+
+    def test_update_of_outdated_copy_keeps_newer_values(self):
+        """An update of an outdated copy keeps values it did not change"""
+        stale_entity = Entity.objects.get(pk=self.entity.pk)
+        Entity.objects.filter(pk=self.entity.pk).update(
+            json={**self.entity.json, "species": "mora"}, version=2
+        )
+        serializer = self._entity_serializer(stale_entity, {"label": "30cm mora"})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["species"], "mora")
+        self.assertEqual(self.entity.json["label"], "30cm mora")
+        self.assertEqual(self.entity.version, 3)
 
     def test_deleted_entity(self):
         """Deleted Entity cannot be updated"""

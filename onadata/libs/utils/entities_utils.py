@@ -1,13 +1,14 @@
 import csv
+import hashlib
 import importlib
 import logging
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any, Iterator, TextIO
+from typing import Any, Callable, Iterator, TextIO
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 
@@ -108,6 +109,7 @@ def _create_entity_from_instance(
         json=entity_json,
         created_by=instance.user,
         mutation_type=EntityHistory.MutationType.CREATE,
+        version=entity.version,
     )
 
     return entity
@@ -125,28 +127,101 @@ def _update_entity_from_instance(
     :param instance: Submission that updates an Entity
     :param registration_form: RegistrationForm updating the Entity
     :param entity_node: The submission's entity XML node
-    :return: updated Entity if uuid valid, else None
+    :return: updated Entity, or None if it has been deleted
     """
     patch_data = get_entity_json_from_instance(instance, registration_form, entity_node)
-    updated_json = {**entity.json, **patch_data}
 
-    for key, value in patch_data.items():
-        if value == "":
-            del updated_json[key]
+    def merge(entity_json):
+        updated_json = {**entity_json, **patch_data}
 
-    entity.json = updated_json
-    entity.save()
-    entity.history.create(
+        for key, value in patch_data.items():
+            if value == "":
+                del updated_json[key]
+
+        return updated_json
+
+    return update_entity(
+        entity,
+        merge,
         registration_form=registration_form,
         xml=instance.xml,
         instance=instance,
         form_version=instance.version,
-        json=entity.json,
         created_by=instance.user,
+    )
+
+
+@transaction.atomic()
+def update_entity(
+    entity: Entity,
+    merge: Callable[[dict], dict],
+    uuid: str | None = None,
+    **history_fields,
+) -> Entity | None:
+    """Apply an update to the stored Entity and raise its version
+
+    Updates to the same Entity are applied one at a time, each to the Entity as
+    stored, so concurrent updates keep each other's changes and never undo a
+    delete.
+
+    :param entity: Entity to update. Only its primary key is used
+    :param merge: Returns the new json given the stored json
+    :param uuid: New uuid for the Entity, if it changes
+    :param history_fields: Extra fields for the EntityHistory record
+    :return: updated Entity, or None if it has been deleted
+    """
+    try:
+        entity = Entity.objects.select_for_update().get(
+            pk=entity.pk, deleted_at__isnull=True
+        )
+    except Entity.DoesNotExist:
+        return None
+
+    entity.json = merge(entity.json)
+    entity.version += 1
+    update_fields = ["json", "version", "date_modified"]
+
+    if uuid is not None:
+        entity.uuid = uuid
+        update_fields.append("uuid")
+
+    entity.save(update_fields=update_fields)
+    entity.history.create(
+        json=entity.json,
         mutation_type=EntityHistory.MutationType.UPDATE,
+        version=entity.version,
+        **history_fields,
     )
 
     return entity
+
+
+def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
+    """Lock Entities by list and uuid until the transaction ends
+
+    Unlike a row lock, this also covers Entities that don't exist yet, so two
+    submissions creating the same Entity wait for each other. Locks are taken
+    in a fixed order so that submissions never deadlock.
+
+    :param entity_ids: (EntityList pk, Entity uuid) pairs
+    """
+    lock_keys = sorted(
+        {
+            int.from_bytes(
+                hashlib.blake2b(
+                    f"{entity_list_id}:{entity_uuid.lower()}".encode(),
+                    digest_size=8,
+                ).digest(),
+                "big",
+                signed=True,
+            )
+            for entity_list_id, entity_uuid in entity_ids
+        }
+    )
+
+    with connection.cursor() as cursor:
+        for lock_key in lock_keys:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_key])
 
 
 def soft_delete_entities_bulk(entity_qs: QuerySet[Entity], deleted_by=None) -> None:
@@ -196,6 +271,8 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         )
     )
 
+    mutations = []
+
     # A repeat can create multiple Entities in the same EntityList
     for entity_node in entity_nodes:
         entity_uuid = entity_node.getAttribute("id")
@@ -210,6 +287,16 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         if registration_form is None:
             continue
 
+        mutations.append((entity_node, entity_uuid, registration_form))
+
+    _lock_entity_ids(
+        {
+            (registration_form.entity_list_id, entity_uuid)
+            for _, entity_uuid, registration_form in mutations
+        }
+    )
+
+    for entity_node, entity_uuid, registration_form in mutations:
         try:
             entity = Entity.objects.get(
                 uuid=entity_uuid, entity_list=registration_form.entity_list

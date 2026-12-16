@@ -1,0 +1,59 @@
+"""Set each Entity's version from its history."""
+
+from django.db import migrations, transaction
+
+
+# pylint: disable=unused-argument
+def backfill_entity_version(apps, schema_editor):
+    """Number each Entity's history 1, 2, 3… and set the Entity's version.
+
+    The first history record is the create, as in logger.0033. Entities
+    without history stay at version 1.
+    """
+    # pylint: disable=invalid-name
+    Entity = apps.get_model("logger", "Entity")
+    EntityHistory = apps.get_model("logger", "EntityHistory")
+    processed_count = 0
+    updated_count = 0
+
+    for entity_pk in Entity.objects.values_list("pk", flat=True).iterator(
+        chunk_size=100
+    ):
+        # Lock the Entity so an update applied meanwhile is counted
+        with transaction.atomic():
+            Entity.objects.select_for_update().filter(pk=entity_pk).first()
+            history_pks = list(
+                EntityHistory.objects.filter(entity_id=entity_pk)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+
+            if len(history_pks) > 1:
+                for version, history_pk in enumerate(history_pks, start=1):
+                    EntityHistory.objects.filter(pk=history_pk).update(version=version)
+
+                Entity.objects.filter(pk=entity_pk).update(version=len(history_pks))
+                updated_count += 1
+
+        processed_count += 1
+
+        if processed_count % 1000 == 0:
+            print(f"Processed {processed_count} entities")
+
+    print(f"Processed {processed_count} entities, updated {updated_count}")
+
+
+class Migration(migrations.Migration):
+    # Each Entity is locked in its own transaction, not for the whole run
+    atomic = False
+
+    dependencies = [
+        ("logger", "0050_entity_version"),
+    ]
+
+    operations = [
+        migrations.RunPython(
+            backfill_entity_version,
+            reverse_code=migrations.RunPython.noop,
+        ),
+    ]

@@ -3,6 +3,7 @@
 Entities serializer module.
 """
 
+from django.http import Http404
 from django.utils.translation import gettext as _
 
 from pyxform.constants import ENTITIES_RESERVED_PREFIX, LABEL, NAME
@@ -23,6 +24,7 @@ from onadata.apps.logger.models import (
 from onadata.apps.logger.tasks import delete_entities_bulk_async
 from onadata.libs.permissions import CAN_VIEW_PROJECT
 from onadata.libs.utils.cache_tools import ELIST_NUM_ENTITIES, safe_cache_get
+from onadata.libs.utils.entities_utils import update_entity
 
 
 class EntityListSerializer(serializers.ModelSerializer):
@@ -293,6 +295,7 @@ class EntitySerializer(serializers.ModelSerializer):
             json=entity.json,
             created_by=self.context["request"].user,
             mutation_type=EntityHistory.MutationType.CREATE,
+            version=entity.version,
         )
 
         return entity
@@ -302,28 +305,32 @@ class EntitySerializer(serializers.ModelSerializer):
         data = validated_data.pop("data", {})
         label = validated_data.pop("label", None)
 
-        if label:
-            instance.json["label"] = label
+        def merge(entity_json):
+            updated_json = {**entity_json}
 
-        if data:
-            updated_data = {**instance.json, **data}
+            if label:
+                updated_json["label"] = label
 
             for key, value in data.items():
-                if not value:
+                if value:
+                    updated_json[key] = value
+                else:
                     # Unset property
-                    del updated_data[key]
+                    updated_json.pop(key, None)
 
-            instance.json = updated_data
+            return updated_json
 
-        instance.uuid = validated_data.get("uuid", instance.uuid)
-        instance.save()
-        instance.history.create(
-            json=instance.json,
+        entity = update_entity(
+            instance,
+            merge,
+            uuid=validated_data.get("uuid"),
             created_by=self.context["request"].user,
-            mutation_type=EntityHistory.MutationType.UPDATE,
         )
 
-        return instance
+        if entity is None:
+            raise Http404
+
+        return entity
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
