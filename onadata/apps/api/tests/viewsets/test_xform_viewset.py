@@ -4502,6 +4502,59 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             self.assertEqual(self.xform.version, "201411120717")
             self.assertFalse(self.xform.xls)
 
+    def test_replace_managed_form_with_xml_rejected(self):
+        """Replacing a form that has managed encryption with XML is rejected, and
+        the form stays encrypted"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            org = self._create_organization(
+                username="valigetta", name="Valigetta Inc", created_by=self.user
+            )
+            KMSKey.objects.create(
+                key_id="fake-key-id",
+                description="Key-2025-04-03",
+                public_key="fake-pub-key",
+                content_type=ContentType.objects.get_for_model(org),
+                object_id=org.pk,
+                provider=KMSKey.KMSProvider.AWS,
+            )
+            self.xform.user = org.user
+            self.xform.save()
+            encrypt_xform(self.xform, encrypted_by=self.user)
+            version = self.xform.version
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            for num_of_submissions in (1, 0):
+                with self.subTest(num_of_submissions=num_of_submissions):
+                    XForm.objects.filter(pk=self.xform.pk).update(
+                        num_of_submissions=num_of_submissions
+                    )
+                    with open(path, "rb") as xml_file:
+                        request = self.factory.patch(
+                            "/", data={"xml_file": xml_file}, **self.extra
+                        )
+                        response = view(request, pk=self.xform.pk)
+
+                    xform = XForm.objects.get(pk=self.xform.pk)
+                    self.assertTrue(xform.encrypted)
+                    self.assertEqual(xform.version, version)
+                    self.assertTrue(xform.xls)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(
+                        response.data["text"],
+                        "Forms with managed encryption must be replaced with an "
+                        "XLSForm.",
+                    )
+
     def test_replace_form_with_xml_of_another_form(self):
         """Replacing a form with XML whose form id differs is rejected"""
         with HTTMock(enketo_mock):
