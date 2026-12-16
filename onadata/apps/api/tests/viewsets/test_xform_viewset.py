@@ -4502,6 +4502,17 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             self.assertEqual(self.xform.version, "201411120717")
             self.assertFalse(self.xform.xls)
 
+            # the version is now taken, so the same XML gets a new one
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["version"], "201411120717-2")
+            self.assertTrue(response.data["has_version_changed"])
+
     def test_replace_managed_form_with_xml_rejected(self):
         """Replacing a form that has managed encryption with XML is rejected, and
         the form stays encrypted"""
