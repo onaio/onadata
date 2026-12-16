@@ -681,6 +681,33 @@ class TestXFormSubmissionViewSet(TestAbstractViewSet, TransactionTestCase):
         self.assertTrue(response.has_header("Date"))
         self.assertEqual(response["Location"], "http://testserver/submission")
 
+    def test_invalid_entity_id(self):
+        """An invalid entity reference rejects the entire submission."""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user, self.project)
+        xml = (
+            '<data id="trees_update" version="2024050801">'
+            "<tree>12345</tree><circumference>400</circumference>"
+            "<meta>"
+            f"<instanceID>uuid:{get_uuid(hex_only=False)}</instanceID>"
+            '<entity dataset="trees" id="12345" update="1"/>'
+            "</meta></data>"
+        )
+        request = self.factory.post(
+            f"/enketo/{xform.pk}/submission",
+            {"xml_submission_file": SimpleUploadedFile("submission.xml", xml.encode())},
+            **self.extra,
+        )
+
+        response = self.view(request, xform_pk=xform.pk)
+
+        self.assertContains(
+            response, "Entity ID must be a valid UUID.", status_code=400
+        )
+        self.assertNotIn(b"12345", response.content)
+        self.assertFalse(xform.instances.exists())
+        self.assertFalse(self.entity.history.exists())
+
     def test_post_empty_submission(self):
         """
         Test empty submission fails.
