@@ -5,7 +5,7 @@ from django.db import migrations, transaction
 
 # pylint: disable=unused-argument
 def backfill_entity_version(apps, schema_editor):
-    """Number each Entity's history 1, 2, 3… and set the Entity's version.
+    """Number each Entity's history 1, 2, 3 and so on, and set its version.
 
     The first history record is the create, as in logger.0033. Entities
     without history stay at version 1.
@@ -19,7 +19,7 @@ def backfill_entity_version(apps, schema_editor):
     for entity_pk in Entity.objects.values_list("pk", flat=True).iterator(
         chunk_size=100
     ):
-        # Lock the Entity so an update applied meanwhile is counted
+        # Lock the Entity so the count includes any update applied meanwhile
         with transaction.atomic():
             Entity.objects.select_for_update().filter(pk=entity_pk).first()
             history_pks = list(
@@ -44,7 +44,7 @@ def backfill_entity_version(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    # Each Entity is locked in its own transaction, not for the whole run
+    # Lock each Entity in its own transaction, not for the whole run
     atomic = False
 
     dependencies = [

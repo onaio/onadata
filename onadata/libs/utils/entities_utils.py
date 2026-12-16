@@ -160,12 +160,11 @@ def update_entity(
 ) -> Entity | None:
     """Apply an update to the stored Entity and raise its version
 
-    Updates to the same Entity are applied one at a time, each to the Entity as
-    stored, so concurrent updates keep each other's changes and never undo a
-    delete.
+    Locks the Entity and merges the update into the stored copy, so concurrent
+    updates keep each other's changes and never undo a delete.
 
     :param entity: Entity to update. Only its primary key is used
-    :param merge: Returns the new json given the stored json
+    :param merge: Takes the stored json and returns the new json
     :param uuid: New uuid for the Entity, if it changes
     :param history_fields: Extra fields for the EntityHistory record
     :return: updated Entity, or None if it has been deleted
@@ -200,8 +199,8 @@ def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     """Lock Entities by list and uuid until the transaction ends
 
     Unlike a row lock, this also covers Entities that don't exist yet, so two
-    submissions creating the same Entity wait for each other. Locks are taken
-    in a fixed order so that submissions never deadlock.
+    submissions creating the same Entity wait for each other. It takes the
+    locks in a fixed order so that submissions never deadlock.
 
     :param entity_ids: (EntityList pk, Entity uuid) pairs
     """

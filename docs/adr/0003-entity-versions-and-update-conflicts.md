@@ -27,24 +27,25 @@ update change it.
 1. Every entity has an integer version. A create is version 1, and every applied
    update adds 1, even if no value changes. Each history entry records the
    version it produced. A delete does not change the version.
-2. Updates to the same entity are applied one at a time. Each update works on the
-   entity as it is stored at that moment. Concurrent updates to different
-   properties all survive, and an update never undoes a delete.
-3. A submission is never refused because its update is based on an older version.
-   It is applied, and the last write wins. Detecting such conflicts and recording
-   them is a separate step.
+2. The server applies updates to the same entity one at a time. Each update
+   works on the entity as stored at that moment. Concurrent updates to different
+   properties keep all their changes, and an update never undoes a delete.
+3. The server never refuses a submission because its update is based on an
+   older version. It applies the update, and the last write wins. Detecting and
+   recording such conflicts is a separate step.
 4. An API update may send `baseVersion`, the version it was based on. If the
-   entity has moved on since then, the update is refused with 409 and the
-   current entity. Without `baseVersion`, the last write wins.
+   entity's version has changed since then, the server refuses the update with
+   409 and returns the current entity. Without `baseVersion`, the last write
+   wins.
 5. An entity's id is a version 4 UUID and never changes. The API and CSV import
    refuse any other kind of new id, and an update can't change it. Existing ids
-   that are not version 4 are left as they are.
+   that are not version 4 stay as they are.
 6. The entity list CSV includes `__version`.
 
 ## Alternatives
 
-- **Count history entries instead of storing the version.** The version is needed
-  for every entity in each CSV export, and counting is slow on large lists.
+- **Count history entries instead of storing the version.** Each CSV export
+  needs the version of every entity, and counting is slow on large lists.
 - **Add 1 only when a value changes.** Every write path would have to compare
   values, and conflict detection would have to reason about updates that didn't
   count.
@@ -58,17 +59,17 @@ update change it.
 ## Consequences
 
 Every write path has to go through the same locked update. A new path that saves
-an entity directly brings back lost updates.
+an entity directly can lose updates again.
 
-A submission based on an older version still overwrites newer values until
-conflicts are detected. Detection records the conflict, but doesn't change what
-is applied.
+Until conflict detection exists, a submission based on an older version still
+overwrites newer values. Detection will only record the conflict. It won't
+change which values the server applies.
 
 API clients that changed entity ids get an error instead. Entities with ids that
 are not version 4 UUIDs can't be used offline.
 
-Stored entity list exports from before this change have no `__version` and must
-be regenerated after rollout.
+Stored entity list exports from before this change have no `__version`, so they
+have to be regenerated after rollout.
 
 ## References
 
