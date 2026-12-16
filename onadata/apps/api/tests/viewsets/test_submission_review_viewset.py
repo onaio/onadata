@@ -6,15 +6,25 @@ from __future__ import unicode_literals
 
 from unittest.mock import patch
 
-from rest_framework.test import APIRequestFactory
+from django.core.files.uploadedfile import SimpleUploadedFile
+
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from onadata.apps.api.viewsets.submission_review_viewset import SubmissionReviewViewSet
-from onadata.apps.logger.models import Instance, Note, SubmissionReview
+from onadata.apps.api.viewsets.xform_submission_viewset import XFormSubmissionViewSet
+from onadata.apps.logger.models import (
+    Entity,
+    EntityHistory,
+    Instance,
+    Note,
+    SubmissionReview,
+)
 from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.apps.messaging.constants import SUBMISSION_REVIEWED, XFORM
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole, ReadOnlyRole
 from onadata.libs.utils.common_tags import REVIEW_COMMENT, REVIEW_STATUS
+from onadata.libs.utils.common_tools import get_uuid
 
 
 class TestSubmissionReviewViewSet(TestBase):
@@ -492,3 +502,114 @@ class TestSubmissionReviewViewSet(TestBase):
 
         self.assertEqual(201, response.status_code)
         self.assertEqual(4, len(response.data))
+
+
+class TestEntityApproval(TestBase):
+    """Entity mutations are deferred until the entire approval succeeds."""
+
+    def setUp(self):
+        super().setUp()
+        self.factory = APIRequestFactory()
+        messages = patch("onadata.apps.api.viewsets.submission_review_viewset.send_message")
+        self.send_message = messages.start()
+        self.addCleanup(messages.stop)
+        self._simulate_existing_entity()
+        self.xform = self._publish_entity_update_form(self.user, self.project)
+        MetaData.submission_review(self.xform, "true")
+
+    def _submit(self, entity_id):
+        attribute = "" if entity_id is None else f'id="{entity_id}"'
+        xml = (
+            '<data id="trees_update" version="2024050801">'
+            f"<tree>{self.entity.uuid}</tree><circumference>400</circumference>"
+            f"<meta><instanceID>uuid:{get_uuid(hex_only=False)}</instanceID>"
+            f'<entity dataset="trees" {attribute} update="1"/></meta></data>'
+        )
+        request = self.factory.post(
+            f"/enketo/{self.xform.pk}/submission",
+            {"xml_submission_file": SimpleUploadedFile("submission.xml", xml.encode())},
+            HTTP_AUTHORIZATION=f"Token {self.user.auth_token}",
+        )
+        view = XFormSubmissionViewSet.as_view({"post": "create"})
+        response = view(request, xform_pk=self.xform.pk)
+        self.assertEqual(response.status_code, 201)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 300)
+        self.assertFalse(self.entity.history.exists())
+        instance = self.xform.instances.latest("pk")
+        self.assertFalse(instance.has_a_review)
+        return {
+            "instance": instance.pk,
+            "status": SubmissionReview.APPROVED,
+            "note": "OK",
+        }
+
+    def _state(self):
+        return {
+            model.__name__: list(model.objects.order_by("pk").values())
+            for model in (Instance, SubmissionReview, Note, Entity, EntityHistory)
+        }
+
+    def _review(self, request, **kwargs):
+        actions = {"post": "create", "patch": "partial_update", "put": "update"}
+        view = SubmissionReviewViewSet.as_view(actions)
+        force_authenticate(request, self.user)
+        return view(request, **kwargs)
+
+    def _assert_failed_approval(self, request, **kwargs):
+        before = self._state()
+        response = self._review(request, **kwargs)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data, ["Entity ID must be a valid UUID."])
+        self.assertEqual(self._state(), before)
+        self.send_message.assert_not_called()
+
+    def test_invalid_entity_id(self):
+        for entity_id in ("987654321012345", " "):
+            with self.subTest(entity_id=entity_id):
+                data = self._submit(entity_id)
+                request = self.factory.post("/", data, format="json")
+                self._assert_failed_approval(request)
+
+    def test_bulk_approval_rolls_back_first_update(self):
+        valid = self._submit(self.entity.uuid)
+        invalid = self._submit("12345")
+        request = self.factory.post("/", [valid, invalid], format="json")
+        self._assert_failed_approval(request)
+
+        # Retry the same first item to prove it really updates this entity.
+        request = self.factory.post("/", [valid], format="json")
+        response = self._review(request)
+        self.assertEqual(response.status_code, 201)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 400)
+        self.assertEqual(self.entity.history.get().instance_id, valid["instance"])
+        self.send_message.assert_called_once()
+
+    def test_invalid_pending_approval(self):
+        data = self._submit("12345")
+        note = Note.objects.create(instance_id=data["instance"], note="Pending")
+        review = SubmissionReview.objects.create(instance_id=data["instance"], note=note)
+        self.user.is_superuser = True  # PUT requires object permissions.
+        for method in (self.factory.patch, self.factory.put):
+            with self.subTest(method=method.__name__):
+                request = method("/", data, format="json")
+                self._assert_failed_approval(request, pk=review.pk)
+
+    def test_absent_and_empty_entity_ids_are_skipped(self):
+        omitted = self._submit(None)
+        empty = self._submit("")
+        data = [empty, omitted]
+        entities = list(Entity.objects.order_by("pk").values())
+        request = self.factory.post("/", data, format="json")
+        response = self._review(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            [item["instance"] for item in response.data],
+            [empty["instance"], omitted["instance"]],
+        )
+        approvals = SubmissionReview.objects.filter(status=SubmissionReview.APPROVED)
+        self.assertEqual(approvals.count(), 2)
+        self.assertEqual(list(Entity.objects.order_by("pk").values()), entities)
+        self.assertFalse(self.entity.history.exists())
