@@ -61,7 +61,11 @@ from onadata.apps.logger.models.instance import (
     clear_merged_dataset_caches_on_commit,
     get_id_string_from_xml_str,
 )
-from onadata.apps.logger.models.xform import DuplicateUUIDError, XLSFormError
+from onadata.apps.logger.models.xform import (
+    DuplicateUUIDError,
+    XLSFormError,
+    check_version_set,
+)
 from onadata.apps.logger.xform_instance_parser import (
     AttachmentNameError,
     DuplicateInstance,
@@ -1214,12 +1218,12 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
             )
         # Saving would otherwise rebuild the form from its previous workbook
         dd.xls = None
-        new_version = xml_version
-        if xml_version:
-            new_version = dd.get_unique_version(xml_version)
-        version_changed = new_version != xml_version
-        dd._version_changed = version_changed  # pylint: disable=protected-access
-        if version_changed:
+        survey.version = xml_version
+        default_version = check_version_set(survey).version
+        new_version = dd.get_unique_version(default_version)
+        # pylint: disable-next=protected-access
+        dd._version_changed = new_version != default_version
+        if new_version != xml_version:
             xml = _set_version_in_xform_xml(xml, dd.id_string, new_version)
         dd.version = new_version
         dd.xml = xml

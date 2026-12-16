@@ -4555,6 +4555,53 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                         "XLSForm.",
                     )
 
+    def test_replace_form_with_xml_without_version(self):
+        """Replacing a form with XML that has no version gives it a new one"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            with open(path, encoding="utf-8") as xml_file:
+                xml = xml_file.read().replace(' version="201411120717"', "")
+            versions = {self.xform.version}
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            for _ in range(2):
+                xml_file = SimpleUploadedFile(
+                    "transportation.xml", xml.encode(), content_type="text/xml"
+                )
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+                self.assertEqual(response.status_code, 200)
+                self.xform.refresh_from_db()
+                self.assertTrue(self.xform.version)
+                self.assertNotIn(self.xform.version, versions)
+                self.assertEqual(response.data["version"], self.xform.version)
+                self.assertEqual(
+                    _xml_data_node_version(self.xform.xml, self.xform.id_string),
+                    self.xform.version,
+                )
+                self.assertEqual(
+                    self.xform.versions.get(version=self.xform.version).xml,
+                    self.xform.xml,
+                )
+                versions.add(self.xform.version)
+
+            view = XFormViewSet.as_view({"get": "versions"})
+            response = view(self.factory.get("/", **self.extra), pk=self.xform.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({item["version"] for item in response.data}, versions)
+
     def test_replace_form_with_xml_of_another_form(self):
         """Replacing a form with XML whose form id differs is rejected"""
         with HTTMock(enketo_mock):
