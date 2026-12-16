@@ -5,7 +5,8 @@ Submission Review ViewSet Tests Module
 from __future__ import unicode_literals
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, BrokenBarrierError
+from threading import Event
+from time import monotonic, sleep
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -22,6 +23,7 @@ from onadata.apps.logger.models import (
     Instance,
     Note,
     SubmissionReview,
+    XForm,
 )
 from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.main.tests.test_base import TestBase
@@ -640,37 +642,11 @@ class TestEntityApproval(TestBase):
         b = Entity.objects.create(entity_list=self.entity_list, json=a.json)
         first = [self._submit(a.uuid), self._submit(b.uuid)]
         second = [self._submit(b.uuid), self._submit(a.uuid)]
-        start = Barrier(2)
-        updated = Barrier(2)
 
-        def approve(batch):
-            first_update = True
+        def approve_second():
+            return self._review(self.factory.post("/", second, format="json"))
 
-            def synchronize(execute, sql, params, many, context):
-                nonlocal first_update
-                result = execute(sql, params, many, context)
-                if first_update and sql.startswith(f'UPDATE "{Entity._meta.db_table}"'):
-                    # Without batch locking each worker now holds a different
-                    # tree. With locking the other worker waits before writing.
-                    first_update = False
-                    try:
-                        updated.wait(timeout=2)
-                    except BrokenBarrierError:
-                        pass
-                return result
-
-            try:
-                request = self.factory.post("/", batch, format="json")
-                start.wait(timeout=10)
-                with connection.execute_wrapper(synchronize):
-                    return self._review(request).status_code
-            finally:
-                connection.close()
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            statuses = list(pool.map(approve, [first, second]))
-
-        self.assertEqual(statuses, [201, 201])
+        self._race_batch(first, approve_second, "logger_entity")
         approvals = SubmissionReview.objects.filter(status=SubmissionReview.APPROVED)
         self.assertCountEqual(
             approvals.values_list("instance_id", flat=True),
@@ -687,6 +663,182 @@ class TestEntityApproval(TestBase):
             [call.kwargs["instance_id"] for call in self.send_message.call_args_list],
             [[item["instance"] for item in batch] for batch in (first, second)],
         )
+
+    def _race_batch(self, batch, submit, pause_table):
+        """Resume the batch only once PostgreSQL sees the other writer waiting."""
+        start = Event()
+        writer_pid = []
+
+        def writer():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_backend_pid()")
+                    writer_pid.append(cursor.fetchone()[0])
+                self.assertTrue(start.wait(10))
+                return submit().status_code
+            finally:
+                connection.close()
+
+        def synchronize(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if not start.is_set() and sql.startswith(f'UPDATE "{pause_table}"'):
+                start.set()
+                deadline = monotonic() + 10
+                with connection.cursor() as cursor:
+                    while monotonic() < deadline:
+                        if writer_pid:
+                            cursor.execute(
+                                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
+                                writer_pid,
+                            )
+                            if cursor.fetchone()[0]:
+                                break
+                        sleep(0.01)
+                    else:
+                        self.fail("The competing writer never waited on this batch")
+            return result
+
+        request = self.factory.post("/", batch, format="json")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            other = pool.submit(writer)
+            with connection.execute_wrapper(synchronize):
+                response = self._review(request)
+            self.assertTrue(start.is_set())
+            self.assertEqual(other.result(timeout=15), 201)
+        self.assertEqual(response.status_code, 201)
+
+    def _check_competing_writer(self, *, create, review):
+        """Race a bulk approval with an ordinary submission or a single approval."""
+        md = """
+        | survey   |
+        |          | type         | name         | label        | save_to      |
+        |          | begin_repeat | tree         | Tree         |              |
+        |          | barcode      | tree_id      | Tree ID      |              |
+        |          | text         | year_planted | Year planted | year_planted |
+        |          | end_repeat   |              |              |              |
+        | settings |              |              |              |              |
+        |          | form_title   | form_id      | version      |              |
+        |          | Tree repeats | tree_repeats | 202607241130 |              |
+        | entities |              |              |              |              |
+        |          | list_name    | label        |              |              |
+        |          | trees        | ${tree_id}   |              |              |
+        """
+        form = self._publish_markdown(
+            md, self.user, self.project, id_string="tree_repeats"
+        )
+        form = XForm.objects.get(pk=form.pk)
+        if review:
+            MetaData.submission_review(form, "true")
+
+        def approval(xform, xml):
+            instance = Instance.objects.create(user=self.user, xform=xform, xml=xml)
+            return {"instance": instance.pk, "status": "1", "note": "OK"}
+
+        if create:
+            # The batch holds the list when the single writer inserts a new UUID.
+            target = get_uuid(hex_only=False)
+            registration = self._publish_registration_form(self.user, self.project)
+            MetaData.submission_review(registration, "true")
+            xml = (
+                '<data id="trees_registration" version="2022110901">'
+                '<species>mora</species><circumference>45</circumference>'
+                f'<meta><instanceID>uuid:{get_uuid(hex_only=False)}</instanceID>'
+                f'<entity dataset="trees" id="{target}" create="1">'
+                '<label>45cm mora</label></entity></meta></data>'
+            )
+            batch = [self._submit(self.entity.uuid), approval(registration, xml)]
+            ids = [target]
+            pause_table = "logger_entitylist"
+        else:
+            # The batch holds B and C when the single writer updates A then B.
+            b, c = [
+                Entity.objects.create(
+                    entity_list=self.entity_list, json=self.entity.json
+                )
+                for _ in range(2)
+            ]
+            batch = [self._submit(c.uuid), self._submit(b.uuid)]
+            ids = [self.entity.uuid, b.uuid]
+            pause_table = "logger_entity"
+
+        operation = "create" if create else "update"
+        nodes = "".join(
+            f"<tree><tree_id>{pk}</tree_id><year_planted>2016</year_planted>"
+            f'<meta><entity dataset="trees" id="{pk}" {operation}="1">'
+            f"<label>{pk}</label></entity></meta></tree>"
+            for pk in ids
+        )
+        instance_uuid = get_uuid(hex_only=False)
+        xml = (
+            f'<data id="tree_repeats" version="202607241130">{nodes}'
+            f"<meta><instanceID>uuid:{instance_uuid}</instanceID></meta></data>"
+        )
+        if review:
+            item = approval(form, xml)
+
+        def submit():
+            if review:
+                return self._review(self.factory.post("/", item, format="json"))
+            request = self.factory.post(
+                f"/enketo/{form.pk}/submission",
+                {
+                    "xml_submission_file": SimpleUploadedFile(
+                        "submission.xml", xml.encode()
+                    )
+                },
+                HTTP_AUTHORIZATION=f"Token {self.user.auth_token}",
+            )
+            view = XFormSubmissionViewSet.as_view({"post": "create"})
+            return view(request, xform_pk=form.pk)
+
+        self.assertFalse(EntityHistory.objects.exists())
+        self._race_batch(batch, submit, pause_table)
+        single = form.instances.get(uuid=instance_uuid)
+        first, second = [entry["instance"] for entry in batch]
+        expected = [first, second, single.pk] if review else [first, second]
+        approved = SubmissionReview.objects.filter(status=SubmissionReview.APPROVED)
+        reviewed = Instance.objects.filter(has_a_review=True)
+        self.assertCountEqual(approved.values_list("instance_id", flat=True), expected)
+        self.assertCountEqual(reviewed.values_list("pk", flat=True), expected)
+        self.assertCountEqual(
+            Note.objects.values_list("instance_id", flat=True), expected
+        )
+        self.assertEqual(self.send_message.call_count, 2 if review else 1)
+        self.entity.refresh_from_db()
+        if create:
+            tree = self.entity_list.entities.get(uuid=target)
+            self.assertEqual(tree.json["circumference_cm"], 45)
+            self.assertEqual(tree.history.get().instance_id, second)
+            self.assertEqual(self.entity.json["circumference_cm"], 400)
+            self.assertEqual(self.entity.history.get().instance_id, first)
+        else:
+            b.refresh_from_db()
+            c.refresh_from_db()
+            self.assertEqual(self.entity.json["year_planted"], "2016")
+            self.assertEqual(self.entity.history.get().instance_id, single.pk)
+            self.assertEqual(b.json["year_planted"], "2016")
+            self.assertEqual(b.json["circumference_cm"], 400)
+            self.assertCountEqual(
+                b.history.values_list("instance_id", flat=True), [second, single.pk]
+            )
+            self.assertEqual(c.json["circumference_cm"], 400)
+            self.assertEqual(c.history.get().instance_id, first)
+
+    def test_bulk_with_repeat_approval(self):
+        """A single approval updating two trees can race a batch."""
+        self._check_competing_writer(create=False, review=True)
+
+    def test_bulk_with_repeat_submission(self):
+        """An ordinary submission updating two trees can race a batch."""
+        self._check_competing_writer(create=False, review=False)
+
+    def test_bulk_with_create_approval(self):
+        """A single approval and a batch can register the same tree."""
+        self._check_competing_writer(create=True, review=True)
+
+    def test_bulk_with_create_submission(self):
+        """An ordinary submission and a batch can register the same tree."""
+        self._check_competing_writer(create=True, review=False)
 
     def test_invalid_pending_approval(self):
         """PUT and PATCH preserve the original pending review and note."""

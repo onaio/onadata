@@ -3,6 +3,7 @@ import hashlib
 import importlib
 import logging
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Iterator, TextIO
@@ -176,13 +177,34 @@ def _approval_targets(instance_ids, registrations):
             raw_id = node.getAttribute("id")
             if not list_id or not raw_id:
                 continue
+            # Include this list in the lock order even if validation later fails.
+            uuids = targets[list_id]
             try:
                 entity_uuid = uuid_field.to_python(raw_id)
             except ValidationError:
                 # Leave validation and its error message to the approval signal.
                 continue
-            targets[list_id].add(entity_uuid)
+            uuids.add(entity_uuid)
     return targets
+
+
+def _advisory_lock_key(name: str) -> int:
+    """Return the signed 64-bit PostgreSQL advisory lock key for a name."""
+    digest = hashlib.blake2b(name.encode(), digest_size=8)
+    return int.from_bytes(digest.digest(), "big", signed=True)
+
+
+def _lock_entity_lists(list_ids: Iterable[int], *, shared: bool) -> None:
+    """Coordinate writers in a fixed order, including creates with no row to lock."""
+    keys = {_advisory_lock_key(f"entity_list:{pk}") for pk in list_ids}
+    sql = (
+        "SELECT pg_advisory_xact_lock_shared(%s)"
+        if shared
+        else "SELECT pg_advisory_xact_lock(%s)"
+    )
+    with connection.cursor() as cursor:
+        for key in sorted(keys):
+            cursor.execute(sql, [key])
 
 
 def lock_bulk_approval_entities(approved_forms: dict[int, int]) -> None:
@@ -199,17 +221,11 @@ def lock_bulk_approval_entities(approved_forms: dict[int, int]) -> None:
     if not targets:
         return
 
-    # Serialize batches even for entities that do not exist yet. Locking
-    # EntityList rows here would invert the entity-then-list save order.
-    keys = set()
+    # Locking EntityList rows here would invert the entity-then-list save order.
+    _lock_entity_lists(targets, shared=False)
     condition = Q()
     for list_id, uuids in targets.items():
-        digest = hashlib.blake2b(f"entity_list:{list_id}".encode(), digest_size=8)
-        keys.add(int.from_bytes(digest.digest(), "big", signed=True))
         condition |= Q(entity_list_id=list_id, uuid__in=uuids)
-    with connection.cursor() as cursor:
-        for key in sorted(keys):
-            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
 
     # Other writers can hold an entity row while waiting on its list.
     list(
@@ -257,7 +273,9 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         )
     )
 
-    # A repeat can create multiple Entities in the same EntityList
+    # Discover every list before writing the first repeat. Single submissions
+    # can proceed together, but must wait for a batch touching any of the lists.
+    mutations = []
     for entity_node in entity_nodes:
         entity_uuid = entity_node.getAttribute("id")
 
@@ -268,9 +286,11 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
             entity_list__name=entity_node.getAttribute("dataset")
         ).first()
 
-        if registration_form is None:
-            continue
+        if registration_form is not None:
+            mutations.append((entity_node, entity_uuid, registration_form))
 
+    _lock_entity_lists((form.entity_list_id for _, _, form in mutations), shared=True)
+    for entity_node, entity_uuid, registration_form in mutations:
         try:
             entity = Entity.objects.get(
                 uuid=entity_uuid, entity_list=registration_form.entity_list
