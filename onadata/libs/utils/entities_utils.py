@@ -211,7 +211,7 @@ def _get_mutated_entity_ids(mutations, mutation_success_checks) -> set:
     """Return (EntityList pk, uuid) for each entity node that creates or updates
 
     :param mutations: (entity node, uuid, RegistrationForm) for each entity node
-    :param mutation_success_checks: Attribute values that turn a create or update on
+    :param mutation_success_checks: Attribute values that mean create or update
     :return: (EntityList pk, normalised uuid) pairs
     """
     entity_ids = set()
@@ -238,11 +238,11 @@ def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     Unlike a row lock, this also covers Entities that don't exist yet, so two
     submissions creating the same Entity wait for each other.
 
-    A submission naming more than MAX_ENTITY_LOCKS Entities locks each of their
-    Entity Lists exclusively instead. Other submissions hold a shared lock on
-    each of their lists, so the two kinds still wait for each other. Lists are
-    locked before Entities, each in a fixed order, so submissions never
-    deadlock.
+    A submission naming more than MAX_ENTITY_LOCKS Entities takes an exclusive
+    lock on each of their Entity Lists instead. Smaller submissions take a
+    shared lock on each of their lists, so large and small submissions still
+    wait for each other. It locks lists before Entities, each in a fixed order,
+    so submissions never deadlock.
 
     :param entity_ids: (EntityList pk, Entity uuid) pairs
     """
