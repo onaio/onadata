@@ -841,13 +841,15 @@ class TestTOTPViewSet(TestAbstractViewSet):
         with self.settings(CACHES=local_memory):
             device = self._enroll()
             with next_totp_window():
+                # The window shifts the clock, so expiry runs from this time.
+                issued_at = time.time()
                 grant = self._verify(
                     {"code": current_code(device.key), "audience": "recovery-generate"}
                 ).data["grant"]
             key = _grant_key(self.user, "recovery-generate", grant)
             self.assertTrue(cache.get(key))
 
-            expired = time.time() + STEP_UP_GRANT_TTL + 1
+            expired = issued_at + STEP_UP_GRANT_TTL + 1
             with patch("time.time", return_value=expired):
                 response = self._post_with_api_key(
                     "recovery_generate", {"grant": grant}
