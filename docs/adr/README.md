@@ -37,3 +37,4 @@ new one, and record the new decision under the next number.
 | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
 | [0001](0001-active-organization-project-form-visibility.md) | Projects and forms are visible only while their organization is active  |
 | [0002](0002-submission-edits-leave-updated-entities.md)     | Editing a submission doesn't change entities it already created or updated |
+| [0003](0003-offline-entities-only-through-the-project-form-list.md) | Offline entities are served only through the project form list |
