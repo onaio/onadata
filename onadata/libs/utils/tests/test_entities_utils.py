@@ -2,6 +2,7 @@
 
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta
 from datetime import timezone as dtz
 from io import StringIO
@@ -1135,6 +1136,71 @@ class CreateUpdateEntityTestCase(TestBase):
             list(self.entity.history.order_by("pk").values_list("version", flat=True)),
             [2, 3],
         )
+
+    def _create_registration_instance(self, entity_ids, flag='create="1" '):
+        """Create an Instance whose meta names each of `entity_ids`"""
+        entities = "".join(
+            f'<entity {flag}dataset="trees" id="{entity_id}">'
+            "<label>300cm purpleheart</label>"
+            "</entity>"
+            for entity_id in entity_ids
+        )
+        xml = self.xml.replace(
+            '<entity create="1" dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48">'
+            "<label>300cm purpleheart</label>"
+            "</entity>",
+            entities,
+        ).replace(
+            "9d3f042e-cfec-4d2a-8b5b-212e3b04802b",
+            str(uuid.uuid4()),
+        )
+
+        return Instance.objects.create(xml=xml, user=self.user, xform=self.xform)
+
+    def _count_advisory_locks_after_processing(self, instance):
+        """Process `instance` and count the advisory locks it still holds"""
+        with transaction.atomic():
+            create_or_update_entity_from_instance(instance)
+
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT count(*) FROM pg_locks"
+                    " WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+                )
+
+                return cursor.fetchone()[0]
+
+    def test_entity_nodes_without_mutation_not_locked(self):
+        """Entity nodes that neither create nor update take no locks"""
+        instance = self._create_registration_instance(
+            [str(uuid.uuid4()) for _ in range(5)], flag=""
+        )
+
+        self.assertEqual(self._count_advisory_locks_after_processing(instance), 0)
+        self.assertEqual(Entity.objects.count(), 0)
+
+    def test_locks_bounded_for_many_entities(self):
+        """A submission naming many Entities takes one lock per Entity List"""
+        entity_ids = [str(uuid.uuid4()) for _ in range(150)]
+        instance = self._create_registration_instance(entity_ids)
+
+        self.assertEqual(self._count_advisory_locks_after_processing(instance), 1)
+        self.assertEqual(Entity.objects.count(), 150)
+
+    def test_concurrent_creates_from_small_and_large_submissions(self):
+        """A small and a large submission creating the same Entity are both stored"""
+        entity_id = "dbee4c32-a922-451c-9df7-42f40bf78f48"
+        large_instance = self._create_registration_instance(
+            [entity_id] + [str(uuid.uuid4()) for _ in range(150)]
+        )
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(large_instance),
+            lambda: create_or_update_entity_from_instance(self.instance),
+        )
+
+        entity = Entity.objects.get(uuid=entity_id)
+        self.assertEqual(entity.history.get().instance, large_instance)
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""

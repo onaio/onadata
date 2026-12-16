@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator, TextIO
+from uuid import UUID
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.core.exceptions import ValidationError
@@ -42,6 +43,10 @@ from onadata.libs.utils.model_tools import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Above this many Entities, a submission locks whole Entity Lists instead, so
+# that it can't fill the database's shared lock table
+MAX_ENTITY_LOCKS = 100
 
 
 def get_entity_json_from_instance(
@@ -195,31 +200,80 @@ def update_entity(
     return entity
 
 
+def _advisory_lock_key(name: str) -> int:
+    """Return the 64-bit Postgres advisory lock key for `name`"""
+    digest = hashlib.blake2b(name.encode(), digest_size=8).digest()
+
+    return int.from_bytes(digest, "big", signed=True)
+
+
+def _get_mutated_entity_ids(mutations, mutation_success_checks) -> set:
+    """Return (EntityList pk, uuid) for each entity node that creates or updates
+
+    :param mutations: (entity node, uuid, RegistrationForm) for each entity node
+    :param mutation_success_checks: Attribute values that turn a create or update on
+    :return: (EntityList pk, normalised uuid) pairs
+    """
+    entity_ids = set()
+
+    for entity_node, entity_uuid, registration_form in mutations:
+        if (
+            entity_node.getAttribute("create") not in mutation_success_checks
+            and entity_node.getAttribute("update") not in mutation_success_checks
+        ):
+            continue
+
+        try:
+            entity_ids.add((registration_form.entity_list_id, str(UUID(entity_uuid))))
+        except ValueError:
+            # Not a UUID, so the Entity lookup rejects it
+            continue
+
+    return entity_ids
+
+
 def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     """Lock Entities by list and uuid until the transaction ends
 
     Unlike a row lock, this also covers Entities that don't exist yet, so two
-    submissions creating the same Entity wait for each other. It takes the
-    locks in a fixed order so that submissions never deadlock.
+    submissions creating the same Entity wait for each other.
+
+    A submission naming more than MAX_ENTITY_LOCKS Entities locks each of their
+    Entity Lists exclusively instead. Other submissions hold a shared lock on
+    each of their lists, so the two kinds still wait for each other. Lists are
+    locked before Entities, each in a fixed order, so submissions never
+    deadlock.
 
     :param entity_ids: (EntityList pk, Entity uuid) pairs
     """
-    lock_keys = sorted(
+    whole_lists = len(entity_ids) > MAX_ENTITY_LOCKS
+    list_lock_sql = (
+        "SELECT pg_advisory_xact_lock(%s)"
+        if whole_lists
+        else "SELECT pg_advisory_xact_lock_shared(%s)"
+    )
+    list_lock_keys = sorted(
         {
-            int.from_bytes(
-                hashlib.blake2b(
-                    f"{entity_list_id}:{entity_uuid.lower()}".encode(),
-                    digest_size=8,
-                ).digest(),
-                "big",
-                signed=True,
-            )
-            for entity_list_id, entity_uuid in entity_ids
+            _advisory_lock_key(f"entity_list:{entity_list_id}")
+            for entity_list_id, _ in entity_ids
         }
+    )
+    entity_lock_keys = (
+        []
+        if whole_lists
+        else sorted(
+            {
+                _advisory_lock_key(f"{entity_list_id}:{entity_uuid}")
+                for entity_list_id, entity_uuid in entity_ids
+            }
+        )
     )
 
     with connection.cursor() as cursor:
-        for lock_key in lock_keys:
+        for lock_key in list_lock_keys:
+            cursor.execute(list_lock_sql, [lock_key])
+
+        for lock_key in entity_lock_keys:
             cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_key])
 
 
@@ -288,12 +342,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
         mutations.append((entity_node, entity_uuid, registration_form))
 
-    _lock_entity_ids(
-        {
-            (registration_form.entity_list_id, entity_uuid)
-            for _, entity_uuid, registration_form in mutations
-        }
-    )
+    _lock_entity_ids(_get_mutated_entity_ids(mutations, mutation_success_checks))
 
     for entity_node, entity_uuid, registration_form in mutations:
         try:
