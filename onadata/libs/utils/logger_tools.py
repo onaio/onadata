@@ -1197,7 +1197,6 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
     if isinstance(xml, bytes):
         xml = xml.decode("utf-8")
     survey = create_survey_element_from_xml(xml)
-    form_json = survey.to_json()
     xml_version = _get_version_from_xform_xml(xml, survey.id_string)
     if id_string:
         dd = DataDictionary.objects.get(
@@ -1228,7 +1227,8 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
         dd.version = new_version
         dd.title = survey.title
         dd.xml = xml
-        dd.json = form_json
+        survey.version = new_version
+        dd.json = survey.to_json()
         dd.mark_start_time_boolean()
         set_uuid(dd)
         dd.set_uuid_in_xml()
@@ -1240,7 +1240,7 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
             created_by=created_by,
             user=user,
             xml=xml,
-            json=form_json,
+            json=survey.to_json(),
             project=project,
             version=xml_version,
         )

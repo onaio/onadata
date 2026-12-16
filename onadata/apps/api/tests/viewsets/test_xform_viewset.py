@@ -4513,6 +4513,15 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             self.assertEqual(response.data["version"], "201411120717-2")
             self.assertTrue(response.data["has_version_changed"])
 
+            # the version's saved JSON has the new version too
+            view = XFormViewSet.as_view({"get": "versions"})
+            request = self.factory.get("/", **self.extra)
+            response = view(request, pk=self.xform.pk, version_id="201411120717-2")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["version"], "201411120717-2")
+            self.xform.refresh_from_db()
+            self.assertEqual(json.loads(self.xform.json)["version"], "201411120717-2")
+
     def test_replace_form_version_too_long(self):
         """Replacing a form is rejected if the version it would get is too long to
         be saved in the form's history"""
@@ -4676,6 +4685,12 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                 self.assertEqual(
                     self.xform.versions.get(version=self.xform.version).xml,
                     self.xform.xml,
+                )
+                self.assertEqual(
+                    json.loads(
+                        self.xform.versions.get(version=self.xform.version).json
+                    )["version"],
+                    self.xform.version,
                 )
                 versions.add(self.xform.version)
 
