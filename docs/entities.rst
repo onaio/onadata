@@ -579,6 +579,8 @@ The label must be a non-empty string.
 
 The uuid is unique per Entity List.
 
+Editing a submission does not change an Entity that the submission has already created or updated. Use this endpoint to correct such an Entity. An edit can still create or update Entities that the submission has not changed before.
+
 **Example**
 
 .. code-block:: bash
