@@ -1,24 +1,28 @@
 """Set each Entity's version from its history."""
 
 from django.db import migrations, transaction
+from django.db.models import Count
 
 
 # pylint: disable=unused-argument
 def backfill_entity_version(apps, schema_editor):
     """Number each Entity's history 1, 2, 3 and so on, and set its version.
 
-    The first history record is the create, as in logger.0033. Entities
-    without history stay at version 1.
+    The first history record is the create, as in logger.0033. Entities with
+    at most one history record already have the right version, 1.
     """
     # pylint: disable=invalid-name
     Entity = apps.get_model("logger", "Entity")
     EntityHistory = apps.get_model("logger", "EntityHistory")
-    processed_count = 0
+    entity_pk_qs = (
+        EntityHistory.objects.values("entity_id")
+        .annotate(history_count=Count("pk"))
+        .filter(history_count__gt=1)
+        .values_list("entity_id", flat=True)
+    )
     updated_count = 0
 
-    for entity_pk in Entity.objects.values_list("pk", flat=True).iterator(
-        chunk_size=100
-    ):
+    for entity_pk in entity_pk_qs.iterator(chunk_size=100):
         # Lock the Entity so the count includes any update applied meanwhile
         with transaction.atomic():
             Entity.objects.select_for_update().filter(pk=entity_pk).first()
@@ -28,19 +32,17 @@ def backfill_entity_version(apps, schema_editor):
                 .values_list("pk", flat=True)
             )
 
-            if len(history_pks) > 1:
-                for version, history_pk in enumerate(history_pks, start=1):
-                    EntityHistory.objects.filter(pk=history_pk).update(version=version)
+            for version, history_pk in enumerate(history_pks, start=1):
+                EntityHistory.objects.filter(pk=history_pk).update(version=version)
 
-                Entity.objects.filter(pk=entity_pk).update(version=len(history_pks))
-                updated_count += 1
+            Entity.objects.filter(pk=entity_pk).update(version=len(history_pks))
 
-        processed_count += 1
+        updated_count += 1
 
-        if processed_count % 1000 == 0:
-            print(f"Processed {processed_count} entities")
+        if updated_count % 1000 == 0:
+            print(f"Processed {updated_count} entities")
 
-    print(f"Processed {processed_count} entities, updated {updated_count}")
+    print(f"Updated {updated_count} entities")
 
 
 class Migration(migrations.Migration):
