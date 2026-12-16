@@ -2665,6 +2665,31 @@ class ImportEntitiesFromCSVTestCase(TestBase):
         self.assertEqual(self.entity.json.get("circumference_cm"), "450")
         self.assertEqual(self.entity.version, 2)
 
+    def test_entity_deleted_during_import(self):
+        """A row whose Entity is deleted before it is saved reports why"""
+        self._simulate_existing_entity()
+        csv_file = self._create_csv_file(
+            "label,species,circumference_cm,uuid\n"
+            f"450cm purpleheart,purpleheart,450,{self.entity.uuid}\n"
+        )
+        is_valid = EntitySerializer.is_valid
+
+        def delete_then_validate(serializer, *args, **kwargs):
+            Entity.objects.filter(pk=self.entity.pk).update(deleted_at=timezone.now())
+            return is_valid(serializer, *args, **kwargs)
+
+        with patch.object(
+            EntitySerializer,
+            "is_valid",
+            autospec=True,
+            side_effect=delete_then_validate,
+        ):
+            row_results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(len(row_results), 1)
+        self.assertEqual(row_results[0].status, "error")
+        self.assertEqual(row_results[0].error, "Entity not found.")
+
     @patch("onadata.libs.serializers.entity_serializer.EntitySerializer.is_valid")
     def test_errors(self, mock_is_valid):
         """Errors are recorded for invalid rows"""

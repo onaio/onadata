@@ -328,7 +328,7 @@ class EntitySerializer(serializers.ModelSerializer):
         )
 
         if entity is None:
-            raise Http404
+            raise Http404(_("Entity not found."))
 
         return entity
 
