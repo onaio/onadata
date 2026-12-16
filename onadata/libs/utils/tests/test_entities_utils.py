@@ -35,6 +35,7 @@ from onadata.libs.serializers.entity_serializer import EntitySerializer
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
     MAX_ENTITY_LOCKS,
+    _advisory_lock_key,
     adjust_elist_num_entities,
     commit_cached_elist_num_entities,
     create_or_update_entity_from_instance,
@@ -88,6 +89,26 @@ class CreateUpdateEntityTestCase(TestBase):
         self.instance = Instance.objects.create(
             xml=self.xml, user=self.user, xform=self.xform
         )
+
+    def test_single_submission_uses_shared_lock(self):
+        """An ordinary submission takes a shared list lock, then a UUID lock."""
+        with CaptureQueriesContext(connection) as queries:
+            create_or_update_entity_from_instance(self.instance)
+        locks = [q["sql"] for q in queries if "pg_advisory_xact_lock" in q["sql"]]
+        self.assertEqual(len(locks), 2)
+        self.assertIn("pg_advisory_xact_lock_shared(", locks[0])
+        self.assertIn("pg_advisory_xact_lock(", locks[1])
+
+    def test_disabled_create_skips_invalid_id(self):
+        """A disabled create on an ordinary submission needs no list lock."""
+        xml = self.xml.replace('create="1"', 'create="false"').replace(
+            'id="dbee4c32-a922-451c-9df7-42f40bf78f48"', 'id="N/A"'
+        )
+        Instance.objects.filter(pk=self.instance.pk).update(xml=xml)
+        with CaptureQueriesContext(connection) as queries:
+            create_or_update_entity_from_instance(self.instance)
+        self.assertFalse(any("pg_advisory_xact_lock" in q["sql"] for q in queries))
+        self.assertFalse(Entity.objects.exists())
 
     def test_entity_created(self):
         """Entity is created from a Instance"""
@@ -1378,19 +1399,20 @@ class CreateUpdateEntityTestCase(TestBase):
 
     def test_entity_list_locks_taken_in_key_order(self):
         """Entity List locks are taken in ascending key order"""
-        entity_ids = {(pk, str(uuid.uuid4())) for pk in range(1, MAX_ENTITY_LOCKS + 1)}
+        ids = range(1, MAX_ENTITY_LOCKS + 1)
+        keys = sorted(_advisory_lock_key(f"entity_list:{pk}") for pk in ids)
+        for count, suffix in ((1, "_shared"), (2, "")):
+            entity_ids = {(pk, str(uuid.uuid4())) for pk in ids for _ in range(count)}
+            with transaction.atomic(), CaptureQueriesContext(connection) as context:
+                lock_entity_ids(entity_ids)
 
-        with transaction.atomic(), CaptureQueriesContext(connection) as context:
-            lock_entity_ids(entity_ids)
-
-        prefix = "SELECT pg_advisory_xact_lock_shared("
-        lock_keys = [
-            int(query["sql"][len(prefix) : -1])
-            for query in context.captured_queries
-            if query["sql"].startswith(prefix)
-        ]
-        self.assertEqual(len(lock_keys), MAX_ENTITY_LOCKS)
-        self.assertEqual(lock_keys, sorted(lock_keys))
+            prefix = f"SELECT pg_advisory_xact_lock{suffix}("
+            lock_keys = [
+                int(query["sql"][len(prefix) : -1])
+                for query in context
+                if query["sql"].startswith(prefix)
+            ]
+            self.assertEqual(lock_keys, keys)
 
     def test_entity_lock_limit_boundary(self):
         """A submission at the limit locks each Entity, one over locks the list"""

@@ -217,6 +217,23 @@ class TestInstance(TestBase):
 
         self.assertFalse(xform.instances_with_geopoints)
 
+    def test_deleted_submission_recalculates_form_geopoints(self):
+        """Deletion, geometry changes and full saves refresh the form flag."""
+        self._publish_xls_file_and_set_xform(self._fixture_path("gps", "gps.xlsx"))
+        self._make_submission(
+            self._fixture_path("gps", "instances", "gps_1980-01-23_20-52-08.xml")
+        )
+        instance = self.xform.instances.get()
+        instance.deleted_at = datetime.now(timezone.utc)
+        for fields in (["deleted_at"], ["geom"], None):
+            with self.subTest(update_fields=fields):
+                XForm.objects.filter(pk=self.xform.pk).update(
+                    instances_with_geopoints=True
+                )
+                instance.save(update_fields=fields)
+                self.xform.refresh_from_db()
+                self.assertFalse(self.xform.instances_with_geopoints)
+
     def test_instances_with_geopoints_in_repeats(self):
         xls_path = self._fixture_path("gps", "gps_in_repeats.xlsx")
         self._publish_xls_file_and_set_xform(xls_path)

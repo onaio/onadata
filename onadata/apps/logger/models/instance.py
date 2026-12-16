@@ -938,7 +938,12 @@ def post_save_submission(sender, instance=None, created=False, **kwargs):
         post_save signal because some implementations in get_full_dict
         require the id to be available
     """
-    if instance.deleted_at is not None:
+    # Saving the form in _update_geopoints locks it. Skip the check when a
+    # partial save changes neither deleted_at nor geom.
+    update_fields = kwargs.get("update_fields")
+    if instance.deleted_at is not None and (
+        update_fields is None or {"deleted_at", "geom"}.intersection(update_fields)
+    ):
         _update_geopoints(instance)
 
     # Avoid cyclic dependency errors
