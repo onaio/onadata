@@ -5,6 +5,7 @@ from datetime import datetime
 from datetime import timezone as tz
 from unittest.mock import patch
 
+from django.db import connection
 from django.db.utils import IntegrityError
 from django.utils import timezone
 
@@ -154,6 +155,27 @@ class EntityTestCase(TestBase):
         entity.delete()
 
         mock_adjust.assert_called_once_with(self.entity_list.pk, delta=-1)
+
+    def test_version_set_by_database_when_omitted(self):
+        """Inserts that leave out the version, as older code does, get version 1"""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO logger_entity"
+                " (entity_list_id, json, uuid, date_created, date_modified)"
+                " VALUES (%s, '{}', %s, now(), now()) RETURNING id",
+                [self.entity_list.pk, str(uuid.uuid4())],
+            )
+            entity_pk = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO logger_entityhistory"
+                " (entity_id, json, mutation_type, date_created, date_modified)"
+                " VALUES (%s, '{}', 'create', now(), now()) RETURNING id",
+                [entity_pk],
+            )
+            history_pk = cursor.fetchone()[0]
+
+        self.assertEqual(Entity.objects.get(pk=entity_pk).version, 1)
+        self.assertEqual(EntityHistory.objects.get(pk=history_pk).version, 1)
 
     def test_entity_list_uuid_unique(self):
         """`entity_list` and `uuid` are unique together"""

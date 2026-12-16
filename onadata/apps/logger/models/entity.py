@@ -31,7 +31,7 @@ class Entity(BaseModel):
     uuid = models.UUIDField(default=uuid.uuid4, db_index=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
     deleted_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
-    version = models.PositiveIntegerField(default=1)
+    version = models.PositiveIntegerField(default=1, db_default=1)
 
     def __str__(self) -> str:
         return f"{self.pk}|{self.entity_list}"
@@ -117,7 +117,7 @@ class EntityHistory(BaseModel):
         choices=MutationType.choices,
         default=MutationType.CREATE,
     )
-    version = models.PositiveIntegerField(default=1)
+    version = models.PositiveIntegerField(default=1, db_default=1)
 
 
 # pylint: disable=unused-argument
