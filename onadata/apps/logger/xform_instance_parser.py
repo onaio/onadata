@@ -488,7 +488,8 @@ def get_entity_nodes_from_xml(xml_str):
     within a repeat, so entity nodes are collected from every meta section and
     not just the top-level one.
     """
-    xml = clean_and_parse_xml(xml_str)
+    # clean_and_parse_xml would strip spaces that belong to a field's value
+    xml = minidom.parseString(smart_str(xml_str.strip()))
     entity_nodes = []
 
     def is_meta(node):
@@ -518,6 +519,20 @@ def get_entity_nodes_from_xml(xml_str):
     return entity_nodes
 
 
+def _get_node_text(node):
+    """Return a node's own text, joined across comments and CDATA sections.
+
+    Text holding only whitespace is returned as an empty string.
+    """
+    text = "".join(
+        child.nodeValue
+        for child in node.childNodes
+        if child.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
+    )
+
+    return text if text.strip() else ""
+
+
 def get_entity_label_from_node(entity_node):
     """Return the label defined within a submission's entity node."""
     for child in entity_node.childNodes:
@@ -525,7 +540,7 @@ def get_entity_label_from_node(entity_node):
             "label",
             "orx:label",
         ):
-            return child.firstChild.nodeValue if child.firstChild else None
+            return _get_node_text(child)
 
     return None
 
@@ -541,7 +556,7 @@ def get_entity_group_data(entity_node):
     from the parsed submission dictionary.
 
     :param entity_node: The submission's entity XML node
-    :return: A mapping of field xpath to its string value
+    :return: A mapping of field xpath to its string value, empty if blank
     """
     # entity -> meta -> group holding the entity
     group_node = entity_node.parentNode.parentNode
@@ -556,13 +571,10 @@ def get_entity_group_data(entity_node):
             if child.tagName.lower() in ("meta", "orx:meta"):
                 continue
 
-            if len(child.childNodes) == 1 and child.childNodes[0].nodeType in (
-                Node.TEXT_NODE,
-                Node.CDATA_SECTION_NODE,
-            ):
-                group_data[xpath_from_xml_node(child)] = child.childNodes[0].nodeValue
-            else:
+            if any(node.nodeType == Node.ELEMENT_NODE for node in child.childNodes):
                 collect(child)
+            else:
+                group_data[xpath_from_xml_node(child)] = _get_node_text(child)
 
     collect(group_node)
 
