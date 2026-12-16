@@ -4,9 +4,13 @@ Submission Review ViewSet Tests Module
 
 from __future__ import unicode_literals
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, BrokenBarrierError
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -505,9 +509,10 @@ class TestSubmissionReviewViewSet(TestBase):
 
 
 class TestEntityApproval(TestBase):
-    """Entity mutations are deferred until the entire approval succeeds."""
+    """Review-enabled forms process entities during approval."""
 
     def setUp(self):
+        """Publish a review-enabled form targeting a stored tree."""
         super().setUp()
         self.factory = APIRequestFactory()
         messages = patch("onadata.apps.api.viewsets.submission_review_viewset.send_message")
@@ -518,11 +523,14 @@ class TestEntityApproval(TestBase):
         MetaData.submission_review(self.xform, "true")
 
     def _submit(self, entity_id):
+        """Submit an update and verify that the tree remains unchanged."""
+        trees = list(Entity.objects.filter(entity_list=self.entity_list))
+        instance_uuid = get_uuid(hex_only=False)
         attribute = "" if entity_id is None else f'id="{entity_id}"'
         xml = (
             '<data id="trees_update" version="2024050801">'
             f"<tree>{self.entity.uuid}</tree><circumference>400</circumference>"
-            f"<meta><instanceID>uuid:{get_uuid(hex_only=False)}</instanceID>"
+            f"<meta><instanceID>uuid:{instance_uuid}</instanceID>"
             f'<entity dataset="trees" {attribute} update="1"/></meta></data>'
         )
         request = self.factory.post(
@@ -533,10 +541,11 @@ class TestEntityApproval(TestBase):
         view = XFormSubmissionViewSet.as_view({"post": "create"})
         response = view(request, xform_pk=self.xform.pk)
         self.assertEqual(response.status_code, 201)
-        self.entity.refresh_from_db()
-        self.assertEqual(self.entity.json["circumference_cm"], 300)
-        self.assertFalse(self.entity.history.exists())
-        instance = self.xform.instances.latest("pk")
+        for tree in trees:
+            tree.refresh_from_db()
+            self.assertEqual(tree.json["circumference_cm"], 300)
+            self.assertFalse(tree.history.exists())
+        instance = self.xform.instances.get(uuid=instance_uuid)
         self.assertFalse(instance.has_a_review)
         return {
             "instance": instance.pk,
@@ -545,18 +554,21 @@ class TestEntityApproval(TestBase):
         }
 
     def _state(self):
+        """Snapshot the persisted rows affected by approval."""
         return {
             model.__name__: list(model.objects.order_by("pk").values())
             for model in (Instance, SubmissionReview, Note, Entity, EntityHistory)
         }
 
     def _review(self, request, **kwargs):
+        """Dispatch an authenticated review request."""
         actions = {"post": "create", "patch": "partial_update", "put": "update"}
         view = SubmissionReviewViewSet.as_view(actions)
         force_authenticate(request, self.user)
         return view(request, **kwargs)
 
     def _assert_failed_approval(self, request, **kwargs):
+        """Verify the safe response, database rollback and notification suppression."""
         before = self._state()
         response = self._review(request, **kwargs)
 
@@ -566,6 +578,7 @@ class TestEntityApproval(TestBase):
         self.send_message.assert_not_called()
 
     def test_invalid_entity_id(self):
+        """Reject malformed IDs including nonempty whitespace."""
         for entity_id in ("987654321012345", " "):
             with self.subTest(entity_id=entity_id):
                 data = self._submit(entity_id)
@@ -573,6 +586,7 @@ class TestEntityApproval(TestBase):
                 self._assert_failed_approval(request)
 
     def test_bulk_approval_rolls_back_first_update(self):
+        """Roll back an earlier valid approval when the second one fails."""
         valid = self._submit(self.entity.uuid)
         invalid = self._submit("12345")
         request = self.factory.post("/", [valid, invalid], format="json")
@@ -587,7 +601,95 @@ class TestEntityApproval(TestBase):
         self.assertEqual(self.entity.history.get().instance_id, valid["instance"])
         self.send_message.assert_called_once()
 
+    def test_bulk_locks_submissions_and_entities_before_writing(self):
+        """Lock submissions and their target trees in PK order before inserting."""
+        other = Entity.objects.create(
+            entity_list=self.entity_list, json=self.entity.json
+        )
+        first = self._submit(self.entity.uuid)
+        second = self._submit(other.uuid)
+        request = self.factory.post("/", [second, first], format="json")
+        with CaptureQueriesContext(connection) as queries:
+            response = self._review(request)
+
+        self.assertEqual(response.status_code, 201)
+        statements = [q["sql"] for q in queries]
+        insert = next(i for i, sql in enumerate(statements) if sql.startswith("INSERT"))
+        before = statements[:insert]
+        positions = {}
+        for model in (Instance, Entity):
+            table = model._meta.db_table
+            locks = [
+                i for i, sql in enumerate(before)
+                if f'FROM "{table}"' in sql and "FOR UPDATE" in sql
+            ]
+            self.assertEqual(len(locks), 1)
+            positions[model] = locks[0]
+            sql = before[locks[0]]
+            if "ORDER BY 1 ASC" in sql:
+                self.assertTrue(sql.startswith(f'SELECT "{table}"."id"'), sql)
+            else:
+                self.assertIn(f'ORDER BY "{table}"."id" ASC', sql)
+        self.assertLess(positions[Instance], positions[Entity])
+        between = before[positions[Instance] + 1 : positions[Entity]]
+        self.assertIn("pg_advisory_xact_lock", " ".join(between))
+
+    def test_concurrent_bulk_approvals_in_reverse_entity_order(self):
+        """Distinct submissions can update the same trees in opposite orders."""
+        a = self.entity
+        b = Entity.objects.create(entity_list=self.entity_list, json=a.json)
+        first = [self._submit(a.uuid), self._submit(b.uuid)]
+        second = [self._submit(b.uuid), self._submit(a.uuid)]
+        start = Barrier(2)
+        updated = Barrier(2)
+
+        def approve(batch):
+            first_update = True
+
+            def synchronize(execute, sql, params, many, context):
+                nonlocal first_update
+                result = execute(sql, params, many, context)
+                if first_update and sql.startswith(f'UPDATE "{Entity._meta.db_table}"'):
+                    # Without batch locking each worker now holds a different
+                    # tree. With locking the other worker waits before writing.
+                    first_update = False
+                    try:
+                        updated.wait(timeout=2)
+                    except BrokenBarrierError:
+                        pass
+                return result
+
+            try:
+                request = self.factory.post("/", batch, format="json")
+                start.wait(timeout=10)
+                with connection.execute_wrapper(synchronize):
+                    return self._review(request).status_code
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(approve, [first, second]))
+
+        self.assertEqual(statuses, [201, 201])
+        approvals = SubmissionReview.objects.filter(status=SubmissionReview.APPROVED)
+        self.assertCountEqual(
+            approvals.values_list("instance_id", flat=True),
+            [item["instance"] for item in first + second],
+        )
+        for tree, items in ((a, (first[0], second[1])), (b, (first[1], second[0]))):
+            tree.refresh_from_db()
+            self.assertEqual(tree.json["circumference_cm"], 400)
+            self.assertCountEqual(
+                tree.history.values_list("instance_id", flat=True),
+                [item["instance"] for item in items],
+            )
+        self.assertCountEqual(
+            [call.kwargs["instance_id"] for call in self.send_message.call_args_list],
+            [[item["instance"] for item in batch] for batch in (first, second)],
+        )
+
     def test_invalid_pending_approval(self):
+        """PUT and PATCH preserve the original pending review and note."""
         data = self._submit("12345")
         note = Note.objects.create(instance_id=data["instance"], note="Pending")
         review = SubmissionReview.objects.create(instance_id=data["instance"], note=note)
@@ -598,6 +700,7 @@ class TestEntityApproval(TestBase):
                 self._assert_failed_approval(request, pk=review.pk)
 
     def test_absent_and_empty_entity_ids_are_skipped(self):
+        """Omitted and empty IDs keep approval order and skip entity updates."""
         omitted = self._submit(None)
         empty = self._submit("")
         data = [empty, omitted]

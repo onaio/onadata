@@ -26,6 +26,7 @@ from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
 from onadata.libs.serializers.submission_review_serializer import \
     SubmissionReviewSerializer
+from onadata.libs.utils.entities_utils import lock_bulk_approval_entities
 
 BaseViewset = get_baseviewset_class()
 
@@ -56,6 +57,7 @@ class SubmissionReviewViewSet(AuthenticateHeaderMixin, CacheControlMixin,
 
     @staticmethod
     def _save_review(serializer):
+        """Translate submission format errors into API validation errors."""
         try:
             serializer.save()
         except InstanceFormatError as exc:
@@ -63,20 +65,30 @@ class SubmissionReviewViewSet(AuthenticateHeaderMixin, CacheControlMixin,
 
     @transaction.atomic
     def perform_create(self, serializer):
+        """Save the full request and its entity updates in one transaction."""
         data = serializer.validated_data
         if isinstance(data, list) and len(data) > 1:
             # Lock overlapping batches in the same order to avoid deadlocks
             # while still saving reviews in request order.
             ids = [item["instance"].pk for item in data]
-            list(
+            forms = dict(
                 Instance.objects.select_for_update()
                 .filter(pk__in=ids)
                 .order_by("pk")
-                .values_list("pk", flat=True)
+                .values_list("pk", "xform_id")
+            )
+            lock_bulk_approval_entities(
+                {
+                    item["instance"].pk: forms[item["instance"].pk]
+                    for item in data
+                    if item.get("status") == SubmissionReview.APPROVED
+                    and item["instance"].pk in forms
+                }
             )
         self._save_review(serializer)
 
     def perform_update(self, serializer):
+        """Use the serializer's existing transaction for review edits."""
         self._save_review(serializer)
 
     def create(self, request, *args, **kwargs):

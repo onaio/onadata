@@ -1,14 +1,16 @@
 import csv
+import hashlib
 import importlib
 import logging
+from collections import defaultdict
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Iterator, TextIO
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.core.exceptions import ValidationError
-from django.db import transaction
-from django.db.models import QuerySet
+from django.db import connection, transaction
+from django.db.models import Q, QuerySet
 from django.utils.translation import gettext as _
 
 from multidb.pinning import use_master
@@ -157,6 +159,65 @@ def soft_delete_entities_bulk(entity_qs: QuerySet[Entity], deleted_by=None) -> N
     """
     for entity in queryset_iterator(entity_qs):
         entity.soft_delete(deleted_by)
+
+
+def _approval_targets(instance_ids, registrations):
+    """Group UUIDs by active dataset using the locked submissions' stored XML."""
+    targets = defaultdict(set)
+    uuid_field = Entity._meta.get_field("uuid")
+    submissions = (
+        Instance.objects.using(connection.alias)
+        .filter(pk__in=instance_ids, deleted_at__isnull=True)
+        .values_list("xform_id", "xml")
+    )
+    for form_id, xml in submissions.iterator():
+        for node in get_entity_nodes_from_xml(xml):
+            list_id = registrations.get((form_id, node.getAttribute("dataset")))
+            raw_id = node.getAttribute("id")
+            if not list_id or not raw_id:
+                continue
+            try:
+                entity_uuid = uuid_field.to_python(raw_id)
+            except ValidationError:
+                # Leave validation and its error message to the approval signal.
+                continue
+            targets[list_id].add(entity_uuid)
+    return targets
+
+
+def lock_bulk_approval_entities(approved_forms: dict[int, int]) -> None:
+    """Lock targets before any approval writes, after locking submission rows."""
+    registrations = (
+        RegistrationForm.objects.using(connection.alias)
+        .filter(xform_id__in=set(approved_forms.values()), is_active=True)
+        .values_list("xform_id", "entity_list__name", "entity_list_id")
+    )
+    datasets = {(form, name): pk for form, name, pk in registrations}
+    forms = {form for form, _ in datasets}
+    ids = [pk for pk, form in approved_forms.items() if form in forms]
+    targets = _approval_targets(ids, datasets)
+    if not targets:
+        return
+
+    # Serialize batches even for entities that do not exist yet. Locking
+    # EntityList rows here would invert the entity-then-list save order.
+    keys = set()
+    condition = Q()
+    for list_id, uuids in targets.items():
+        digest = hashlib.blake2b(f"entity_list:{list_id}".encode(), digest_size=8)
+        keys.add(int.from_bytes(digest.digest(), "big", signed=True))
+        condition |= Q(entity_list_id=list_id, uuid__in=uuids)
+    with connection.cursor() as cursor:
+        for key in sorted(keys):
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
+
+    # Other writers can hold an entity row while waiting on its list.
+    list(
+        Entity.objects.select_for_update()
+        .filter(condition, deleted_at__isnull=True)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
 
 
 @use_master
