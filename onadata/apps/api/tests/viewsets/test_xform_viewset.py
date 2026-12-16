@@ -4513,6 +4513,41 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
             self.assertEqual(response.data["version"], "201411120717-2")
             self.assertTrue(response.data["has_version_changed"])
 
+    def test_replace_form_version_too_long(self):
+        """Replacing a form is rejected if the version it would get is too long to
+        be saved in the form's history"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            version = "1" * 100
+            with open(path, encoding="utf-8") as xml_file:
+                xml = xml_file.read().replace("201411120717", version)
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            # the longest version is accepted, but leaves no room for a suffix
+            for status_code in (200, 400):
+                xml_file = SimpleUploadedFile(
+                    "transportation.xml", xml.encode(), content_type="text/xml"
+                )
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+                self.assertEqual(response.status_code, status_code)
+                self.xform.refresh_from_db()
+                self.assertEqual(self.xform.version, version)
+                self.assertEqual(
+                    self.xform.versions.get(version=version).xml, self.xform.xml
+                )
+
     def test_replace_managed_form_with_xml_rejected(self):
         """Replacing a form that has managed encryption with XML is rejected, and
         the form stays encrypted"""
