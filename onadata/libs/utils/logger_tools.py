@@ -1211,10 +1211,10 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
                 )
                 % {"new_id": survey.id_string, "old_id": dd.id_string}
             )
-        # The XML may lack the managed key, which would turn encryption off
-        if dd.is_managed:
+        # The XML may lack the form's key, which would turn encryption off
+        if dd.is_managed or dd.public_key:
             raise XLSFormError(
-                _("Forms with managed encryption must be replaced with an XLSForm.")
+                _("Forms with an encryption key must be replaced with an XLSForm.")
             )
         # Saving would otherwise rebuild the form from its previous workbook
         dd.xls = None

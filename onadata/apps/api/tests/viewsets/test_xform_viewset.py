@@ -4562,9 +4562,45 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                     self.assertEqual(response.status_code, 400)
                     self.assertEqual(
                         response.data["text"],
-                        "Forms with managed encryption must be replaced with an "
+                        "Forms with an encryption key must be replaced with an "
                         "XLSForm.",
                     )
+
+    def test_replace_form_with_own_public_key_with_xml_rejected(self):
+        """Replacing a form that has a public key set by its user with XML is
+        rejected, and the form keeps the key"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            # the key was set while the form had submissions, which left the form
+            # unencrypted, and the submissions were deleted later
+            XForm.objects.filter(pk=self.xform.pk).update(public_key="own-public-key")
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(
+                response.data["text"],
+                "Forms with an encryption key must be replaced with an XLSForm.",
+            )
+            version = self.xform.version
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.public_key, "own-public-key")
+            self.assertEqual(self.xform.version, version)
+            self.assertTrue(self.xform.xls)
 
     def test_replace_form_with_xml_without_version(self):
         """Replacing a form with XML that has no version gives it a new one"""
