@@ -207,6 +207,34 @@ def _advisory_lock_key(name: str) -> int:
     return int.from_bytes(digest, "big", signed=True)
 
 
+def _get_entity_mutations(entity_nodes, registration_form_qs) -> list:
+    """Return the entity nodes that name an Entity in a registered Entity List
+
+    :param entity_nodes: The submission's entity XML nodes
+    :param registration_form_qs: The form's active RegistrationForms
+    :return: (entity node, uuid, RegistrationForm) for each such node
+    """
+    mutations = []
+
+    # A repeat can create multiple Entities in the same EntityList
+    for entity_node in entity_nodes:
+        entity_uuid = entity_node.getAttribute("id")
+
+        if not entity_uuid:
+            continue
+
+        registration_form = registration_form_qs.filter(
+            entity_list__name=entity_node.getAttribute("dataset")
+        ).first()
+
+        if registration_form is None:
+            continue
+
+        mutations.append((entity_node, entity_uuid, registration_form))
+
+    return mutations
+
+
 def _get_mutated_entity_ids(mutations, mutation_success_checks) -> set:
     """Return (EntityList pk, uuid) for each entity node that creates or updates
 
@@ -324,24 +352,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         )
     )
 
-    mutations = []
-
-    # A repeat can create multiple Entities in the same EntityList
-    for entity_node in entity_nodes:
-        entity_uuid = entity_node.getAttribute("id")
-
-        if not entity_uuid:
-            continue
-
-        registration_form = registration_form_qs.filter(
-            entity_list__name=entity_node.getAttribute("dataset")
-        ).first()
-
-        if registration_form is None:
-            continue
-
-        mutations.append((entity_node, entity_uuid, registration_form))
-
+    mutations = _get_entity_mutations(entity_nodes, registration_form_qs)
     _lock_entity_ids(_get_mutated_entity_ids(mutations, mutation_success_checks))
 
     for entity_node, entity_uuid, registration_form in mutations:
