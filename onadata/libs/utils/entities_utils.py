@@ -181,7 +181,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
     mutation_success_checks = ["1", "true"]
 
     applied_entity_ids = set(
-        EntityHistory.objects.filter(instance=instance, xml=instance.xml).values_list(
+        EntityHistory.objects.filter(instance=instance).values_list(
             "entity_id", flat=True
         )
     )
@@ -210,7 +210,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
                 _create_entity_from_instance(instance, registration_form, entity_node)
 
         else:
-            # Re-saving an unchanged submission must not overwrite later updates
+            # Re-saving or editing a submission must not overwrite later updates
             if (
                 entity.deleted_at is None
                 and entity.pk not in applied_entity_ids

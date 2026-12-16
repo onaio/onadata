@@ -960,8 +960,8 @@ class TestInstance(TestBase):
         self.assertEqual(Entity.objects.count(), 1)
         self.assertDictEqual(self.entity.json, expected_json)
 
-    def test_update_entity_via_instance_update(self):
-        """Entity is updated if Instance from updating form is updated"""
+    def test_instance_edit_does_not_update_entity_again(self):
+        """Editing an Instance does not change an Entity it already updated"""
         self._simulate_existing_entity()
         xform = self._publish_entity_update_form(self.user)
         # Update Entity via Instance creation
@@ -1017,14 +1017,35 @@ class TestInstance(TestBase):
         instance.uuid = "fa6bcdce-e344-4dbd-9227-0f1cbdddb09c"
         instance.save()
         entity.refresh_from_db()
-        expected_json = {
-            "species": "purpleheart",
-            "geometry": "-1.286905 36.772845 0 0",
-            "latest_visit": "2024-06-19",
-            "circumference_cm": 32,
-            "label": "32cm purpleheart",
-        }
         self.assertDictEqual(entity.json, expected_json)
+        self.assertEqual(entity.history.count(), 1)
+
+    def test_instance_edit_updates_entity_not_updated_before(self):
+        """Editing an Instance updates an Entity it has not updated before"""
+        self._simulate_existing_entity()
+        other_entity = Entity.objects.create(
+            entity_list=self.entity_list,
+            json={"species": "wallaba", "circumference_cm": 100, "label": "wallaba"},
+            uuid="b6a9f1b2-3c2d-4d6e-9f1a-2b3c4d5e6f70",
+        )
+        xform = self._publish_entity_update_form(self.user)
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        instance = Instance.objects.get(pk=instance.pk)
+        instance.xml = instance.xml.replace(
+            "dbee4c32-a922-451c-9df7-42f40bf78f48",
+            "b6a9f1b2-3c2d-4d6e-9f1a-2b3c4d5e6f70",
+        )
+        instance.save()
+
+        other_entity.refresh_from_db()
+        self.assertEqual(other_entity.json["circumference_cm"], 30)
+        self.assertEqual(other_entity.json["latest_visit"], "2024-05-28")
+        self.assertEqual(other_entity.history.count(), 1)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.history.count(), 1)
 
     def test_resave_does_not_overwrite_newer_update(self):
         """Re-saving an older Instance does not overwrite a newer Entity update"""
@@ -1283,15 +1304,9 @@ class TestInstance(TestBase):
         instance.uuid = "fa6bcdce-e344-4dbd-9227-0f1cbdddb09c"
         instance.save()
         entity.refresh_from_db()
-        expected_json = {
-            "species": "purpleheart",
-            "geometry": "-1.286905 36.772845 0 0",
-            "latest_visit": "2024-06-19",
-            "circumference_cm": 32,
-            "label": "32cm purpleheart",
-        }
-        # Entity updated since the submission is already approved
+        # The approved submission already updated the Entity
         self.assertDictEqual(entity.json, expected_json)
+        self.assertEqual(entity.history.count(), 1)
 
     def test_parse_numbers(self):
         """Integers and decimals are parsed correctly"""
