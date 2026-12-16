@@ -6,7 +6,6 @@ from io import StringIO
 from unittest.mock import call, patch
 
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
 from django.db.models.signals import post_save
 from django.test import override_settings
 from django.utils import timezone
@@ -20,6 +19,7 @@ from onadata.apps.logger.models import (
     RegistrationForm,
 )
 from onadata.apps.logger.models.instance import create_or_update_entity
+from onadata.apps.logger.xform_instance_parser import InstanceFormatError
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import CSVImportError
 from onadata.libs.test_utils.lagging_replica import lagging_replica
@@ -2086,10 +2086,11 @@ class CreateUpdateEntityTestCase(TestBase):
         )
         instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(InstanceFormatError):
             create_or_update_entity_from_instance(instance)
 
         self.assertEqual(Entity.objects.count(), 0)
+        self.assertFalse(EntityHistory.objects.exists())
 
 
 class EntityListNumEntitiesBase(TestBase):

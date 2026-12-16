@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any, Iterator, TextIO
 
 from django.contrib.auth.models import AbstractBaseUser
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
@@ -20,6 +21,7 @@ from onadata.apps.logger.models import (
     RegistrationForm,
 )
 from onadata.apps.logger.xform_instance_parser import (
+    InstanceFormatError,
     get_entity_group_data,
     get_entity_label_from_node,
     get_entity_nodes_from_xml,
@@ -212,6 +214,8 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
             entity = Entity.objects.get(
                 uuid=entity_uuid, entity_list=registration_form.entity_list
             )
+        except ValidationError as exc:
+            raise InstanceFormatError(_("Entity ID must be a valid UUID.")) from exc
         except Entity.DoesNotExist:
             if entity_node.getAttribute("create") in mutation_success_checks:
                 # Create Entity

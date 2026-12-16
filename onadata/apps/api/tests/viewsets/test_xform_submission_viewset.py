@@ -681,6 +681,56 @@ class TestXFormSubmissionViewSet(TestAbstractViewSet, TransactionTestCase):
         self.assertTrue(response.has_header("Date"))
         self.assertEqual(response["Location"], "http://testserver/submission")
 
+    def _post_entity_updates(self, xform, second_id):
+        xml = (
+            '<data id="trees_update" version="2024050801">'
+            f"<tree>{self.entity.uuid}</tree><circumference>400</circumference>"
+            "<meta>"
+            f"<instanceID>uuid:{get_uuid(hex_only=False)}</instanceID>"
+            f'<entity dataset="trees" id="{self.entity.uuid}" update="1"/>'
+            f'<entity dataset="trees" id="{second_id}" update="1"/>'
+            "</meta></data>"
+        )
+        request = self.factory.post(
+            f"/enketo/{xform.pk}/submission",
+            {"xml_submission_file": SimpleUploadedFile("submission.xml", xml.encode())},
+            **self.extra,
+        )
+
+        return self.view(request, xform_pk=xform.pk)
+
+    def test_invalid_entity_id(self):
+        """A malformed entity ID rejects the entire submission."""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user, self.project)
+        original_json = self.entity.json.copy()
+
+        for malformed_id in ("987654321012345", " "):
+            with self.subTest(entity_id=malformed_id):
+                response = self._post_entity_updates(xform, malformed_id)
+
+                self.assertContains(
+                    response, "Entity ID must be a valid UUID.", status_code=400
+                )
+                if malformed_id.strip():
+                    self.assertNotIn(malformed_id.encode(), response.content)
+                self.assertFalse(xform.instances.exists())
+                self.entity.refresh_from_db()
+                self.assertEqual(self.entity.json, original_json)
+                self.assertFalse(self.entity.history.exists())
+
+    def test_empty_entity_id(self):
+        """An empty entity ID is skipped and the first update is saved."""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user, self.project)
+
+        response = self._post_entity_updates(xform, "")
+
+        self.assertEqual(response.status_code, 201)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 400)
+        self.assertEqual(self.entity.history.count(), 1)
+
     def test_post_empty_submission(self):
         """
         Test empty submission fails.
