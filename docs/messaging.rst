@@ -105,7 +105,9 @@ on the user's feed for each outcome:
   passed with no grant.
 
 The description holds the ``audience``, the ``route`` name and the HTTP
-``method``. It never holds the grant, a code or a token.
+``method``. It never holds the grant, a code or a token. If the server cannot
+record an event, it logs the failure, and the answer to the request does not
+change.
 
 GET All event messages that have been sent for a form
 ------------------------------------------------------

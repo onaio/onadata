@@ -260,16 +260,19 @@ Every refusal (no grant, a spent grant, a grant for another user or audience)
 gets the same ``401``. The text does not say why. A refused grant is not a
 failed code: it does not count toward the sign-in lockout and sends no email.
 The request spends the grant only after its other checks pass, so a request
-that fails for another reason keeps its grant. Every response from a gated
-route has ``Cache-Control: no-store``.
+that fails one of the checks before the spend keeps its grant. Every answer
+the gate gives, the challenge included, and every success has
+``Cache-Control: no-store``.
 
-The ``/api/v1/totp/`` routes are different. They answer a wrong code with
-``403``, put the message in ``error`` and the code in ``reason``, and take a
-grant in the request body as ``grant``.
+The ``/api/v1/totp/`` routes are different. They refuse a code with ``403``
+and put the message in ``error``. Some refusals also send a ``reason``, such
+as ``code_required`` or ``locked_out``. They take a grant in the request body
+as ``grant``.
 
 Every credential is gated. Only session, SSO and API token callers can get a
-grant from ``/api/v1/totp/verify``. OAuth, Digest and temporary token callers
-cannot pass a gate.
+grant from ``/api/v1/totp/verify``. Other callers (OAuth, Digest, temporary
+token, Enketo token) pass a gate only with a grant that the user got with one
+of those.
 
 A user with no confirmed authenticator passes with no grant. The gate records a
 ``step_up_skipped`` event for it. So a gate protects only users with an
@@ -290,18 +293,22 @@ call. A route added later stays open until its audience is listed.
 
     TWO_FACTOR_STEP_UP_ENFORCED = frozenset({"regenerate-api-key"})
 
-A gate needs ``ENABLE_TWO_FACTOR`` and a cache that all workers share, such as
-Redis. These system checks report a list that cannot work:
+A gate needs ``ENABLE_TWO_FACTOR`` and a cache that all workers share and that
+reads from the server it writes to (no read replicas), such as Redis. These system checks report a list that cannot work:
 
 - ``api.E006`` (error): an audience that no gated route uses.
 - ``api.E007`` (error): the default cache is ``DummyCache``.
 - ``api.W001`` (warning): the default cache is local memory or file based.
+- ``api.E008`` (error): the list is not a collection of audience names.
 - ``api.W002`` (warning): ``ENABLE_TWO_FACTOR`` is off.
 
 ``manage.py migrate`` runs the checks and stops on an error. A release job that
 does not migrate must run ``manage.py check``.
 
 Roll out in two steps. First deploy with the list empty. Then set the list.
+Set the list only when the clients in use can answer the ``401``: get a grant
+from ``/api/v1/totp/verify`` and send the request again with
+``X-Step-Up-Grant``.
 During a rolling deploy, an older server refuses to mint a grant for a new
 audience. To roll back, empty the list. Do not turn off ``ENABLE_TWO_FACTOR``
 for this, because that also stops enrolment.
@@ -310,7 +317,7 @@ Other settings for a gate:
 
 - ``CORS_ALLOW_HEADERS`` includes ``x-step-up-grant``. A deployment that sets
   its own list must add it.
-- Add ``x-step-up-grant`` to the Sentry scrubber denylist. Django error reports
+- Add ``x-step-up-grant`` and ``grant`` to the Sentry scrubber denylist. Django error reports
   do not hide this header.
 - Keep the session cookie ``SameSite=Lax`` or ``Strict``.
 

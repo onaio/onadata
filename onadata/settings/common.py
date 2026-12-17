@@ -152,11 +152,12 @@ TWO_FACTOR_REMEMBER_COOKIE_SAMESITE = "Strict"
 TWO_FACTOR_CALL_GATEWAY = None
 TWO_FACTOR_SMS_GATEWAY = None
 
-# Operations a step-up grant may be minted for. /api/v1/totp/verify refuses
-# anything else, so a client typo cannot spend a code on a grant nothing will
-# honour. These are the operations this module gates itself; a deployment
-# whose client gates more of its own adds them, rather than OnaData naming
-# actions it does not check.
+# Extra operations a step-up grant may be minted for. /api/v1/totp/verify also
+# knows the two-factor operations and every audience in
+# onadata.apps.api.step_up_routes, and refuses anything else, so a client typo
+# cannot spend a code on a grant nothing will honour. A deployment whose client
+# gates more of its own adds them, rather than OnaData naming actions it does
+# not check.
 TWO_FACTOR_STEP_UP_AUDIENCES = frozenset(
     {"enroll-start", "disable", "recovery-generate", "recovery-view"}
 )

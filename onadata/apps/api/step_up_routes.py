@@ -12,7 +12,8 @@ from django.utils.module_loading import import_string
 
 from rest_framework.permissions import SAFE_METHODS
 
-#: Every method, HEAD and OPTIONS included: DRF sends HEAD to the GET action.
+#: Every method that reaches the action. DRF sends HEAD to the GET action;
+#: OPTIONS goes to DRF's metadata action.
 ALL = "ALL"
 #: Every method that is not a safe one, so a PATCH added later is covered.
 WRITES = "WRITES"
