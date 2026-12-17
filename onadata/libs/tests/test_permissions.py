@@ -13,6 +13,7 @@ from guardian.shortcuts import (
     get_users_with_perms,
     remove_perm,
 )
+from multidb.pinning import use_master
 
 from onadata.apps.api import tools
 from onadata.apps.api.models.team import Team
@@ -33,6 +34,7 @@ from onadata.libs.permissions import (
     get_object_users_with_permissions,
     is_organization_admin,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 
 
 def perms_for(user, obj):
@@ -226,6 +228,23 @@ class TestPermissions(TestBase):
         )
         self.assertGreater(len(removed), 1)
         self.assertEqual(removed, sorted(removed))
+
+    def test_role_add_reads_perms_from_primary(self):
+        """
+        Role.add gives back a permission that was removed on the primary but
+        that a lagging replica still shows.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+
+        with lagging_replica():
+            remove_perm(CAN_CHANGE_XFORM, alice, self.xform)
+            self.assertIn(CAN_CHANGE_XFORM, get_user_perms(alice, self.xform))
+            OwnerRole.add(alice, self.xform)
+
+        with use_master:
+            self.assertIn(CAN_CHANGE_XFORM, get_user_perms(alice, self.xform))
 
     # pylint: disable=C0103
     def test_reassign_role_owner_to_editor(self):

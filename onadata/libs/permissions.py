@@ -18,6 +18,7 @@ import six
 from guardian import shortcuts as guardian_shortcuts
 from guardian.core import ObjectPermissionChecker
 from guardian.shortcuts import assign_perm, get_perms, get_users_with_perms, remove_perm
+from multidb.pinning import use_master
 from rest_framework.exceptions import PermissionDenied
 
 from onadata.apps.logger.models.project import (
@@ -132,10 +133,11 @@ class Role:
 
         Permissions that the role keeps are never removed, so the user does
         not lose access while the role is applied again. Permissions that
-        come from a group are left alone.
+        come from a group are left alone. Current permissions are read from
+        the primary database, since a replica can lag behind a recent change.
         """
         role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
-        with transaction.atomic():
+        with use_master, transaction.atomic():
             current_perms = _get_direct_perms(user, obj)
             for codename in sorted(role_perms - current_perms):
                 assign_perm(codename, user, obj)
