@@ -277,12 +277,27 @@ class TestPermissions(TestBase):
         self._publish_transportation_form()
         alice = self._create_user("alice", "alice")
         unpin_this_thread()
+        self.addCleanup(unpin_this_thread)
 
         with use_master:
             self.assertTrue(this_thread_is_pinned())
             OwnerRole.add(alice, self.xform)
+            self.assertTrue(this_thread_is_pinned())
 
         self.assertFalse(this_thread_is_pinned())
+
+    def test_role_add_outside_use_master_leaves_thread_unpinned(self):
+        """Role.add on an unpinned thread leaves the thread unpinned."""
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        unpin_this_thread()
+        self.addCleanup(unpin_this_thread)
+        self.assertFalse(this_thread_is_pinned())
+
+        OwnerRole.add(alice, self.xform)
+
+        self.assertFalse(this_thread_is_pinned())
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
 
     # pylint: disable=C0103
     def test_reassign_role_owner_to_editor(self):
