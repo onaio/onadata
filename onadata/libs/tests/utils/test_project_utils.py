@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, call, patch
 
 from django.test.utils import override_settings
 
-from guardian.shortcuts import get_perms
+from guardian.shortcuts import assign_perm, get_perms, remove_perm
 from kombu.exceptions import OperationalError
 from requests import Response
 
@@ -16,6 +16,7 @@ from onadata.apps.logger.models import Project
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import (
+    CAN_VIEW_XFORM,
     DataEntryRole,
     ManagerRole,
     OwnerRole,
@@ -72,6 +73,40 @@ class TestProjectUtils(TestBase):
 
         # Alice should have no data entry role to transfered form
         self.assertFalse(DataEntryRole.user_has_role(alice, self.xform))
+
+    def test_set_project_perms_to_xform_creator_keeps_access(self):
+        """
+        A form's creator who is a manager, not the project owner, keeps view
+        access at every step while the project's permissions are applied.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        ManagerRole.add(alice, self.project)
+        self.xform.created_by = alice
+        self.xform.save()
+        OwnerRole.add(alice, self.xform)
+        self.assertNotEqual(alice, self.project.user)
+        self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+        trace = []
+
+        def assign_and_check(*args, **kwargs):
+            result = assign_perm(*args, **kwargs)
+            trace.append(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+            return result
+
+        def remove_and_check(*args, **kwargs):
+            result = remove_perm(*args, **kwargs)
+            trace.append(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+            return result
+
+        with (
+            patch("onadata.libs.permissions.assign_perm", side_effect=assign_and_check),
+            patch("onadata.libs.permissions.remove_perm", side_effect=remove_and_check),
+        ):
+            set_project_perms_to_xform(self.xform, self.project)
+
+        self.assertNotIn(False, trace)
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
 
     # pylint: disable=invalid-name
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)

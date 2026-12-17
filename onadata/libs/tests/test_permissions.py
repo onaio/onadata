@@ -6,7 +6,12 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Group
 
-from guardian.shortcuts import get_users_with_perms
+from guardian.shortcuts import (
+    assign_perm,
+    get_group_perms,
+    get_users_with_perms,
+    remove_perm,
+)
 
 from onadata.apps.api import tools
 from onadata.apps.api.models.team import Team
@@ -14,6 +19,8 @@ from onadata.apps.main.models.user_profile import UserProfile
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import (
     CAN_ADD_XFORM_TO_PROFILE,
+    CAN_CHANGE_XFORM,
+    CAN_VIEW_XFORM,
     DataEntryMinorRole,
     EditorRole,
     ManagerRole,
@@ -86,6 +93,93 @@ class TestPermissions(TestBase):
         self.assertTrue(ReadOnlyRole.user_has_role(alice, self.xform))
         self.assertFalse(ManagerRole.has_role(perms_for(alice, self.xform), self.xform))
         self.assertTrue(ReadOnlyRole.has_role(perms_for(alice, self.xform), self.xform))
+
+    def _role_add_access_trace(self, role, user_or_group, has_access):
+        """
+        Apply role to self.xform and return has_access() after each grant or
+        removal that Role.add makes.
+        """
+        trace = []
+
+        def assign_and_check(*args, **kwargs):
+            result = assign_perm(*args, **kwargs)
+            trace.append(has_access())
+            return result
+
+        def remove_and_check(*args, **kwargs):
+            result = remove_perm(*args, **kwargs)
+            trace.append(has_access())
+            return result
+
+        with (
+            patch("onadata.libs.permissions.assign_perm", side_effect=assign_and_check),
+            patch("onadata.libs.permissions.remove_perm", side_effect=remove_and_check),
+        ):
+            role.add(user_or_group, self.xform)
+
+        return trace
+
+    def test_role_add_again_never_removes_access(self):
+        """
+        A user given the same role again keeps view and change access at every
+        step of Role.add.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+
+        trace = self._role_add_access_trace(
+            OwnerRole,
+            alice,
+            lambda: alice.has_perms([CAN_VIEW_XFORM, CAN_CHANGE_XFORM], self.xform),
+        )
+
+        self.assertNotIn(False, trace)
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+
+    def test_role_add_change_keeps_shared_access(self):
+        """
+        Moving a user from one role to another keeps the permissions both roles
+        give at every step, and leaves exactly the new role.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+
+        trace = self._role_add_access_trace(
+            ReadOnlyRole, alice, lambda: alice.has_perm(CAN_VIEW_XFORM, self.xform)
+        )
+
+        self.assertTrue(trace)
+        self.assertNotIn(False, trace)
+        self.assertTrue(ReadOnlyRole.user_has_role(alice, self.xform))
+        self.assertFalse(OwnerRole.user_has_role(alice, self.xform))
+
+    def test_role_add_again_to_group_never_removes_access(self):
+        """
+        A group given the same role again keeps view and change access at every
+        step of Role.add.
+        """
+        self._publish_transportation_form()
+        group = Group.objects.create(name="role-add-group")
+        OwnerRole.add(group, self.xform)
+        self.assertIn(CAN_CHANGE_XFORM, get_group_perms(group, self.xform))
+
+        trace = self._role_add_access_trace(
+            OwnerRole,
+            group,
+            lambda: {CAN_VIEW_XFORM, CAN_CHANGE_XFORM}.issubset(
+                set(get_group_perms(group, self.xform))
+            ),
+        )
+
+        self.assertNotIn(False, trace)
+        self.assertTrue(
+            set(OwnerRole.class_to_permissions[type(self.xform)]).issubset(
+                set(get_group_perms(group, self.xform))
+            )
+        )
 
     # pylint: disable=C0103
     def test_reassign_role_owner_to_editor(self):
