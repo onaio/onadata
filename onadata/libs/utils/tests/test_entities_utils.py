@@ -1109,6 +1109,49 @@ class CreateUpdateEntityTestCase(TestBase):
 
             return cursor.fetchone()[0] > 0
 
+    def _run_second_after_first_entity_save(self, first, second):
+        """Start `second` once `first` has saved an Entity
+
+        `first` then waits until `second` waits for a lock before going on.
+        """
+        reached = threading.Event()
+        errors = []
+
+        def pause(sender, instance, **kwargs):
+            if threading.current_thread().name != "first" or reached.is_set():
+                return
+
+            reached.set()
+            deadline = time.monotonic() + 10
+
+            while time.monotonic() < deadline and not self._another_backend_waits():
+                time.sleep(0.01)
+
+        def run(func):
+            try:
+                func()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        post_save.connect(pause, sender=Entity, weak=False)
+        first_thread = threading.Thread(target=run, args=(first,), name="first")
+        second_thread = threading.Thread(target=run, args=(second,), name="second")
+
+        try:
+            first_thread.start()
+            self.assertTrue(reached.wait(timeout=10))
+            second_thread.start()
+        finally:
+            first_thread.join(timeout=30)
+            second_thread.join(timeout=30)
+            post_save.disconnect(pause, sender=Entity)
+
+        self.assertFalse(first_thread.is_alive())
+        self.assertFalse(second_thread.is_alive())
+        self.assertEqual(errors, [])
+
     def _run_pausing_after_first_entity_save(self, first, second):
         """Run `first` and `second` at once, each pausing after its first Entity save
 
@@ -1315,6 +1358,41 @@ class CreateUpdateEntityTestCase(TestBase):
         for entity in entities:
             entity.refresh_from_db()
             self.assertEqual(entity.version, 2)
+
+    def test_submission_and_api_update_of_its_second_entity(self):
+        """A submission and an API update of its second Entity both apply"""
+        trees = EntityList.objects.get(name="trees", project=self.project)
+        first_entity, second_entity = [
+            Entity.objects.create(entity_list=trees, json={"label": "old"})
+            for _ in range(2)
+        ]
+        instance = self._create_instance_with_entity_nodes(
+            [("trees", first_entity.uuid), ("trees", second_entity.uuid)],
+            flag='update="1" ',
+        )
+
+        def api_update():
+            serializer = EntitySerializer(
+                Entity.objects.get(pk=second_entity.pk),
+                data={"data": {"species": "mora"}},
+                context={
+                    "request": SimpleNamespace(user=self.user),
+                    "entity_list": trees,
+                },
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+
+        self._run_second_after_first_entity_save(
+            lambda: create_or_update_entity_from_instance(instance),
+            api_update,
+        )
+
+        first_entity.refresh_from_db()
+        second_entity.refresh_from_db()
+        self.assertEqual(first_entity.version, 2)
+        self.assertEqual(second_entity.version, 3)
+        self.assertEqual(second_entity.json["species"], "mora")
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""

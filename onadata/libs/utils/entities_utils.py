@@ -272,6 +272,10 @@ def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     wait for each other. It locks lists before Entities, each in a fixed order,
     so submissions never deadlock on these locks.
 
+    It then locks the rows of the Entities that exist, so a concurrent API
+    update or delete can't take one of them while the submission holds an
+    Entity List row.
+
     :param entity_ids: (EntityList pk, Entity uuid) pairs
     """
     whole_lists = len(entity_ids) > MAX_ENTITY_LOCKS
@@ -303,6 +307,23 @@ def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
 
         for lock_key in entity_lock_keys:
             cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_key])
+
+    uuids_by_list: dict[int, list[str]] = {}
+
+    for entity_list_id, entity_uuid in entity_ids:
+        uuids_by_list.setdefault(entity_list_id, []).append(entity_uuid)
+
+    for entity_list_id in sorted(uuids_by_list):
+        list(
+            Entity.objects.select_for_update()
+            .filter(
+                entity_list_id=entity_list_id,
+                uuid__in=uuids_by_list[entity_list_id],
+                deleted_at__isnull=True,
+            )
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
 
 
 def soft_delete_entities_bulk(entity_qs: QuerySet[Entity], deleted_by=None) -> None:
