@@ -4,14 +4,17 @@ Submission Review Viewset Module
 """
 from __future__ import unicode_literals
 
+from django.db import transaction
+
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from onadata.apps.api.permissions import SubmissionReviewPermissions
 from onadata.apps.api.tools import get_baseviewset_class
-from onadata.apps.logger.models import SubmissionReview
+from onadata.apps.logger.models import Instance, SubmissionReview
 from onadata.apps.messaging.constants import XFORM, SUBMISSION_REVIEWED
 from onadata.apps.messaging.serializers import send_message
 from onadata.libs.filters import SubmissionReviewFilter
@@ -22,6 +25,10 @@ from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
 from onadata.libs.serializers.submission_review_serializer import \
     SubmissionReviewSerializer
+from onadata.libs.utils.entities_utils import (
+    InvalidEntityID,
+    lock_bulk_approval_entities,
+)
 
 BaseViewset = get_baseviewset_class()
 
@@ -50,6 +57,44 @@ class SubmissionReviewViewSet(AuthenticateHeaderMixin, CacheControlMixin,
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @staticmethod
+    def _save_review(serializer):
+        """Translate submission format errors into API validation errors."""
+        try:
+            serializer.save()
+        except InvalidEntityID as exc:
+            raise ValidationError(InvalidEntityID.default_message) from exc
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        """Save the full request and its entity updates in one transaction."""
+        data = serializer.validated_data
+        if isinstance(data, list) and len(data) > 1:
+            # Lock overlapping batches in the same order to avoid deadlocks
+            # while still saving reviews in request order.
+            ids = [item["instance"].pk for item in data]
+            forms = dict(
+                Instance.objects.select_for_update()
+                .filter(pk__in=ids)
+                .order_by("pk")
+                .values_list("pk", "xform_id")
+            )
+            with lock_bulk_approval_entities(
+                {
+                    item["instance"].pk: forms[item["instance"].pk]
+                    for item in data
+                    if item.get("status") == SubmissionReview.APPROVED
+                    and item["instance"].pk in forms
+                }
+            ):
+                self._save_review(serializer)
+        else:
+            self._save_review(serializer)
+
+    def perform_update(self, serializer):
+        """Use the serializer's existing transaction for review edits."""
+        self._save_review(serializer)
+
     def create(self, request, *args, **kwargs):
         """
         Custom create method. Handle bulk create
@@ -68,7 +113,7 @@ class SubmissionReviewViewSet(AuthenticateHeaderMixin, CacheControlMixin,
         else:
             serializer = self.get_serializer(data=request.data)
             serializer.is_valid(raise_exception=True)
-            serializer.save()
+            self.perform_create(serializer)
             instance_ids = serializer.data['instance']
             headers = self.get_success_headers(serializer.data)
             xform = SubmissionReview.objects.get(

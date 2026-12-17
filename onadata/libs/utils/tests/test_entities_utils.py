@@ -6,8 +6,10 @@ from io import StringIO
 from unittest.mock import call, patch
 
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from onadata.apps.logger.models import (
@@ -24,6 +26,8 @@ from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import CSVImportError
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
+    _advisory_lock_key,
+    _lock_entity_lists,
     adjust_elist_num_entities,
     commit_cached_elist_num_entities,
     create_or_update_entity_from_instance,
@@ -76,6 +80,43 @@ class CreateUpdateEntityTestCase(TestBase):
         self.instance = Instance.objects.create(
             xml=self.xml, user=self.user, xform=self.xform
         )
+
+    def test_list_lock_order(self):
+        """Both modes acquire distinct keys in the same signed order."""
+        ids = [5, 4, 3, 2, 1, 5]
+        keys = sorted({_advisory_lock_key(f"entity_list:{pk}") for pk in ids})
+        for shared, suffix in ((False, ""), (True, "_shared")):
+            calls = []
+
+            def capture(execute, sql, params, many, context):
+                calls.append((sql, params[0]))
+                return execute(sql, params, many, context)
+
+            with transaction.atomic(), connection.execute_wrapper(capture):
+                _lock_entity_lists(ids, shared=shared)
+            self.assertEqual(
+                calls,
+                [(f"SELECT pg_advisory_xact_lock{suffix}(%s)", key) for key in keys],
+            )
+
+    def test_single_submission_uses_shared_lock(self):
+        """Ordinary submissions allow other shared writers on their list."""
+        with CaptureQueriesContext(connection) as queries:
+            create_or_update_entity_from_instance(self.instance)
+        locks = [q["sql"] for q in queries if "pg_advisory_xact_lock" in q["sql"]]
+        self.assertEqual(len(locks), 1)
+        self.assertIn("pg_advisory_xact_lock_shared(", locks[0])
+
+    def test_disabled_create_skips_invalid_id(self):
+        """A disabled create on an ordinary submission needs no list lock."""
+        xml = self.xml.replace('create="1"', 'create="false"').replace(
+            'id="dbee4c32-a922-451c-9df7-42f40bf78f48"', 'id="N/A"'
+        )
+        Instance.objects.filter(pk=self.instance.pk).update(xml=xml)
+        with CaptureQueriesContext(connection) as queries:
+            create_or_update_entity_from_instance(self.instance)
+        self.assertFalse(any("pg_advisory_xact_lock" in q["sql"] for q in queries))
+        self.assertFalse(Entity.objects.exists())
 
     def test_entity_created(self):
         """Entity is created from a Instance"""
