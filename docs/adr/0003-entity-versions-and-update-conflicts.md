@@ -71,8 +71,11 @@ change which values the server applies.
 Once decision 5 ships, API clients that change entity ids get an error instead.
 Entities with ids that are not version 4 UUIDs can't be used offline.
 
-Versions of existing entities are set from their history by the
-`backfill_entity_versions` command, after every server records versions.
+A migration sets the versions of existing entities from their history. An
+entity updated by a server still on older code during the deploy, or after a
+rollback to it, gets a history entry without a new version. Its version stays
+lower than its count of updates but keeps rising from then on, and its history
+can repeat a version number.
 
 ## References
 

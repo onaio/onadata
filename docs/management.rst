@@ -50,22 +50,6 @@ by the ID of a registration form (XForm) that creates entities in it.
     python manage.py restore_entity_list --contributor xform_id
 
 
-Backfill entity versions
-------------------------
-
-Sets each entity's version from its history: the history records are numbered
-1, 2, 3 and so on in the order they were made, and the entity's version is the
-number of the latest. Entities whose versions already match their history are
-skipped, so the command can be run again safely.
-
-Run it once every server runs a release that records entity versions, and again
-after any rollback to a release that doesn't.
-
-.. code-block:: bash
-
-    python manage.py backfill_entity_versions
-
-
 Recover deleted attachments
 ---------------------------
 
