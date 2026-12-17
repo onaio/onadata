@@ -63,7 +63,7 @@ TOTP_DEVICE_NAME = "default"
 RECOVERY_DEVICE_NAME = "backup"
 
 STEP_UP_GRANT_TTL = 5 * 60
-#: What ``secrets.token_urlsafe(32)`` returns.
+#: The shape of ``secrets.token_urlsafe(32)``: 43 URL-safe characters.
 _GRANT_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 #: The step-up operations this viewset owns. The single source of truth for
@@ -107,12 +107,11 @@ def _issue_grant(user, audience: str) -> str:
 
 def _spend_grant(user, audience: str, grant: str) -> bool:
     """Redeem a grant, once. False if it is malformed, expired, already spent,
-    or minted for another operation.
+    or minted for another user or operation.
 
-    A value that is not what ``secrets.token_urlsafe(32)`` returns never
-    reaches the cache, where some backends raise on
-    the key. The read refuses an expired grant on the backends that drop
-    expired entries only on read. The delete then decides a race:
+    A value without that shape never reaches the cache, where some backends
+    raise on the key. The read refuses an expired grant on the backends that
+    drop expired entries only on read. The delete then decides a race:
     ``cache.delete`` reports whether it removed anything, so two requests
     racing on one grant cannot both be told yes.
     """
