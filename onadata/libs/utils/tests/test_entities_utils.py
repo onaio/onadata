@@ -1,13 +1,19 @@
 """Tests for module onadata.libs.utils.entity_utils"""
 
+import threading
+import time
+import uuid
 from datetime import datetime, timedelta
 from datetime import timezone as dtz
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from onadata.apps.logger.models import (
@@ -22,8 +28,10 @@ from onadata.apps.logger.models.instance import create_or_update_entity
 from onadata.apps.logger.xform_instance_parser import InstanceFormatError
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import CSVImportError
+from onadata.libs.serializers.entity_serializer import EntitySerializer
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
+    MAX_ENTITY_LOCKS,
     adjust_elist_num_entities,
     commit_cached_elist_num_entities,
     create_or_update_entity_from_instance,
@@ -99,10 +107,13 @@ class CreateUpdateEntityTestCase(TestBase):
 
         self.assertDictEqual(entity.json, expected_json)
         self.assertEqual(str(entity.uuid), "dbee4c32-a922-451c-9df7-42f40bf78f48")
+        self.assertEqual(entity.version, 1)
         self.assertEqual(entity.history.count(), 1)
 
         entity_history = entity.history.first()
         registration_form = RegistrationForm.objects.get(xform=self.xform)
+
+        self.assertEqual(entity_history.version, 1)
 
         self.assertEqual(entity_history.registration_form, registration_form)
         self.assertEqual(entity_history.instance, self.instance)
@@ -193,10 +204,12 @@ class CreateUpdateEntityTestCase(TestBase):
         }
 
         self.assertDictEqual(entity.json, expected_json)
+        self.assertEqual(entity.version, 2)
 
         entity_history = entity.history.first()
         registration_form = RegistrationForm.objects.get(xform=update_xform)
 
+        self.assertEqual(entity_history.version, 2)
         self.assertEqual(entity_history.registration_form, registration_form)
         self.assertEqual(entity_history.instance, update_instance)
         self.assertEqual(entity_history.xml, update_xml)
@@ -246,6 +259,7 @@ class CreateUpdateEntityTestCase(TestBase):
         entity.refresh_from_db()
         self.assertIsNotNone(entity.deleted_at)
         self.assertDictEqual(entity.json, entity_json)
+        self.assertEqual(entity.version, 1)
         self.assertEqual(entity.history.count(), 0)
 
     def _submit_entity_update(self, fields_xml, entity_xml=None):
@@ -1024,7 +1038,413 @@ class CreateUpdateEntityTestCase(TestBase):
 
         entity.refresh_from_db()
         self.assertDictEqual(entity.json, {"year_planted": "2016", "label": "1"})
-        self.assertEqual(entity.history.count(), 2)
+        self.assertEqual(entity.version, 3)
+        self.assertEqual(
+            list(entity.history.order_by("pk").values_list("version", flat=True)),
+            [2, 3],
+        )
+
+    def _run_while_first_is_uncommitted(self, first, second):
+        """Run `second` while the change made by `first` is not yet committed"""
+        applied = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        def run_first():
+            try:
+                with transaction.atomic():
+                    first()
+                    applied.set()
+                    release.wait(timeout=10)
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+                applied.set()
+            finally:
+                connection.close()
+
+        def run_second():
+            try:
+                second()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        first_thread = threading.Thread(target=run_first)
+        second_thread = threading.Thread(target=run_second)
+        first_thread.start()
+        self.assertTrue(applied.wait(timeout=10))
+        second_thread.start()
+        try:
+            self._wait_until_another_backend_waits()
+        finally:
+            release.set()
+            first_thread.join(timeout=10)
+            second_thread.join(timeout=10)
+
+        self.assertFalse(first_thread.is_alive())
+        self.assertFalse(second_thread.is_alive())
+        self.assertEqual(errors, [])
+
+    def _wait_until_another_backend_waits(self, timeout=10):
+        """Wait until another connection to the test database waits for a lock"""
+        deadline = time.monotonic() + timeout
+
+        while time.monotonic() < deadline:
+            if self._another_backend_waits():
+                return
+
+            time.sleep(0.01)
+
+        self.fail("No other connection waited for a lock")
+
+    @staticmethod
+    def _another_backend_waits():
+        """Return whether another connection to the test database waits for a lock"""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks l"
+                " JOIN pg_stat_activity a ON a.pid = l.pid"
+                " WHERE NOT l.granted AND l.pid <> pg_backend_pid()"
+                " AND a.datname = current_database()"
+            )
+
+            return cursor.fetchone()[0] > 0
+
+    def _run_second_after_first_entity_save(self, first, second):
+        """Start `second` once `first` has saved an Entity
+
+        `first` then waits until `second` waits for a lock before going on.
+        """
+        reached = threading.Event()
+        errors = []
+
+        def pause(sender, instance, **kwargs):
+            if threading.current_thread().name != "first" or reached.is_set():
+                return
+
+            reached.set()
+            deadline = time.monotonic() + 10
+
+            while time.monotonic() < deadline and not self._another_backend_waits():
+                time.sleep(0.01)
+
+        def run(func):
+            try:
+                func()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        post_save.connect(pause, sender=Entity, weak=False)
+        first_thread = threading.Thread(target=run, args=(first,), name="first")
+        second_thread = threading.Thread(target=run, args=(second,), name="second")
+
+        try:
+            first_thread.start()
+            self.assertTrue(reached.wait(timeout=10))
+            second_thread.start()
+        finally:
+            first_thread.join(timeout=30)
+            second_thread.join(timeout=30)
+            post_save.disconnect(pause, sender=Entity)
+
+        self.assertFalse(first_thread.is_alive())
+        self.assertFalse(second_thread.is_alive())
+        self.assertEqual(errors, [])
+
+    def _run_pausing_after_first_entity_save(self, first, second):
+        """Run `first` and `second` at once, each pausing after its first Entity save
+
+        Each waits until the other has saved an Entity or is waiting for a lock.
+        """
+        reached = {"first": threading.Event(), "second": threading.Event()}
+        errors = []
+
+        def pause(sender, instance, **kwargs):
+            name = threading.current_thread().name
+
+            if name not in reached or reached[name].is_set():
+                return
+
+            reached[name].set()
+            other = reached["second" if name == "first" else "first"]
+            deadline = time.monotonic() + 10
+
+            while time.monotonic() < deadline:
+                if other.is_set() or self._another_backend_waits():
+                    return
+
+                time.sleep(0.01)
+
+        def run(func):
+            try:
+                func()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        post_save.connect(pause, sender=Entity, weak=False)
+        threads = [
+            threading.Thread(target=run, args=(first,), name="first"),
+            threading.Thread(target=run, args=(second,), name="second"),
+        ]
+
+        try:
+            for thread in threads:
+                thread.start()
+
+            for thread in threads:
+                thread.join(timeout=30)
+        finally:
+            post_save.disconnect(pause, sender=Entity)
+
+        for thread in threads:
+            self.assertFalse(thread.is_alive())
+
+        self.assertEqual(errors, [])
+
+    def test_concurrent_creates_of_same_entity(self):
+        """Two submissions creating the same Entity at once both succeed"""
+        other_instance = Instance.objects.create(
+            xml=self.xml.replace(
+                "9d3f042e-cfec-4d2a-8b5b-212e3b04802b",
+                "5e1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+            ),
+            user=self.user,
+            xform=self.xform,
+        )
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(self.instance),
+            lambda: create_or_update_entity_from_instance(other_instance),
+        )
+
+        self.assertEqual(Entity.objects.count(), 1)
+        entity = Entity.objects.get()
+        self.assertEqual(entity.version, 1)
+        self.assertEqual(entity.history.get().instance, self.instance)
+
+    def test_concurrent_updates_keep_both_changes(self):
+        """Concurrent updates to different properties keep both changes"""
+        update_xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        update_instance = self._create_entity_update_instance(
+            update_xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        def api_update():
+            entity = Entity.objects.get(pk=self.entity.pk)
+            serializer = EntitySerializer(
+                entity,
+                data={"data": {"species": "mora"}},
+                context={
+                    "request": SimpleNamespace(user=self.user),
+                    "entity_list": self.entity_list,
+                },
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(update_instance),
+            api_update,
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.json["latest_visit"], "2024-05-28")
+        self.assertEqual(self.entity.json["species"], "mora")
+        self.assertEqual(self.entity.version, 3)
+        self.assertEqual(
+            list(self.entity.history.order_by("pk").values_list("version", flat=True)),
+            [2, 3],
+        )
+
+    def _create_registration_instance(self, entity_ids, flag='create="1" '):
+        """Create an Instance whose meta names each of `entity_ids`"""
+        return self._create_instance_with_entity_nodes(
+            [("trees", entity_id) for entity_id in entity_ids], flag
+        )
+
+    def _create_instance_with_entity_nodes(self, nodes, flag='create="1" '):
+        """Create an Instance whose meta names each (dataset, id) in `nodes`"""
+        entities = "".join(
+            f'<entity {flag}dataset="{dataset}" id="{entity_id}">'
+            "<label>300cm purpleheart</label>"
+            "</entity>"
+            for dataset, entity_id in nodes
+        )
+        xml = self.xml.replace(
+            '<entity create="1" dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48">'
+            "<label>300cm purpleheart</label>"
+            "</entity>",
+            entities,
+        ).replace(
+            "9d3f042e-cfec-4d2a-8b5b-212e3b04802b",
+            str(uuid.uuid4()),
+        )
+
+        return Instance.objects.create(xml=xml, user=self.user, xform=self.xform)
+
+    def _count_advisory_locks_after_processing(self, instance):
+        """Process `instance` and count the advisory locks it still holds"""
+        with transaction.atomic():
+            create_or_update_entity_from_instance(instance)
+
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT count(*) FROM pg_locks"
+                    " WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+                )
+
+                return cursor.fetchone()[0]
+
+    def test_entity_nodes_without_mutation_not_locked(self):
+        """Entity nodes that neither create nor update take no locks"""
+        instance = self._create_registration_instance(
+            [str(uuid.uuid4()) for _ in range(5)], flag=""
+        )
+
+        self.assertEqual(self._count_advisory_locks_after_processing(instance), 0)
+        self.assertEqual(Entity.objects.count(), 0)
+
+    def test_locks_bounded_for_many_entities(self):
+        """A submission naming many Entities takes one lock per Entity List"""
+        entity_ids = [str(uuid.uuid4()) for _ in range(150)]
+        instance = self._create_registration_instance(entity_ids)
+
+        self.assertEqual(self._count_advisory_locks_after_processing(instance), 1)
+        self.assertEqual(Entity.objects.count(), 150)
+
+    def test_entity_lock_limit_boundary(self):
+        """At the limit each Entity is locked, one more locks the Entity List"""
+        for count, expected_locks in (
+            (MAX_ENTITY_LOCKS, MAX_ENTITY_LOCKS + 1),
+            (MAX_ENTITY_LOCKS + 1, 1),
+        ):
+            with self.subTest(count=count):
+                instance = self._create_registration_instance(
+                    [str(uuid.uuid4()) for _ in range(count)]
+                )
+
+                self.assertEqual(
+                    self._count_advisory_locks_after_processing(instance),
+                    expected_locks,
+                )
+
+    def test_concurrent_creates_with_differently_spelled_id(self):
+        """Creates of one Entity with its id spelled two ways keep one Entity"""
+        other_instance = self._create_registration_instance(
+            ["DBEE4C32-A922-451C-9DF7-42F40BF78F48"]
+        )
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(self.instance),
+            lambda: create_or_update_entity_from_instance(other_instance),
+        )
+
+        self.assertEqual(Entity.objects.count(), 1)
+
+    def test_concurrent_creates_from_small_and_large_submissions(self):
+        """A small and a large submission creating the same Entity both succeed"""
+        entity_id = "dbee4c32-a922-451c-9df7-42f40bf78f48"
+        large_instance = self._create_registration_instance(
+            [entity_id] + [str(uuid.uuid4()) for _ in range(150)]
+        )
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(large_instance),
+            lambda: create_or_update_entity_from_instance(self.instance),
+        )
+
+        entity = Entity.objects.get(uuid=entity_id)
+        self.assertEqual(entity.history.get().instance, large_instance)
+
+    def test_concurrent_updates_across_lists_in_opposite_order(self):
+        """Submissions updating two Entity Lists in opposite orders both apply"""
+        trees = EntityList.objects.get(name="trees", project=self.project)
+        shrubs = EntityList.objects.create(name="shrubs", project=self.project)
+        RegistrationForm.objects.create(entity_list=shrubs, xform=self.xform)
+        entities = [
+            Entity.objects.create(entity_list=entity_list, json={"label": "old"})
+            for entity_list in (trees, shrubs, shrubs, trees)
+        ]
+        first_instance = self._create_instance_with_entity_nodes(
+            [("trees", entities[0].uuid), ("shrubs", entities[1].uuid)],
+            flag='update="1" ',
+        )
+        second_instance = self._create_instance_with_entity_nodes(
+            [("shrubs", entities[2].uuid), ("trees", entities[3].uuid)],
+            flag='update="1" ',
+        )
+
+        self._run_pausing_after_first_entity_save(
+            lambda: create_or_update_entity_from_instance(first_instance),
+            lambda: create_or_update_entity_from_instance(second_instance),
+        )
+
+        for entity in entities:
+            entity.refresh_from_db()
+            self.assertEqual(entity.version, 2)
+
+    def test_submission_and_api_update_of_its_second_entity(self):
+        """A submission and an API update of its second Entity both apply"""
+        trees = EntityList.objects.get(name="trees", project=self.project)
+        first_entity, second_entity = [
+            Entity.objects.create(entity_list=trees, json={"label": "old"})
+            for _ in range(2)
+        ]
+        instance = self._create_instance_with_entity_nodes(
+            [("trees", first_entity.uuid), ("trees", second_entity.uuid)],
+            flag='update="1" ',
+        )
+
+        def api_update():
+            serializer = EntitySerializer(
+                Entity.objects.get(pk=second_entity.pk),
+                data={"data": {"species": "mora"}},
+                context={
+                    "request": SimpleNamespace(user=self.user),
+                    "entity_list": trees,
+                },
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+
+        self._run_second_after_first_entity_save(
+            lambda: create_or_update_entity_from_instance(instance),
+            api_update,
+        )
+
+        first_entity.refresh_from_db()
+        second_entity.refresh_from_db()
+        self.assertEqual(first_entity.version, 2)
+        self.assertEqual(second_entity.version, 3)
+        self.assertEqual(second_entity.json["species"], "mora")
+
+    def test_entity_update_opens_no_savepoint(self):
+        """Updating Entities from a submission opens no savepoint per Entity"""
+        update_xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        update_instance = self._create_entity_update_instance(
+            update_xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        with CaptureQueriesContext(connection) as context:
+            create_or_update_entity_from_instance(update_instance)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.version, 2)
+        self.assertFalse(
+            [
+                query["sql"]
+                for query in context.captured_queries
+                if query["sql"].startswith("SAVEPOINT")
+            ]
+        )
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""
@@ -2553,6 +2973,32 @@ class ImportEntitiesFromCSVTestCase(TestBase):
         self.assertEqual(self.entity.json.get("label"), "450cm purpleheart")
         self.assertEqual(self.entity.json.get("species"), "purpleheart")
         self.assertEqual(self.entity.json.get("circumference_cm"), "450")
+        self.assertEqual(self.entity.version, 2)
+
+    def test_entity_deleted_during_import(self):
+        """A row whose Entity is deleted before it is saved reports why"""
+        self._simulate_existing_entity()
+        csv_file = self._create_csv_file(
+            "label,species,circumference_cm,uuid\n"
+            f"450cm purpleheart,purpleheart,450,{self.entity.uuid}\n"
+        )
+        is_valid = EntitySerializer.is_valid
+
+        def delete_then_validate(serializer, *args, **kwargs):
+            Entity.objects.filter(pk=self.entity.pk).update(deleted_at=timezone.now())
+            return is_valid(serializer, *args, **kwargs)
+
+        with patch.object(
+            EntitySerializer,
+            "is_valid",
+            autospec=True,
+            side_effect=delete_then_validate,
+        ):
+            row_results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(len(row_results), 1)
+        self.assertEqual(row_results[0].status, "error")
+        self.assertEqual(row_results[0].error, "Entity not found.")
 
     @patch("onadata.libs.serializers.entity_serializer.EntitySerializer.is_valid")
     def test_errors(self, mock_is_valid):
