@@ -158,7 +158,7 @@ def _update_entity_from_instance(
     )
 
 
-@transaction.atomic()
+@transaction.atomic(savepoint=False)
 def update_entity(
     entity: Entity,
     merge: Callable[[dict], dict],

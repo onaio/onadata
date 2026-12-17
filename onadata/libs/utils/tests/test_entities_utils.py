@@ -13,6 +13,7 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from onadata.apps.logger.models import (
@@ -1423,6 +1424,27 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(first_entity.version, 2)
         self.assertEqual(second_entity.version, 3)
         self.assertEqual(second_entity.json["species"], "mora")
+
+    def test_entity_update_opens_no_savepoint(self):
+        """Updating Entities from a submission opens no savepoint per Entity"""
+        update_xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        update_instance = self._create_entity_update_instance(
+            update_xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        with CaptureQueriesContext(connection) as context:
+            create_or_update_entity_from_instance(update_instance)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.version, 2)
+        self.assertFalse(
+            [
+                query["sql"]
+                for query in context.captured_queries
+                if query["sql"].startswith("SAVEPOINT")
+            ]
+        )
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""
