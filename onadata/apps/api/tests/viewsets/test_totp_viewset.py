@@ -840,6 +840,21 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(first.status_code, 201)
         self.assertEqual(second.status_code, 403)
 
+    def test_a_grant_that_loses_the_spend_is_refused(self):
+        """Two requests can both read one grant. Only the one whose delete
+        removes it may spend it."""
+        self._enroll()
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache:
+            grant_cache.get.return_value = True
+            grant_cache.delete.return_value = False
+            response = self._post_with_api_key(
+                "disable", {"grant": secrets.token_urlsafe(32)}
+            )
+
+        grant_cache.delete.assert_called_once()
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())
+
     def test_a_forged_grant_is_refused(self):
         self._enroll()
         forged = secrets.token_urlsafe(32)
