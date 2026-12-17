@@ -270,7 +270,7 @@ def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     lock on each of their Entity Lists instead. Smaller submissions take a
     shared lock on each of their lists, so large and small submissions still
     wait for each other. It locks lists before Entities, each in a fixed order,
-    so submissions never deadlock.
+    so submissions never deadlock on these locks.
 
     :param entity_ids: (EntityList pk, Entity uuid) pairs
     """
@@ -352,7 +352,12 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         )
     )
 
-    mutations = _get_entity_mutations(entity_nodes, registration_form_qs)
+    # Each Entity save locks its Entity List's row, so lists are always taken
+    # in the same order
+    mutations = sorted(
+        _get_entity_mutations(entity_nodes, registration_form_qs),
+        key=lambda mutation: mutation[2].entity_list_id,
+    )
     _lock_entity_ids(_get_mutated_entity_ids(mutations, mutation_success_checks))
 
     for entity_node, entity_uuid, registration_form in mutations:

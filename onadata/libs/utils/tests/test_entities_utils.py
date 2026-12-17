@@ -1088,21 +1088,78 @@ class CreateUpdateEntityTestCase(TestBase):
         """Wait until another connection to the test database waits for a lock"""
         deadline = time.monotonic() + timeout
 
-        with connection.cursor() as cursor:
-            while time.monotonic() < deadline:
-                cursor.execute(
-                    "SELECT count(*) FROM pg_locks l"
-                    " JOIN pg_stat_activity a ON a.pid = l.pid"
-                    " WHERE NOT l.granted AND l.pid <> pg_backend_pid()"
-                    " AND a.datname = current_database()"
-                )
+        while time.monotonic() < deadline:
+            if self._another_backend_waits():
+                return
 
-                if cursor.fetchone()[0]:
+            time.sleep(0.01)
+
+        self.fail("No other connection waited for a lock")
+
+    @staticmethod
+    def _another_backend_waits():
+        """Return whether another connection to the test database waits for a lock"""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks l"
+                " JOIN pg_stat_activity a ON a.pid = l.pid"
+                " WHERE NOT l.granted AND l.pid <> pg_backend_pid()"
+                " AND a.datname = current_database()"
+            )
+
+            return cursor.fetchone()[0] > 0
+
+    def _run_pausing_after_first_entity_save(self, first, second):
+        """Run `first` and `second` at once, each pausing after its first Entity save
+
+        Each waits until the other has saved an Entity too, or waits for a lock.
+        """
+        reached = {"first": threading.Event(), "second": threading.Event()}
+        errors = []
+
+        def pause(sender, instance, **kwargs):
+            name = threading.current_thread().name
+
+            if name not in reached or reached[name].is_set():
+                return
+
+            reached[name].set()
+            other = reached["second" if name == "first" else "first"]
+            deadline = time.monotonic() + 10
+
+            while time.monotonic() < deadline:
+                if other.is_set() or self._another_backend_waits():
                     return
 
                 time.sleep(0.01)
 
-        self.fail("No other connection waited for a lock")
+        def run(func):
+            try:
+                func()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        post_save.connect(pause, sender=Entity, weak=False)
+        threads = [
+            threading.Thread(target=run, args=(first,), name="first"),
+            threading.Thread(target=run, args=(second,), name="second"),
+        ]
+
+        try:
+            for thread in threads:
+                thread.start()
+
+            for thread in threads:
+                thread.join(timeout=30)
+        finally:
+            post_save.disconnect(pause, sender=Entity)
+
+        for thread in threads:
+            self.assertFalse(thread.is_alive())
+
+        self.assertEqual(errors, [])
 
     def test_concurrent_creates_of_same_entity(self):
         """Two submissions creating the same Entity at once are both stored"""
@@ -1163,11 +1220,17 @@ class CreateUpdateEntityTestCase(TestBase):
 
     def _create_registration_instance(self, entity_ids, flag='create="1" '):
         """Create an Instance whose meta names each of `entity_ids`"""
+        return self._create_instance_with_entity_nodes(
+            [("trees", entity_id) for entity_id in entity_ids], flag
+        )
+
+    def _create_instance_with_entity_nodes(self, nodes, flag='create="1" '):
+        """Create an Instance whose meta names each (dataset, id) in `nodes`"""
         entities = "".join(
-            f'<entity {flag}dataset="trees" id="{entity_id}">'
+            f'<entity {flag}dataset="{dataset}" id="{entity_id}">'
             "<label>300cm purpleheart</label>"
             "</entity>"
-            for entity_id in entity_ids
+            for dataset, entity_id in nodes
         )
         xml = self.xml.replace(
             '<entity create="1" dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48">'
@@ -1225,6 +1288,33 @@ class CreateUpdateEntityTestCase(TestBase):
 
         entity = Entity.objects.get(uuid=entity_id)
         self.assertEqual(entity.history.get().instance, large_instance)
+
+    def test_concurrent_updates_across_lists_in_opposite_order(self):
+        """Submissions updating two Entity Lists in opposite orders both apply"""
+        trees = EntityList.objects.get(name="trees", project=self.project)
+        shrubs = EntityList.objects.create(name="shrubs", project=self.project)
+        RegistrationForm.objects.create(entity_list=shrubs, xform=self.xform)
+        entities = [
+            Entity.objects.create(entity_list=entity_list, json={"label": "old"})
+            for entity_list in (trees, shrubs, shrubs, trees)
+        ]
+        first_instance = self._create_instance_with_entity_nodes(
+            [("trees", entities[0].uuid), ("shrubs", entities[1].uuid)],
+            flag='update="1" ',
+        )
+        second_instance = self._create_instance_with_entity_nodes(
+            [("shrubs", entities[2].uuid), ("trees", entities[3].uuid)],
+            flag='update="1" ',
+        )
+
+        self._run_pausing_after_first_entity_save(
+            lambda: create_or_update_entity_from_instance(first_instance),
+            lambda: create_or_update_entity_from_instance(second_instance),
+        )
+
+        for entity in entities:
+            entity.refresh_from_db()
+            self.assertEqual(entity.version, 2)
 
     def test_instance_deleted_after_load(self):
         """An Instance deleted after it was loaded does not update the Entity"""
