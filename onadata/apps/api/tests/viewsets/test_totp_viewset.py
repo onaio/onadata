@@ -866,7 +866,8 @@ class TestTOTPViewSet(TestAbstractViewSet):
         space or over 250 characters."""
         self._enroll()
         malformed = (
-            "has a space",
+            "a" * 21 + " " + "a" * 21,
+            "a" * 21 + "\t" + "a" * 21,
             "x" * 300,
             "a" * 42,
             "a" * 44,
