@@ -255,6 +255,36 @@ class TestPermissions(TestBase):
         self.assertGreater(len(removed), 1)
         self.assertEqual(removed, sorted(removed))
 
+    def test_role_add_failed_write_keeps_previous_perms(self):
+        """
+        A write that fails partway through Role.add leaves the user's
+        permissions as they were. TestBase is a TransactionTestCase, so the
+        first removal would stay committed without the transaction.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+        owner_perms = set(get_user_perms(alice, self.xform))
+        self.assertEqual(
+            owner_perms, set(OwnerRole.class_to_permissions[type(self.xform)])
+        )
+        calls = []
+
+        def remove_once_then_fail(*args):
+            calls.append(args)
+            if len(calls) > 1:
+                raise RuntimeError("write failed")
+            return remove_perm(*args)
+
+        with patch(
+            "onadata.libs.permissions.remove_perm", side_effect=remove_once_then_fail
+        ):
+            with self.assertRaises(RuntimeError):
+                ReadOnlyRole.add(alice, self.xform)
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(set(get_user_perms(alice, self.xform)), owner_perms)
+
     def test_role_add_reads_perms_from_primary(self):
         """
         Role.add gives back a permission that was removed on the primary but
