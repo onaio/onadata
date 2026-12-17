@@ -4,6 +4,7 @@ Tests for the two-factor management endpoints.
 
 import hashlib
 import hmac
+import json
 import secrets
 import struct
 import time
@@ -932,11 +933,18 @@ class TestTOTPViewSet(TestAbstractViewSet):
             "a" * 42 + "\u00e9",
             "\ud800" * 43,
         )
+        view = TOTPViewSet.as_view({"post": "disable"})
         for grant in malformed:
-            with self.subTest(grant=grant), patch(
+            # A JSON escape is the only way to send a lone surrogate.
+            body = json.dumps({"grant": grant})
+            with self.subTest(grant=body), patch(
                 "onadata.apps.api.viewsets.totp_viewset.cache"
             ) as grant_cache:
-                response = self._post_with_api_key("disable", {"grant": grant})
+                response = view(
+                    self.factory.post(
+                        "/", body, content_type="application/json", **self.extra
+                    )
+                )
 
                 self.assertEqual(response.status_code, 403)
                 grant_cache.get.assert_not_called()
