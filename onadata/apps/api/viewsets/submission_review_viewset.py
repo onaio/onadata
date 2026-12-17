@@ -77,15 +77,17 @@ class SubmissionReviewViewSet(AuthenticateHeaderMixin, CacheControlMixin,
                 .order_by("pk")
                 .values_list("pk", "xform_id")
             )
-            lock_bulk_approval_entities(
+            with lock_bulk_approval_entities(
                 {
                     item["instance"].pk: forms[item["instance"].pk]
                     for item in data
                     if item.get("status") == SubmissionReview.APPROVED
                     and item["instance"].pk in forms
                 }
-            )
-        self._save_review(serializer)
+            ):
+                self._save_review(serializer)
+        else:
+            self._save_review(serializer)
 
     def perform_update(self, serializer):
         """Use the serializer's existing transaction for review edits."""

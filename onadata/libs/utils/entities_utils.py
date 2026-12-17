@@ -4,6 +4,8 @@ import importlib
 import logging
 from collections import defaultdict
 from collections.abc import Iterable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Iterator, TextIO
@@ -163,7 +165,7 @@ def soft_delete_entities_bulk(entity_qs: QuerySet[Entity], deleted_by=None) -> N
 
 
 def _approval_targets(instance_ids, registrations):
-    """Group UUIDs by active dataset using the locked submissions' stored XML."""
+    """Group UUIDs by registered dataset using the locked submissions' stored XML."""
     targets = defaultdict(set)
     uuid_field = Entity._meta.get_field("uuid")
     submissions = (
@@ -173,18 +175,19 @@ def _approval_targets(instance_ids, registrations):
     )
     for form_id, xml in submissions.iterator():
         for node in get_entity_nodes_from_xml(xml):
-            list_id = registrations.get((form_id, node.getAttribute("dataset")))
+            matches = registrations.get((form_id, node.getAttribute("dataset")))
             raw_id = node.getAttribute("id")
-            if not list_id or not raw_id:
+            if not matches or not raw_id:
                 continue
-            # Include this list in the lock order even if validation later fails.
-            uuids = targets[list_id]
             try:
                 entity_uuid = uuid_field.to_python(raw_id)
             except ValidationError:
-                # Leave validation and its error message to the approval signal.
-                continue
-            uuids.add(entity_uuid)
+                # Lock every matching list but leave validation to the signal.
+                entity_uuid = None
+            for list_id, _registration_id in matches:
+                uuids = targets[list_id]
+                if entity_uuid is not None:
+                    uuids.add(entity_uuid)
     return targets
 
 
@@ -207,17 +210,36 @@ def _lock_entity_lists(list_ids: Iterable[int], *, shared: bool) -> None:
             cursor.execute(sql, [key])
 
 
-def lock_bulk_approval_entities(approved_forms: dict[int, int]) -> None:
+_bulk_registrations = ContextVar("bulk_registrations", default=None)
+
+
+@contextmanager
+def lock_bulk_approval_entities(approved_forms: dict[int, int]):
     """Lock targets before any approval writes, after locking submission rows."""
+    # A form can be republished between reviews, reactivating a registration
+    # whose list sorts before one already locked by this transaction.
     registrations = (
         RegistrationForm.objects.using(connection.alias)
-        .filter(xform_id__in=set(approved_forms.values()), is_active=True)
-        .values_list("xform_id", "entity_list__name", "entity_list_id")
+        .filter(xform_id__in=set(approved_forms.values()))
+        .values_list("xform_id", "entity_list__name", "entity_list_id", "pk")
     )
-    datasets = {(form, name): pk for form, name, pk in registrations}
+    # List names are unique within a project, not across registrations.
+    datasets = defaultdict(list)
+    for form, name, list_id, pk in registrations:
+        datasets[form, name].append((list_id, pk))
     forms = {form for form, _ in datasets}
     ids = [pk for pk, form in approved_forms.items() if form in forms]
-    targets = _approval_targets(ids, datasets)
+    _lock_approval_targets(_approval_targets(ids, datasets))
+
+    # Scope the snapshot to these reviews, including forms with no registrations.
+    token = _bulk_registrations.set((approved_forms, datasets))
+    try:
+        yield
+    finally:
+        _bulk_registrations.reset(token)
+
+
+def _lock_approval_targets(targets):
     if not targets:
         return
 
@@ -236,6 +258,36 @@ def lock_bulk_approval_entities(approved_forms: dict[int, int]) -> None:
     )
 
 
+def _get_entity_mutations(
+    entity_nodes, registration_form_qs, form_id, datasets
+) -> list:
+    """Restrict active registrations to the batch snapshot when present."""
+    mutations = []
+    for entity_node in entity_nodes:
+        entity_uuid = entity_node.getAttribute("id")
+
+        if not entity_uuid:
+            continue
+
+        dataset = entity_node.getAttribute("dataset")
+        candidates = registration_form_qs.filter(entity_list__name=dataset)
+        if datasets is not None:
+            # Recheck activity but never acquire a new, out-of-order list lock.
+            planned = datasets.get((form_id, dataset))
+            if planned is None:
+                continue
+            condition = Q()
+            for list_id, registration_id in planned:
+                condition |= Q(pk=registration_id, entity_list_id=list_id)
+            candidates = candidates.filter(condition)
+        registration_form = candidates.first()
+
+        if registration_form is not None:
+            mutations.append((entity_node, entity_uuid, registration_form))
+
+    return mutations
+
+
 @use_master
 @transaction.atomic()
 def create_or_update_entity_from_instance(instance: Instance) -> None:
@@ -247,6 +299,8 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         xform=instance.xform, is_active=True
     )
 
+    batch = _bulk_registrations.get()
+    datasets = batch[1] if batch is not None and instance.pk in batch[0] else None
     if not registration_form_qs.exists():
         return
 
@@ -275,21 +329,13 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
 
     # Discover every list before writing the first repeat. Single submissions
     # can proceed together, but must wait for a batch touching any of the lists.
-    mutations = []
-    for entity_node in entity_nodes:
-        entity_uuid = entity_node.getAttribute("id")
-
-        if not entity_uuid:
-            continue
-
-        registration_form = registration_form_qs.filter(
-            entity_list__name=entity_node.getAttribute("dataset")
-        ).first()
-
-        if registration_form is not None:
-            mutations.append((entity_node, entity_uuid, registration_form))
-
-    _lock_entity_lists((form.entity_list_id for _, _, form in mutations), shared=True)
+    mutations = _get_entity_mutations(
+        entity_nodes, registration_form_qs, instance.xform_id, datasets
+    )
+    if datasets is None:
+        _lock_entity_lists(
+            (form.entity_list_id for _, _, form in mutations), shared=True
+        )
     for entity_node, entity_uuid, registration_form in mutations:
         try:
             entity = Entity.objects.get(

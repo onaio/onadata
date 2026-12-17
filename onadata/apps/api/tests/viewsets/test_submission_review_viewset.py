@@ -20,8 +20,11 @@ from onadata.apps.api.viewsets.xform_submission_viewset import XFormSubmissionVi
 from onadata.apps.logger.models import (
     Entity,
     EntityHistory,
+    EntityList,
     Instance,
     Note,
+    Project,
+    RegistrationForm,
     SubmissionReview,
     XForm,
 )
@@ -31,6 +34,7 @@ from onadata.apps.messaging.constants import SUBMISSION_REVIEWED, XFORM
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole, ReadOnlyRole
 from onadata.libs.utils.common_tags import REVIEW_COMMENT, REVIEW_STATUS
 from onadata.libs.utils.common_tools import get_uuid
+from onadata.libs.utils.entities_utils import _advisory_lock_key
 
 
 class TestSubmissionReviewViewSet(TestBase):
@@ -517,7 +521,9 @@ class TestEntityApproval(TestBase):
         """Publish a review-enabled form targeting a stored tree."""
         super().setUp()
         self.factory = APIRequestFactory()
-        messages = patch("onadata.apps.api.viewsets.submission_review_viewset.send_message")
+        messages = patch(
+            "onadata.apps.api.viewsets.submission_review_viewset.send_message"
+        )
         self.send_message = messages.start()
         self.addCleanup(messages.stop)
         self._simulate_existing_entity()
@@ -559,7 +565,9 @@ class TestEntityApproval(TestBase):
         """Snapshot the persisted rows affected by approval."""
         return {
             model.__name__: list(model.objects.order_by("pk").values())
-            for model in (Instance, SubmissionReview, Note, Entity, EntityHistory)
+            for model in (
+                Instance, SubmissionReview, Note, Entity, EntityList, EntityHistory
+            )
         }
 
     def _review(self, request, **kwargs):
@@ -603,6 +611,28 @@ class TestEntityApproval(TestBase):
         self.assertEqual(self.entity.history.get().instance_id, valid["instance"])
         self.send_message.assert_called_once()
 
+    def test_inactive_registration_with_same_dataset_name(self):
+        """An inactive registration in another project cannot hide an active one."""
+        project = Project.objects.create(
+            name="Other", organization=self.user, created_by=self.user
+        )
+        other = EntityList.objects.create(project=project, name="trees")
+        RegistrationForm.objects.create(
+            xform=self.xform, entity_list=other, is_active=False
+        )
+        valid = self._submit(self.entity.uuid)
+        invalid = self._submit("12345")
+        request = self.factory.post("/", [valid, invalid], format="json")
+        self._assert_failed_approval(request)
+
+        skipped = self._submit(None)
+        response = self._review(self.factory.post("/", [valid, skipped], format="json"))
+        self.assertEqual(response.status_code, 201)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 400)
+        self.assertEqual(self.entity.history.get().instance_id, valid["instance"])
+        self.send_message.assert_called_once()
+
     def test_bulk_locks_submissions_and_entities_before_writing(self):
         """Lock submissions and their target trees in PK order before inserting."""
         other = Entity.objects.create(
@@ -634,7 +664,7 @@ class TestEntityApproval(TestBase):
                 self.assertIn(f'ORDER BY "{table}"."id" ASC', sql)
         self.assertLess(positions[Instance], positions[Entity])
         between = before[positions[Instance] + 1 : positions[Entity]]
-        self.assertIn("pg_advisory_xact_lock", " ".join(between))
+        self.assertIn("pg_advisory_xact_lock(", " ".join(between))
 
     def test_concurrent_bulk_approvals_in_reverse_entity_order(self):
         """Distinct submissions can update the same trees in opposite orders."""
@@ -663,6 +693,65 @@ class TestEntityApproval(TestBase):
             [call.kwargs["instance_id"] for call in self.send_message.call_args_list],
             [[item["instance"] for item in batch] for batch in (first, second)],
         )
+
+    def test_registration_reactivated_during_bulk_approval(self):
+        """Reactivating the earlier list must not reverse the batch lock order."""
+        md = """
+        | survey   |
+        | | type                            | name          | label | save_to          |
+        | | select_one_from_file shrubs.csv | tree          | Shrub |                  |
+        | | integer                         | circumference | Width | circumference_cm |
+        | settings | form_title                      | form_id       | version |
+        |          | Shrubs update                   | shrubs_update | 2024050801 |
+        | entities | list_name                       | entity_id     |
+        |          | shrubs                          | ${tree}       |
+        """
+        shrubs = EntityList.objects.create(project=self.project, name="shrubs")
+        shrub = Entity.objects.create(entity_list=shrubs, json=self.entity.json)
+        form = self._publish_markdown(
+            md, self.user, self.project, id_string="shrubs_update"
+        )
+        form = XForm.objects.get(pk=form.pk)
+        MetaData.submission_review(form, "true")
+        earlier, later = sorted(
+            [(self.entity, self.xform), (shrub, form)],
+            key=lambda row: _advisory_lock_key(f"entity_list:{row[0].entity_list_id}"),
+        )
+
+        def item(entity, xform):
+            xml = (
+                f'<data id="{xform.id_string}" version="2024050801">'
+                f"<tree>{entity.uuid}</tree><circumference>400</circumference>"
+                f"<meta><instanceID>uuid:{get_uuid(hex_only=False)}</instanceID>"
+                f'<entity dataset="{entity.entity_list.name}" id="{entity.uuid}" '
+                'update="1"/></meta></data>'
+            )
+            instance = Instance.objects.create(user=self.user, xform=xform, xml=xml)
+            return {"instance": instance.pk, "status": "1", "note": "OK"}
+
+        first = [item(*later), item(*earlier)]
+        second = [item(*earlier), item(*later)]
+        registration = RegistrationForm.objects.get(xform=earlier[1])
+        registration.is_active = False
+        registration.save()
+
+        def reactivate_and_approve():
+            registration.is_active = True
+            registration.save()
+            return self._review(self.factory.post("/", second, format="json"))
+
+        self._race_batch(first, reactivate_and_approve, "logger_entity")
+        ids = [entry["instance"] for entry in first + second]
+        self.assertCountEqual(
+            SubmissionReview.objects.filter(status="1").values_list(
+                "instance_id", flat=True
+            ),
+            ids,
+        )
+        self.assertCountEqual(
+            EntityHistory.objects.values_list("instance_id", flat=True), ids
+        )
+        self.assertEqual(self.send_message.call_count, 2)
 
     def _race_batch(self, batch, submit, pause_table):
         """Resume the batch only once PostgreSQL sees the other writer waiting."""
@@ -844,7 +933,9 @@ class TestEntityApproval(TestBase):
         """PUT and PATCH preserve the original pending review and note."""
         data = self._submit("12345")
         note = Note.objects.create(instance_id=data["instance"], note="Pending")
-        review = SubmissionReview.objects.create(instance_id=data["instance"], note=note)
+        review = SubmissionReview.objects.create(
+            instance_id=data["instance"], note=note
+        )
         self.user.is_superuser = True  # PUT requires object permissions.
         for method in (self.factory.patch, self.factory.put):
             with self.subTest(method=method.__name__):
