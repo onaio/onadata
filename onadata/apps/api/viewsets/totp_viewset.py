@@ -9,6 +9,7 @@ demand, so it takes the login session alone.
 """
 
 import base64
+import hashlib
 import io
 import re
 import secrets
@@ -41,6 +42,7 @@ from onadata.apps.api.models.encrypted_recovery_device import (
     generate_recovery_code,
 )
 from onadata.apps.api.models.encrypted_totp_device import EncryptedTOTPDevice
+from onadata.apps.api.step_up_routes import ROUTE_AUDIENCES
 from onadata.libs.authentication import (
     SSOHeaderAuthentication,
     add_login_attempt,
@@ -86,7 +88,9 @@ LIFECYCLE_AUDIENCES = frozenset(
 
 
 def _grant_key(user, audience: str, grant: str) -> str:
-    return f"totp-step-up:{user.pk}:{audience}:{grant}"
+    """Cache clients and their tracing record keys, so a key holds a digest."""
+    digest = hashlib.sha256(grant.encode()).hexdigest()
+    return f"totp-step-up:{user.pk}:{audience}:{digest}"
 
 
 def _issue_grant(user, audience: str) -> str:
@@ -109,16 +113,22 @@ def _spend_grant(user, audience: str, grant: str) -> bool:
     """Redeem a grant, once. False if it is malformed, expired, already spent,
     or minted for another user or operation.
 
-    A value without that shape never reaches the cache, where some backends
-    raise on the key. The read refuses an expired grant on the backends that
-    drop expired entries only on read. The delete then decides a race:
+    A value without that shape never reaches the hash or the cache. The read
+    refuses an expired grant on the backends that drop expired entries only
+    on read. The delete then decides a race:
     ``cache.delete`` reports whether it removed anything, so two requests
     racing on one grant cannot both be told yes.
     """
-    if not _GRANT_SHAPE.fullmatch(grant):
-        return False
-    key = _grant_key(user, audience, grant)
-    return cache.get(key) is not None and bool(cache.delete(key))
+    return grant_is_live(user, audience, grant) and bool(
+        cache.delete(_grant_key(user, audience, grant))
+    )
+
+
+def grant_is_live(user, audience: str, grant: str) -> bool:
+    """Whether ``_spend_grant`` would redeem this grant now. Spends nothing."""
+    return bool(_GRANT_SHAPE.fullmatch(grant)) and (
+        cache.get(_grant_key(user, audience, grant)) is not None
+    )
 
 
 def _known_audiences() -> frozenset[str]:
@@ -127,8 +137,10 @@ def _known_audiences() -> frozenset[str]:
     Read per call rather than at import so a deployment's override -- and a
     test's -- takes effect.
     """
-    return LIFECYCLE_AUDIENCES | frozenset(
-        getattr(settings, "TWO_FACTOR_STEP_UP_AUDIENCES", ())
+    return (
+        LIFECYCLE_AUDIENCES
+        | ROUTE_AUDIENCES
+        | frozenset(getattr(settings, "TWO_FACTOR_STEP_UP_AUDIENCES", ()))
     )
 
 
@@ -541,6 +553,7 @@ class TOTPViewSet(ViewSet):
                     "generated": recovery is not None,
                     "remaining": 0 if recovery is None else recovery.remaining,
                 },
+                "managedBy": "onadata",
             }
         )
 

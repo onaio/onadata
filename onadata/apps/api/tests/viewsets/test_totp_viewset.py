@@ -4,6 +4,7 @@ Tests for the two-factor management endpoints.
 
 import hashlib
 import hmac
+import json
 import secrets
 import struct
 import time
@@ -38,7 +39,10 @@ from onadata.apps.api.viewsets.totp_viewset import (
     TOTP_DEVICE_NAME,
     TOTPViewSet,
     _grant_key,
+    _issue_grant,
+    _spend_grant,
     _verify_recovery,
+    grant_is_live,
 )
 from onadata.libs.test_utils.sso import sso_token
 from onadata.libs.utils.field_encryption import decrypt
@@ -252,6 +256,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(
             response.data["recoveryCodes"], {"generated": False, "remaining": 0}
         )
+        self.assertEqual(response.data["managedBy"], "onadata")
 
     def test_enrollment_needs_a_code_from_the_device(self):
         """The pending device must not count as a second factor until the user
@@ -275,6 +280,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
             [(m["kind"], m["label"]) for m in methods],
             [("totp", TOTP_DEVICE_NAME)],
         )
+        self.assertEqual(self._get_status().data["managedBy"], "onadata")
 
     def test_enrolment_is_all_or_nothing(self):
         """An authenticator that confirmed while its recovery codes did not is
@@ -715,6 +721,19 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(mistyped.status_code, 400)
         self.assertEqual(still_good.status_code, 200)
 
+    @override_settings(TWO_FACTOR_STEP_UP_AUDIENCES=frozenset())
+    def test_verify_knows_every_gated_route_audience(self):
+        """A gated route's audience needs no setting: without it, verify
+        answers 400 and the route can never be passed."""
+        device = self._enroll()
+        with next_totp_window():
+            response = self._verify(
+                {"code": current_code(device.key), "audience": "regenerate-api-key"}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("grant", response.data)
+
     def test_the_audience_refusal_does_not_echo_the_audience_back(self):
         """The message is static: this is unbounded caller input."""
         device = self._enroll()
@@ -825,11 +844,51 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(first.status_code, 201)
         self.assertEqual(second.status_code, 403)
 
+    def test_a_grant_that_loses_the_spend_is_refused(self):
+        """Two requests can both read one grant. Only the one whose delete
+        removes it may spend it."""
+        self._enroll()
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache:
+            grant_cache.get.return_value = True
+            grant_cache.delete.return_value = False
+            response = self._post_with_api_key(
+                "disable", {"grant": secrets.token_urlsafe(32)}
+            )
+
+        grant_cache.delete.assert_called_once()
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())
+
     def test_a_forged_grant_is_refused(self):
         self._enroll()
         forged = secrets.token_urlsafe(32)
         response = self._post_with_api_key("disable", {"grant": forged})
         self.assertEqual(response.status_code, 403)
+
+    def test_the_cache_key_never_holds_the_grant(self):
+        """The cache key holds a digest of the grant, never the grant."""
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache.set") as grant_set:
+            grant = _issue_grant(self.user, "recovery-generate")
+
+        key = grant_set.call_args.args[0]
+        self.assertEqual(key, _grant_key(self.user, "recovery-generate", grant))
+        self.assertNotIn(grant, key)
+        self.assertIn(hashlib.sha256(grant.encode()).hexdigest(), key)
+
+    def test_a_grant_round_trips_through_the_hashed_key(self):
+        """Issue, read and spend all reach the same entry."""
+        device = self._enroll()
+        with next_totp_window():
+            grant = self._verify(
+                {"code": current_code(device.key), "audience": "recovery-generate"}
+            ).data["grant"]
+        response = self._post_with_api_key("recovery_generate", {"grant": grant})
+        self.assertEqual(response.status_code, 201)
+
+        gate_grant = _issue_grant(self.user, "regenerate-api-key")
+        self.assertTrue(grant_is_live(self.user, "regenerate-api-key", gate_grant))
+        self.assertTrue(_spend_grant(self.user, "regenerate-api-key", gate_grant))
+        self.assertFalse(grant_is_live(self.user, "regenerate-api-key", gate_grant))
 
     def test_an_expired_grant_is_refused(self):
         """The local-memory, database and file caches drop an expired entry
@@ -862,8 +921,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
             cache.clear()
 
     def test_a_malformed_grant_never_reaches_the_cache(self):
-        """Some cache backends, memcached among them, raise on a key with a
-        space or over 250 characters."""
+        """A malformed grant is refused before the hash and the cache call."""
         self._enroll()
         malformed = (
             "a" * 21 + " " + "a" * 21,
@@ -873,14 +931,23 @@ class TestTOTPViewSet(TestAbstractViewSet):
             "a" * 44,
             "a" * 42 + "+",
             "a" * 42 + "\u00e9",
+            "\ud800" * 43,
         )
+        view = TOTPViewSet.as_view({"post": "disable"})
         for grant in malformed:
-            with self.subTest(grant=grant), patch(
+            # A JSON escape is the only way to send a lone surrogate.
+            body = json.dumps({"grant": grant})
+            with self.subTest(grant=body), patch(
                 "onadata.apps.api.viewsets.totp_viewset.cache"
             ) as grant_cache:
-                response = self._post_with_api_key("disable", {"grant": grant})
+                response = view(
+                    self.factory.post(
+                        "/", body, content_type="application/json", **self.extra
+                    )
+                )
 
                 self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.data["reason"], "code_required")
                 grant_cache.get.assert_not_called()
                 grant_cache.delete.assert_not_called()
         self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())

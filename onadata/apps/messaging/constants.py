@@ -36,6 +36,10 @@ KMS_KEY_ROTATED = "kmskey_rotated"
 ENTITY_LIST_IMPORTED = "entitylist_imported"
 ENTITY_LIST_DELETED = "entitylist_deleted"
 PROFILE_UPDATED = "profile_updated"
+STEP_UP_REQUIRED = "step_up_required"
+STEP_UP_REFUSED = "step_up_refused"
+STEP_UP_SPENT = "step_up_spent"
+STEP_UP_SKIPPED = "step_up_skipped"
 MESSAGE_VERBS = [
     MESSAGE,
     SUBMISSION_REVIEWED,
@@ -49,6 +53,10 @@ MESSAGE_VERBS = [
     ENTITY_LIST_IMPORTED,
     ENTITY_LIST_DELETED,
     PROFILE_UPDATED,
+    STEP_UP_REQUIRED,
+    STEP_UP_REFUSED,
+    STEP_UP_SPENT,
+    STEP_UP_SKIPPED,
 ]
 VERB_TOPIC_DICT = {
     SUBMISSION_CREATED: "submission/created",

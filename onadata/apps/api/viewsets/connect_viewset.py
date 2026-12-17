@@ -21,6 +21,7 @@ from rest_framework.response import Response
 from onadata.apps.api.models.odk_token import ODKToken
 from onadata.apps.api.models.temp_token import TempToken
 from onadata.apps.api.permissions import ConnectViewsetPermissions
+from onadata.apps.api.step_up import StepUpMixin
 from onadata.apps.api.viewsets.user_profile_viewset import serializer_from_settings
 from onadata.apps.main.models.user_profile import UserProfile
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
@@ -71,6 +72,7 @@ def user_profile_w_token_response(request, status_code):
 
 # pylint: disable=too-many-ancestors
 class ConnectViewSet(
+    StepUpMixin,
     mixins.CreateModelMixin,
     AuthenticateHeaderMixin,
     CacheControlMixin,
@@ -148,10 +150,12 @@ class ConnectViewSet(
         Allows a user to expire and create a new API Token.
         """
         try:
-            Token.objects.get(user=request.user).delete()
+            token = Token.objects.get(user=request.user)
         except Token.DoesNotExist as exc:
             raise ParseError(_(" Token not found!")) from exc
 
+        self.spend_step_up(request)
+        token.delete()
         new_token = Token.objects.create(user=request.user)
 
         return Response(data=new_token.key, status=status.HTTP_201_CREATED)

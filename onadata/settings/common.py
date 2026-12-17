@@ -23,6 +23,7 @@ from django.core.exceptions import SuspiciousOperation
 from django.utils.log import AdminEmailHandler
 
 from celery.signals import after_setup_logger
+from corsheaders.defaults import default_headers
 
 # setting default encoding to utf-8
 if sys.version[0] == "2":
@@ -151,14 +152,20 @@ TWO_FACTOR_REMEMBER_COOKIE_SAMESITE = "Strict"
 TWO_FACTOR_CALL_GATEWAY = None
 TWO_FACTOR_SMS_GATEWAY = None
 
-# Operations a step-up grant may be minted for. /api/v1/totp/verify refuses
-# anything else, so a client typo cannot spend a code on a grant nothing will
-# honour. These are the operations this module gates itself; a deployment
-# whose client gates more of its own adds them, rather than OnaData naming
-# actions it does not check.
+# Extra operations a step-up grant may be minted for. /api/v1/totp/verify also
+# knows the two-factor operations and every audience in
+# onadata.apps.api.step_up_routes, and refuses anything else, so a client typo
+# cannot spend a code on a grant nothing will honour. A deployment whose client
+# gates more of its own adds them, rather than OnaData naming actions it does
+# not check.
 TWO_FACTOR_STEP_UP_AUDIENCES = frozenset(
     {"enroll-start", "disable", "recovery-generate", "recovery-view"}
 )
+
+# The step-up audiences whose routes demand a grant, from
+# onadata.apps.api.step_up_routes. Empty: no route is gated. A list, not a
+# switch, so a route added later stays open until a deployment lists it.
+TWO_FACTOR_STEP_UP_ENFORCED = frozenset()
 
 # Demand the account password before a first authenticator enrolment, where
 # there is no factor yet for ``_require_code`` to challenge.
@@ -433,6 +440,7 @@ CORS_ORIGIN_ALLOW_ALL = False
 CORS_ALLOW_CREDENTIALS = True
 CORS_ORIGIN_WHITELIST = ("http://dev.ona.io",)
 CORS_URLS_ALLOW_ALL_REGEX = (r"^/api/v1/osm/.*$",)
+CORS_ALLOW_HEADERS = (*default_headers, "x-step-up-grant")
 
 USE_THOUSAND_SEPARATOR = True
 
