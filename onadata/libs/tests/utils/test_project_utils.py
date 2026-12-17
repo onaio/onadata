@@ -21,6 +21,7 @@ from onadata.libs.permissions import (
     ManagerRole,
     OwnerRole,
     ReadOnlyRole,
+    get_object_users_with_permissions,
     set_project_perms_to_object,
 )
 from onadata.libs.utils.project_utils import (
@@ -109,6 +110,36 @@ class TestProjectUtils(TestBase):
         self.assertTrue(trace)
         self.assertNotIn(False, trace)
         self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+
+    def test_set_project_perms_to_xform_reads_project_users_once(self):
+        """
+        set_project_perms_to_xform reads the project's users once, in either
+        module, and applies the roles from that read.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        DataEntryRole.add(alice, self.project)
+
+        with (
+            patch(
+                "onadata.libs.utils.xform_utils.get_object_users_with_permissions",
+                wraps=get_object_users_with_permissions,
+            ) as xform_utils_read,
+            patch(
+                "onadata.libs.permissions.get_object_users_with_permissions",
+                wraps=get_object_users_with_permissions,
+            ) as permissions_read,
+        ):
+            set_project_perms_to_xform(self.xform, self.project)
+
+        project_reads = [
+            read
+            for read in xform_utils_read.call_args_list
+            + permissions_read.call_args_list
+            if read.args[0] == self.project
+        ]
+        self.assertEqual(len(project_reads), 1)
+        self.assertTrue(DataEntryRole.user_has_role(alice, self.xform))
 
     # pylint: disable=invalid-name
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)

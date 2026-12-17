@@ -76,9 +76,10 @@ def set_project_perms_to_xform(xform, project):
 
     # Users who get a role back from the project are left for Role.add, so
     # they keep access while their role is applied again.
+    project_users = get_object_users_with_permissions(project, with_group_users=True)
     users_given_a_role = {
         perm["user"]
-        for perm in get_object_users_with_permissions(project, with_group_users=True)
+        for perm in project_users
         if perm["user"] == xform.created_by or ROLES.get(perm["role"])
     }
     for perm in get_object_users_with_permissions(xform, with_group_users=True):
@@ -91,7 +92,7 @@ def set_project_perms_to_xform(xform, project):
         ):
             role.remove_obj_permissions(user, xform)
 
-    set_project_perms_to_object(xform, project)
+    set_project_perms_to_object(xform, project, project_users=project_users)
 
 
 def get_xform_users(xform):
