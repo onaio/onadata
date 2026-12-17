@@ -177,8 +177,10 @@ class TestPermissions(TestBase):
 
         self.assertTrue(trace)
         self.assertNotIn(False, trace)
-        self.assertTrue(ReadOnlyRole.user_has_role(alice, self.xform))
-        self.assertFalse(OwnerRole.user_has_role(alice, self.xform))
+        self.assertEqual(
+            set(get_user_perms(alice, self.xform)),
+            set(ReadOnlyRole.class_to_permissions[type(self.xform)]),
+        )
 
     def test_role_add_again_to_group_never_removes_access(self):
         """

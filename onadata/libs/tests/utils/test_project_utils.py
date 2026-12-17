@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, call, patch
 
 from django.test.utils import override_settings
 
-from guardian.shortcuts import assign_perm, get_perms, remove_perm
+from guardian.shortcuts import assign_perm, get_perms, get_user_perms, remove_perm
 from kombu.exceptions import OperationalError
 from requests import Response
 
@@ -192,7 +192,8 @@ class TestProjectUtils(TestBase):
         self.assertTrue(trace)
         self.assertNotIn(False, trace)
         self.assertEqual(
-            get_role(get_perms(alice, self.xform), self.xform), ReadOnlyRole.name
+            set(get_user_perms(alice, self.xform)),
+            set(ReadOnlyRole.class_to_permissions[type(self.xform)]),
         )
 
     def test_set_project_perms_to_xform_reads_project_users_once(self):
