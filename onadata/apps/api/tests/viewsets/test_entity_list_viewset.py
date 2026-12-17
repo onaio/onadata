@@ -1028,7 +1028,7 @@ class CreateEntityTestCase(TestAbstractViewSet):
         }
 
     def test_create_entity_history_fails(self):
-        """The Entity is not kept when its history record can't be saved"""
+        """A failed history insert rolls back the new Entity"""
         request = self.factory.post("/", data=self.data, format="json", **self.extra)
 
         with patch.object(EntityHistory, "save", side_effect=DatabaseError):

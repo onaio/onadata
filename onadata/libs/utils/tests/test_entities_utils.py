@@ -1157,7 +1157,7 @@ class CreateUpdateEntityTestCase(TestBase):
     def _run_pausing_after_first_entity_save(self, first, second):
         """Run `first` and `second` at once, each pausing after its first Entity save
 
-        Each waits until the other has saved an Entity too, or waits for a lock.
+        Each waits until the other has saved an Entity or is waiting for a lock.
         """
         reached = {"first": threading.Event(), "second": threading.Event()}
         errors = []
@@ -1207,7 +1207,7 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(errors, [])
 
     def test_concurrent_creates_of_same_entity(self):
-        """Two submissions creating the same Entity at once are both stored"""
+        """Two submissions creating the same Entity at once both succeed"""
         other_instance = Instance.objects.create(
             xml=self.xml.replace(
                 "9d3f042e-cfec-4d2a-8b5b-212e3b04802b",
@@ -1336,7 +1336,7 @@ class CreateUpdateEntityTestCase(TestBase):
                 )
 
     def test_concurrent_creates_with_differently_spelled_id(self):
-        """Submissions creating the same Entity, its id spelled differently, both store"""
+        """Creates of one Entity with its id spelled two ways keep one Entity"""
         other_instance = self._create_registration_instance(
             ["DBEE4C32-A922-451C-9DF7-42F40BF78F48"]
         )
@@ -1349,7 +1349,7 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(Entity.objects.count(), 1)
 
     def test_concurrent_creates_from_small_and_large_submissions(self):
-        """A small and a large submission creating the same Entity are both stored"""
+        """A small and a large submission creating the same Entity both succeed"""
         entity_id = "dbee4c32-a922-451c-9df7-42f40bf78f48"
         large_instance = self._create_registration_instance(
             [entity_id] + [str(uuid.uuid4()) for _ in range(150)]

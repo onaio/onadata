@@ -45,9 +45,9 @@ from onadata.libs.utils.model_tools import (
 logger = logging.getLogger(__name__)
 
 # Above this many Entities to create or update, a submission locks whole Entity
-# Lists instead. This keeps each submission's share of the shared lock table
-# well under max_locks_per_transaction (64 by default), which its own table and
-# index locks also use
+# Lists instead. Postgres sizes its shared lock table at max_locks_per_transaction
+# (64 by default) per connection, and a submission's table and index locks use
+# that allowance too
 MAX_ENTITY_LOCKS = 16
 
 
@@ -375,8 +375,8 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         )
     )
 
-    # Each Entity save locks its Entity List's row, so lists are always taken
-    # in the same order
+    # Each Entity save locks its Entity List's row, so apply the changes one
+    # list at a time in a fixed order
     mutations = sorted(
         _get_entity_mutations(entity_nodes, registration_form_qs),
         key=lambda mutation: mutation[2].entity_list_id,
