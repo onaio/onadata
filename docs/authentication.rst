@@ -198,6 +198,122 @@ Example using curl:
 
     curl -X GET https://api.ona.io/api/v1 -H "Authorization: Bearer ACCESS_TOKEN"
 
+Step-up for sensitive actions
+-----------------------------
+
+Some actions ask for a current second-factor code even when the caller is
+signed in. This is a *step-up*. The account must have a confirmed
+authenticator app.
+
+Gated routes
+~~~~~~~~~~~~
+
+==========================================  ======================  =======
+Route                                       Audience                Methods
+==========================================  ======================  =======
+``/api/v1/user/regenerate_auth_token``      ``regenerate-api-key``  All
+==========================================  ======================  =======
+
+The list is ``STEP_UP_ROUTES`` in ``onadata/apps/api/step_up_routes.py``. A row
+also gates the same action on every subclass of its viewset. This first route
+is a pilot of the mechanism.
+
+How a caller passes a gate
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. Send the request. Without a grant, the server answers ``401``:
+
+::
+
+    HTTP/1.1 401 Unauthorized
+    WWW-Authenticate: StepUp error="step_up_required", audience="regenerate-api-key", dialect="local-totp"
+    Cache-Control: no-store
+
+    {
+        "error": "step_up_required",
+        "audience": "regenerate-api-key",
+        "dialect": "local-totp",
+        "detail": "Confirm with a current code from your authenticator app, then send the request again."
+    }
+
+2. Get a grant for that audience:
+
+::
+
+    curl -X POST https://api.ona.io/api/v1/totp/verify \
+        -H "Authorization: Token TOKEN_KEY" \
+        -d code=123456 -d audience=regenerate-api-key
+
+    {"verified": true, "grant": "GRANT"}
+
+3. Send the request again, with the grant in the ``X-Step-Up-Grant`` header:
+
+::
+
+    curl -X GET https://api.ona.io/api/v1/user/regenerate_auth_token \
+        -H "Authorization: Token TOKEN_KEY" \
+        -H "X-Step-Up-Grant: GRANT"
+
+A grant works once, for 5 minutes, for one user and one audience. A gated route
+reads the grant from the header only, never from the body or the query string.
+Every refusal (no grant, a spent grant, a grant for another user or audience)
+gets the same ``401``. The text does not say why. A refused grant is not a
+failed code: it does not count toward the sign-in lockout and sends no email.
+The request spends the grant only after its other checks pass, so a request
+that fails for another reason keeps its grant. Every response from a gated
+route has ``Cache-Control: no-store``.
+
+The ``/api/v1/totp/`` routes are different. They answer a wrong code with
+``403``, put the message in ``error`` and the code in ``reason``, and take a
+grant in the request body as ``grant``.
+
+Every credential is gated. Only session, SSO and API token callers can get a
+grant from ``/api/v1/totp/verify``. OAuth, Digest and temporary token callers
+cannot pass a gate.
+
+A user with no confirmed authenticator passes with no grant. The gate records a
+``step_up_skipped`` event for it. So a gate protects only users with an
+authenticator. ``/api/v1/totp/status`` returns ``"managedBy": "onadata"``, so
+a client can tell that OnaData asks for the code.
+
+Every outcome is recorded as a messaging event on the user. See
+:doc:`messaging`.
+
+Turning it on
+~~~~~~~~~~~~~
+
+``TWO_FACTOR_STEP_UP_ENFORCED`` lists the audiences to gate. It is empty by
+default. While it is empty, the gate makes no database query and no cache
+call. A route added later stays open until its audience is listed.
+
+::
+
+    TWO_FACTOR_STEP_UP_ENFORCED = frozenset({"regenerate-api-key"})
+
+A gate needs ``ENABLE_TWO_FACTOR`` and a cache that all workers share, such as
+Redis. These system checks report a list that cannot work:
+
+- ``api.E006`` (error): an audience that no gated route uses.
+- ``api.E007`` (error): the default cache is ``DummyCache``.
+- ``api.W001`` (warning): the default cache is local memory or file based.
+- ``api.W002`` (warning): ``ENABLE_TWO_FACTOR`` is off.
+
+``manage.py migrate`` runs the checks and stops on an error. A release job that
+does not migrate must run ``manage.py check``.
+
+Roll out in two steps. First deploy with the list empty. Then set the list.
+During a rolling deploy, an older server refuses to mint a grant for a new
+audience. To roll back, empty the list. Do not turn off ``ENABLE_TWO_FACTOR``
+for this, because that also stops enrolment.
+
+Other settings for a gate:
+
+- ``CORS_ALLOW_HEADERS`` includes ``x-step-up-grant``. A deployment that sets
+  its own list must add it.
+- Add ``x-step-up-grant`` to the Sentry scrubber denylist. Django error reports
+  do not hide this header.
+- Keep the session cookie ``SameSite=Lax`` or ``Strict``.
+
 Making CORS - Cross-Origin Resource Sharing - requests to the Ona API
 ----------------------------------------------------------------------
 To find out more about CORS, you can read about it `here <http://www.html5rocks.com/en/tutorials/cors/>`__. The following is a javascript code snippet on how to make a CORS request.
