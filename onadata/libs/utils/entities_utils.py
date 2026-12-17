@@ -271,8 +271,8 @@ def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     A submission that creates or updates more than MAX_ENTITY_LOCKS Entities
     takes an exclusive lock on each of their Entity Lists instead. Smaller
     submissions take a shared lock on each of their lists, so large and small
-    submissions still wait for each other. It locks lists before Entities, each in a fixed order,
-    so submissions never deadlock on these locks.
+    submissions still wait for each other. It locks lists before Entities, each
+    in a fixed order, so submissions never deadlock on these locks.
 
     It then locks the rows of the Entities that exist, so a concurrent API
     update or delete can't take one of them while the submission holds an
