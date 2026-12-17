@@ -64,7 +64,8 @@ python -m pip install --upgrade "pip>=26.2.2"
 python -m pip install -r requirements/dev.pip
 ```
 
-Install the pre-commit hooks by running:
+Install both the code and commit message hooks. If you already installed
+the code hooks, run this command again to enable the message check.
 
 ```sh
 pre-commit install
@@ -174,7 +175,32 @@ With the above points in mind feel free to comment on one of our [beginner-frien
 
 ### Git commit messages
 
-Git commits help communicate what has changed within the project. Making it easier to track down changes or implementation within the codebase. Before contributing please read the following article by [Chris Beams](https://chris.beams.io) on [How to Write a Git Commit Message](https://chris.beams.io/posts/git-commit/).
+- Keep the subject to 50 characters or fewer. Start with a capitalized
+  imperative verb and omit the trailing period.
+- Add a body when the change needs context. Leave a blank line after the
+  subject and explain what changed and why.
+- Wrap body lines at 72 characters using actual line breaks. Separate
+  paragraphs with a blank line. Start bullets with `- ` and indent
+  continuation lines beneath the text.
+
+```text
+Handle empty submission responses
+
+Some clients return an empty response when a submission fails.
+Decoding it hides the original error.
+
+Preserve the original error so clients can decide whether to retry.
+```
+
+If gitlint rejects a message, edit it and retry `git commit`. If the PR
+check flags the latest commit, use `git commit --amend` to correct it.
+Review the wording and capitalization manually.
+
+When squashing a PR, review the final message in GitHub before merging.
+Count the PR number toward the 50-character limit and rewrap the body.
+The PR check only sees the commits submitted for review.
+
+For more examples, see [How to Write a Git Commit Message](https://chris.beams.io/posts/git-commit/).
 
 ### Python styleguide
 

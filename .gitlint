@@ -1,0 +1,13 @@
+[general]
+# Allow short or absent bodies and check only the project's style rules.
+ignore = T2,T3,T4,T5,T6,T8,B2,B3,B5,B6
+
+[title-max-length]
+line-length = 50
+
+[title-match-regex]
+# Only reject a trailing period, allowing other punctuation.
+regex = ^.*[^.]$
+
+[body-max-line-length]
+line-length = 72
