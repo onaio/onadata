@@ -175,7 +175,9 @@ With the above points in mind feel free to comment on one of our [beginner-frien
 
 ### Git commit messages
 
-Follow Ona's commit standards when writing a message.
+Ona's commit standards draw on Chris Beams' [How to Write a Git Commit
+Message](https://chris.beams.io/posts/git-commit/) and Tim Pope's
+[A Note About Git Commit Messages](https://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html).
 
 - Keep the subject to 50 characters or fewer. Start with a capitalized
   imperative verb and omit the trailing period.
