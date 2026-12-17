@@ -865,7 +865,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(response.status_code, 403)
 
     def test_the_cache_key_never_holds_the_grant(self):
-        """Cache clients and their tracing record keys in plain text."""
+        """The cache key holds a digest of the grant, never the grant."""
         with patch("onadata.apps.api.viewsets.totp_viewset.cache.set") as grant_set:
             grant = _issue_grant(self.user, "recovery-generate")
 
@@ -920,8 +920,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
             cache.clear()
 
     def test_a_malformed_grant_never_reaches_the_cache(self):
-        """Some cache backends, memcached among them, raise on a key with a
-        space or over 250 characters."""
+        """A malformed grant is refused before the hash and the cache call."""
         self._enroll()
         malformed = (
             "a" * 21 + " " + "a" * 21,
@@ -931,6 +930,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
             "a" * 44,
             "a" * 42 + "+",
             "a" * 42 + "\u00e9",
+            "\ud800" * 43,
         )
         for grant in malformed:
             with self.subTest(grant=grant), patch(

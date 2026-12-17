@@ -160,7 +160,8 @@ def _grant_cache_messages():
         return [
             Warning(
                 "TWO_FACTOR_STEP_UP_ENFORCED is set but the default cache is "
-                "not shared, so a grant from one worker can fail on another.",
+                "local to one process or one host, so a grant from one worker "
+                "can fail on another.",
                 hint=hint,
                 id="api.W001",
             )

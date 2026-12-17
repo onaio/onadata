@@ -260,9 +260,8 @@ Every refusal (no grant, a spent grant, a grant for another user or audience)
 gets the same ``401``. The text does not say why. A refused grant is not a
 failed code: it does not count toward the sign-in lockout and sends no email.
 The request spends the grant only after its other checks pass, so a request
-that fails one of the checks before the spend keeps its grant. Every answer
-the gate gives, the challenge included, and every success has
-``Cache-Control: no-store``.
+that fails one of the checks before the spend keeps its grant. The challenge
+and every success have ``Cache-Control: no-store``.
 
 The ``/api/v1/totp/`` routes are different. They refuse a code with ``403``
 and put the message in ``error``. Some refusals also send a ``reason``, such

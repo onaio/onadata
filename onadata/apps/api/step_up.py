@@ -140,8 +140,8 @@ class StepUpMixin:
         return super().handle_exception(exc)
 
     def finalize_response(self, request, response, *args, **kwargs):
-        """Forbid storing the answers the gate gives, and every success: a
-        success carries a new secret."""
+        """Forbid storing the challenge and every success: a success carries
+        a new secret."""
         response = super().finalize_response(request, response, *args, **kwargs)
         if self.step_up_route is not None:
             response["Cache-Control"] = "no-store"
@@ -150,8 +150,8 @@ class StepUpMixin:
     def _send_step_up_event(self, request, verb: str):
         """Record a step-up outcome on the user's feed.
 
-        The description names the route only. It never holds the grant, a
-        code or a token. A failed write is logged and does not change the
+        The description holds the audience, the route name and the method
+        only. It never holds the grant, a code or a token. A failed write is logged and does not change the
         answer.
         """
         try:
