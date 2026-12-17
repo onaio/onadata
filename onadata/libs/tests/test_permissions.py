@@ -13,7 +13,7 @@ from guardian.shortcuts import (
     get_users_with_perms,
     remove_perm,
 )
-from multidb.pinning import use_master
+from multidb.pinning import this_thread_is_pinned, unpin_this_thread, use_master
 
 from onadata.apps.api import tools
 from onadata.apps.api.models.team import Team
@@ -269,6 +269,18 @@ class TestPermissions(TestBase):
 
         with use_master:
             self.assertIn(CAN_CHANGE_XFORM, get_user_perms(alice, self.xform))
+
+    def test_role_add_inside_use_master_leaves_thread_unpinned(self):
+        """Role.add inside a use_master block does not keep the thread pinned."""
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        unpin_this_thread()
+
+        with use_master:
+            self.assertTrue(this_thread_is_pinned())
+            OwnerRole.add(alice, self.xform)
+
+        self.assertFalse(this_thread_is_pinned())
 
     # pylint: disable=C0103
     def test_reassign_role_owner_to_editor(self):
