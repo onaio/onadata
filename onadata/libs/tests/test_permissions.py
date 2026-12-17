@@ -17,6 +17,10 @@ from multidb.pinning import use_master
 
 from onadata.apps.api import tools
 from onadata.apps.api.models.team import Team
+from onadata.apps.logger.models.xform import (
+    XFormGroupObjectPermission,
+    XFormUserObjectPermission,
+)
 from onadata.apps.main.models.user_profile import UserProfile
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import (
@@ -122,6 +126,20 @@ class TestPermissions(TestBase):
 
         return trace
 
+    def _user_perm_row_ids(self, user):
+        return set(
+            XFormUserObjectPermission.objects.filter(
+                user=user, content_object=self.xform
+            ).values_list("pk", flat=True)
+        )
+
+    def _group_perm_row_ids(self, group):
+        return set(
+            XFormGroupObjectPermission.objects.filter(
+                group=group, content_object=self.xform
+            ).values_list("pk", flat=True)
+        )
+
     def test_role_add_again_never_removes_access(self):
         """
         Giving a user the same role again writes nothing, so the user keeps
@@ -131,6 +149,8 @@ class TestPermissions(TestBase):
         alice = self._create_user("alice", "alice")
         OwnerRole.add(alice, self.xform)
         self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+        row_ids = self._user_perm_row_ids(alice)
+        self.assertTrue(row_ids)
 
         trace = self._role_add_access_trace(
             OwnerRole,
@@ -139,6 +159,7 @@ class TestPermissions(TestBase):
         )
 
         self.assertEqual(trace, [])
+        self.assertEqual(self._user_perm_row_ids(alice), row_ids)
         self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
 
     def test_role_add_change_keeps_shared_access(self):
@@ -168,6 +189,8 @@ class TestPermissions(TestBase):
         group = Group.objects.create(name="role-add-group")
         OwnerRole.add(group, self.xform)
         self.assertIn(CAN_CHANGE_XFORM, get_group_perms(group, self.xform))
+        row_ids = self._group_perm_row_ids(group)
+        self.assertTrue(row_ids)
 
         trace = self._role_add_access_trace(
             OwnerRole,
@@ -178,6 +201,7 @@ class TestPermissions(TestBase):
         )
 
         self.assertEqual(trace, [])
+        self.assertEqual(self._group_perm_row_ids(group), row_ids)
         self.assertTrue(
             set(OwnerRole.class_to_permissions[type(self.xform)]).issubset(
                 set(get_group_perms(group, self.xform))
