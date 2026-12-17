@@ -7,7 +7,7 @@ import sys
 
 from django.apps import apps
 from django.conf import settings
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 
 from guardian.shortcuts import get_perms
 from multidb.pinning import use_master
@@ -74,15 +74,27 @@ def set_project_perms_to_xform(xform, project):
         xform.shared_data = project.shared
         xform.save()
 
-    # clear existing permissions
-    for perm in get_object_users_with_permissions(xform, with_group_users=True):
-        user = perm["user"]
-        role_name = perm["role"]
-        role = ROLES.get(role_name)
-        if role and (user not in (xform.user, project.user, project.created_by)):
-            role.remove_obj_permissions(user, xform)
+    with transaction.atomic():
+        # Users who get a role back from the project are left for Role.add, so
+        # they keep access while their role is applied again.
+        users_given_a_role = {
+            perm["user"]
+            for perm in get_object_users_with_permissions(
+                project, with_group_users=True
+            )
+            if perm["user"] == xform.created_by or ROLES.get(perm["role"])
+        }
+        for perm in get_object_users_with_permissions(xform, with_group_users=True):
+            user = perm["user"]
+            role = ROLES.get(perm["role"])
+            if (
+                role
+                and user not in (xform.user, project.user, project.created_by)
+                and user not in users_given_a_role
+            ):
+                role.remove_obj_permissions(user, xform)
 
-    set_project_perms_to_object(xform, project)
+        set_project_perms_to_object(xform, project)
 
 
 def get_xform_users(xform):
