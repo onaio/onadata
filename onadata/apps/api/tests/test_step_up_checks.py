@@ -19,9 +19,12 @@ class StepUpEnforcedCheckTestCase(SimpleTestCase):
     """A listed audience needs a known route, a shared cache and two-factor."""
 
     def test_the_check_is_registered(self):
+        """An unregistered check never runs in ``migrate`` or ``check``."""
         self.assertIn(step_up_enforced_check, registry.get_checks())
 
     def test_each_misconfiguration_is_reported(self):
+        """Each list that cannot work gets its own message, and only errors
+        stop ``migrate``."""
         cases = [
             ("nothing listed", frozenset(), _cache("dummy.DummyCache"), False, []),
             ("ready", {GATED}, SHARED, True, []),

@@ -1,9 +1,9 @@
 """
 Tests for the step-up gate on the routes in ``STEP_UP_ROUTES``.
 
-Each behaviour test runs on every live route a registry row matches, through
-that route's own URL, so a subclass that overrides a gated action is tested
-as it is served.
+Each behaviour test, except each route's own spend-late test, runs on every
+live route a registry row matches, through that route's own URL, so a subclass
+that overrides a gated action is tested as it is served.
 """
 
 import json
@@ -22,9 +22,12 @@ from actstream.models import Action
 from cryptography.fernet import Fernet
 from django_otp.plugins.otp_static.models import StaticDevice
 from rest_framework.authtoken.models import Token
+from rest_framework.exceptions import Throttled
 from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.viewsets import ViewSet
 
 from onadata.apps.api.models.encrypted_totp_device import EncryptedTOTPDevice
+from onadata.apps.api.models.temp_token import TempToken
 from onadata.apps.api.step_up import StepUpMixin
 from onadata.apps.api.step_up_routes import (
     ALL,
@@ -103,11 +106,13 @@ class TestStepUpRoutes(SimpleTestCase):
                 self.assertIn(row, matched)
 
     def test_every_gated_class_has_the_mixin(self):
+        """A gated class without the mixin would serve the action ungated."""
         for _row, name, cls in gated_routes():
             with self.subTest(route=name):
                 self.assertTrue(issubclass(cls, StepUpMixin))
 
     def test_every_gated_route_has_a_test_call(self):
+        """The behaviour tests below reach a route only through its call."""
         for _row, name, _cls in gated_routes():
             with self.subTest(route=name):
                 self.assertIn(name, ROUTE_CALLS)
@@ -124,10 +129,15 @@ class TestStepUpRoutes(SimpleTestCase):
             StepUpRoute(CONNECT_VIEWSET, "expire", "x", methods="GET")
 
     def test_methods_select_the_requests_a_row_gates(self):
+        """ALL takes every method; WRITES takes every method but the safe ones."""
         cases = [
             (ALL, "HEAD", True),
             (ALL, "GET", True),
             (WRITES, "GET", False),
+            (WRITES, "HEAD", False),
+            (WRITES, "OPTIONS", False),
+            (WRITES, "POST", True),
+            (WRITES, "PUT", True),
             (WRITES, "PATCH", True),
             (WRITES, "DELETE", True),
         ]
@@ -136,6 +146,13 @@ class TestStepUpRoutes(SimpleTestCase):
             with self.subTest(methods=methods, method=method):
                 self.assertEqual(row.matches(ConnectViewSet, "expire", method), gated)
                 self.assertFalse(row.matches(ConnectViewSet, "list", method))
+
+    def test_a_row_gates_every_subclass_of_its_viewset(self):
+        """A viewset that extends a gated one serves the gated action too."""
+        row = StepUpRoute(CONNECT_VIEWSET, "expire", "x")
+        subclass = type("SubConnectViewSet", (ConnectViewSet,), {})
+        self.assertTrue(row.matches(subclass, "expire", "GET"))
+        self.assertFalse(row.matches(ViewSet, "expire", "GET"))
 
 
 TEST_ENCRYPTION_KEY = Fernet.generate_key().decode()
@@ -211,7 +228,12 @@ class TestStepUpGate(TestAbstractViewSet):
 
     def test_a_request_with_no_grant_is_challenged(self):
         """Every credential is gated, and HEAD reaches the GET action."""
-        credentials = {"token": None, "session": self.client}
+        temp_token, _created = TempToken.objects.get_or_create(user=self.user)
+        credentials = {
+            "token": None,
+            "session": self.client,
+            "temp token": Client(HTTP_AUTHORIZATION=f"TempToken {temp_token.key}"),
+        }
         for row, name, _cls in self.routes:
             before = self._state(name)
             for label, client in credentials.items():
@@ -223,6 +245,7 @@ class TestStepUpGate(TestAbstractViewSet):
             self.assertEqual(self._state(name), before)
 
     def test_a_grant_passes_once(self):
+        """A live grant passes, and the same grant is then challenged."""
         for row, name, _cls in self.routes:
             with self.subTest(route=name):
                 grant = _issue_grant(self.user, row.audience)
@@ -240,6 +263,7 @@ class TestStepUpGate(TestAbstractViewSet):
                 self.assertEqual(self._state(name), after)
 
     def test_a_grant_it_cannot_spend_is_challenged(self):
+        """A grant passes only for its own user and audience, in the header."""
         other = self._create_user("alice", "alicealice")
         EncryptedTOTPDevice.objects.create(
             user=other, name=TOTP_DEVICE_NAME, confirmed=True
@@ -341,6 +365,7 @@ class TestStepUpGate(TestAbstractViewSet):
         self.assertEqual(self._events(), [])
 
     def test_anonymous_callers_are_not_challenged(self):
+        """A caller with no credential gets DRF's own refusal, not a challenge."""
         for _row, name, _cls in self.routes:
             with self.subTest(route=name):
                 response = self._call(name, client=Client())
@@ -460,3 +485,38 @@ class TestStepUpGate(TestAbstractViewSet):
 
         self.assertIsNotNone(before)
         self.assertEqual(_api_token(self.user), before)
+
+    def test_a_grant_that_loses_the_spend_is_challenged(self):
+        """Two requests can both find one grant live. Only the one whose delete
+        removes it may pass."""
+        for row, name, _cls in self.routes:
+            Action.objects.all().delete()
+            grant = _issue_grant(self.user, row.audience)
+            before = self._state(name)
+            with (
+                self.subTest(route=name),
+                patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache,
+            ):
+                grant_cache.get.return_value = True
+                grant_cache.delete.return_value = 0
+
+                response = self._call(name, grant=grant, client=self.client)
+
+                grant_cache.delete.assert_called_once()
+                self.assert_challenged(response, row)
+                self.assertEqual(self._state(name), before)
+                self.assertEqual(
+                    [verb for verb, _description in self._events()],
+                    ["step_up_refused"],
+                )
+
+    def test_the_gate_runs_after_the_throttle(self):
+        """A throttled caller gets 429, with no challenge and no event."""
+        for _row, name, cls in self.routes:
+            with (
+                self.subTest(route=name),
+                patch.object(cls, "check_throttles", side_effect=Throttled()),
+            ):
+                response = self._call(name, client=self.client)
+                self.assertEqual(response.status_code, 429)
+        self.assertEqual(self._events(), [])
