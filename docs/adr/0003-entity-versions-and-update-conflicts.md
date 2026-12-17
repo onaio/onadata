@@ -2,6 +2,9 @@
 
 - Status: Accepted
 - Recorded date: 2026-12-16
+- Built so far: decisions 1 to 3. Decisions 4 to 6 are planned. Until they
+  ship, the API still lets an update change an entity's id, and no response or
+  entity list CSV shows the version.
 
 ## Context
 
@@ -18,9 +21,9 @@ device agree on. The ODK entities spec carries it in the `__version` column of
 the entity list CSV, and a submission states the version its update was based
 on.
 
-The spec also says an entity's `id` is a version 4 UUID and can't change. Collect
-skips entities with any other kind of id. The API accepted any UUID and let an
-update change it.
+The spec also says an entity's `id` is a version 4 UUID. Collect doesn't apply
+offline creates or updates to entities whose id is not a version 4 UUID. The API
+accepts any UUID and lets an update change it.
 
 ## Decision
 
@@ -54,7 +57,7 @@ update change it.
 - **Require `baseVersion` on every API update.** This breaks existing API
   clients and CSV import updates.
 - **Keep allowing id changes.** A device treats a renamed entity as a new one and
-  keeps the old one forever, and the spec forbids it.
+  keeps the old one forever.
 
 ## Consequences
 
@@ -65,11 +68,11 @@ Until conflict detection exists, a submission based on an older version still
 overwrites newer values. Detection will only record the conflict. It won't
 change which values the server applies.
 
-API clients that changed entity ids get an error instead. Entities with ids that
-are not version 4 UUIDs can't be used offline.
+Once decision 5 ships, API clients that change entity ids get an error instead.
+Entities with ids that are not version 4 UUIDs can't be used offline.
 
-Stored entity list exports from before this change have no `__version`, so they
-have to be regenerated after rollout.
+Versions of existing entities are set from their history by the
+`backfill_entity_versions` command, after every server records versions.
 
 ## References
 
