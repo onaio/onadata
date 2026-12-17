@@ -2,13 +2,17 @@
 
 Check early, spend late. ``initial`` refuses a request that carries no live
 grant before the action runs. The action spends the grant after its last check
-that can fail, so a request that fails for another reason keeps its grant.
+that can fail, so a request that fails one of the checks before the spend
+keeps its grant.
 
 A refusal is not a failed code: it never counts toward the sign-in lockout and
 never alerts the owner, so a link from another site cannot lock a user out.
 """
 
+import logging
+
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.translation import gettext as _
 
 from rest_framework import status
@@ -32,6 +36,8 @@ from onadata.apps.messaging.serializers import send_message
 GRANT_HEADER = "X-Step-Up-Grant"
 DIALECT = "local-totp"
 
+logger = logging.getLogger(__name__)
+
 
 class StepUpRequired(Exception):
     """Ends a gated request with the challenge for ``audience``."""
@@ -42,7 +48,7 @@ class StepUpRequired(Exception):
 
 
 def enforced_audiences() -> frozenset[str]:
-    """The audiences this deployment gates. None while two-factor is off,
+    """The audiences this deployment gates. Empty while two-factor is off,
     because no grant can be minted then."""
     if not getattr(settings, "ENABLE_TWO_FACTOR", False):
         return frozenset()
@@ -114,6 +120,10 @@ class StepUpMixin:
 
     def spend_step_up(self, request):
         """Spend the grant that ``initial`` found, if the request needs one."""
+        if self.step_up_route is None:
+            raise ImproperlyConfigured(
+                "spend_step_up runs only in an action that STEP_UP_ROUTES gates."
+            )
         grant, self._step_up_grant = self._step_up_grant, None
         if grant is None:
             return
@@ -140,18 +150,22 @@ class StepUpMixin:
         """Record a step-up outcome on the user's feed.
 
         The description names the route only. It never holds the grant, a
-        code or a token.
+        code or a token. A failed write is logged and does not change the
+        answer.
         """
-        send_message(
-            instance_id=request.user.pk,
-            target_id=request.user.pk,
-            target_type=USER,
-            user=request.user,
-            message_verb=verb,
-            message_description={
-                "audience": self.step_up_route.audience,
-                "route": getattr(request.resolver_match, "url_name", None)
-                or self.action,
-                "method": request.method,
-            },
-        )
+        try:
+            send_message(
+                instance_id=request.user.pk,
+                target_id=request.user.pk,
+                target_type=USER,
+                user=request.user,
+                message_verb=verb,
+                message_description={
+                    "audience": self.step_up_route.audience,
+                    "route": getattr(request.resolver_match, "url_name", None)
+                    or self.action,
+                    "method": request.method,
+                },
+            )
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.exception("Failed to record %s for user %s", verb, request.user.pk)

@@ -14,6 +14,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core import mail
 from django.core.cache import cache
+from django.core.exceptions import ImproperlyConfigured
 from django.test import Client, SimpleTestCase, override_settings
 from django.urls import URLResolver, get_resolver, reverse
 
@@ -21,6 +22,7 @@ from actstream.models import Action
 from cryptography.fernet import Fernet
 from django_otp.plugins.otp_static.models import StaticDevice
 from rest_framework.authtoken.models import Token
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from onadata.apps.api.models.encrypted_totp_device import EncryptedTOTPDevice
 from onadata.apps.api.step_up import StepUpMixin
@@ -405,3 +407,56 @@ class TestStepUpGate(TestAbstractViewSet):
         Token.objects.create(user=self.user)
         passed = self.client.get(url, HTTP_X_STEP_UP_GRANT=grant)
         self.assertEqual(passed.status_code, 201)
+
+    def test_a_lost_event_does_not_change_the_answer(self):
+        """An event is a record: a failed write is logged, and the gate still
+        challenges, passes or spends as it would."""
+        for row, name, _cls in self.routes:
+            success = ROUTE_CALLS[name].success
+            cases = {
+                "no grant": (True, None, 401),
+                "no authenticator": (False, None, success),
+                "live grant": (True, _issue_grant(self.user, row.audience), success),
+            }
+            for label, (enrolled, grant, expected) in cases.items():
+                EncryptedTOTPDevice.objects.filter(user=self.user).delete()
+                if enrolled:
+                    EncryptedTOTPDevice.objects.create(
+                        user=self.user, name=TOTP_DEVICE_NAME, confirmed=True
+                    )
+                before = self._state(name)
+                with (
+                    self.subTest(route=name, case=label),
+                    patch(
+                        "onadata.apps.api.step_up.send_message",
+                        side_effect=RuntimeError("broker down"),
+                    ),
+                    self.assertLogs("onadata.apps.api.step_up", "ERROR") as logs,
+                ):
+                    response = self._call(name, grant=grant, client=self.client)
+                    if expected == 401:
+                        self.assert_challenged(response, row)
+                        self.assertEqual(self._state(name), before)
+                    else:
+                        self.assertEqual(response.status_code, expected)
+                        self.assertNotEqual(self._state(name), before)
+                    if grant:
+                        self.assertNotIn(grant, "".join(logs.output))
+
+    def test_spending_outside_a_gated_action_is_an_error(self):
+        """An action that reaches a gated action's body under another name
+        cannot rotate with no grant."""
+
+        class AliasViewSet(ConnectViewSet):
+            def rotate(self, request, *args, **kwargs):
+                return self.regenerate_auth_token(request, *args, **kwargs)
+
+        request = APIRequestFactory().get("/")
+        force_authenticate(request, user=self.user, token=None)
+        before = _api_token(self.user)
+
+        with self.assertRaises(ImproperlyConfigured):
+            AliasViewSet.as_view({"get": "rotate"})(request)
+
+        self.assertIsNotNone(before)
+        self.assertEqual(_api_token(self.user), before)
