@@ -13,11 +13,11 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="entity",
             name="version",
-            field=models.PositiveIntegerField(db_default=1, default=1),
+            field=models.IntegerField(db_default=1, default=1),
         ),
         migrations.AddField(
             model_name="entityhistory",
             name="version",
-            field=models.PositiveIntegerField(db_default=1, default=1),
+            field=models.IntegerField(db_default=1, default=1),
         ),
     ]
