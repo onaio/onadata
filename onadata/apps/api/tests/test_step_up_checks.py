@@ -39,12 +39,15 @@ class StepUpEnforcedCheckTestCase(SimpleTestCase):
                 ["api.W001"],
             ),
             ("two-factor off", {GATED}, SHARED, False, ["api.W002"]),
+            ("a string", GATED, SHARED, True, ["api.E008"]),
+            ("None", None, SHARED, True, ["api.E008"]),
+            ("a non-string item", {GATED, 1}, SHARED, True, ["api.E008"]),
         ]
         for label, enforced, caches, two_factor, expected in cases:
             with (
                 self.subTest(label),
                 override_settings(
-                    TWO_FACTOR_STEP_UP_ENFORCED=frozenset(enforced),
+                    TWO_FACTOR_STEP_UP_ENFORCED=enforced,
                     CACHES=caches,
                     ENABLE_TWO_FACTOR=two_factor,
                 ),

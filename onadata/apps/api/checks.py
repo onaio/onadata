@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """System checks for the API app."""
 
+from collections.abc import Iterable
+
 from django.conf import settings
 from django.core.cache import DEFAULT_CACHE_ALIAS, caches
 from django.core.cache.backends.dummy import DummyCache
@@ -166,6 +168,15 @@ def _grant_cache_messages():
     return []
 
 
+def _is_audience_collection(value) -> bool:
+    """A str is iterable too, and would become a set of its letters."""
+    return (
+        isinstance(value, Iterable)
+        and not isinstance(value, str)
+        and all(isinstance(item, str) for item in value)
+    )
+
+
 @register(Tags.security)
 # pylint: disable=unused-argument
 def step_up_enforced_check(app_configs, **kwargs):
@@ -173,7 +184,17 @@ def step_up_enforced_check(app_configs, **kwargs):
 
     An Error stops ``migrate``, so a release job that migrates fails on it.
     """
-    enforced = frozenset(getattr(settings, "TWO_FACTOR_STEP_UP_ENFORCED", ()))
+    value = getattr(settings, "TWO_FACTOR_STEP_UP_ENFORCED", ())
+    if not _is_audience_collection(value):
+        return [
+            Error(
+                "TWO_FACTOR_STEP_UP_ENFORCED must be a collection of audience "
+                f"names, not {value!r}.",
+                hint='Use a frozenset, such as frozenset({"regenerate-api-key"}).',
+                id="api.E008",
+            )
+        ]
+    enforced = frozenset(value)
     if not enforced:
         return []
     messages = []
