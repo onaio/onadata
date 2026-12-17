@@ -1,9 +1,9 @@
 """
 Tests for the step-up gate on the routes in ``STEP_UP_ROUTES``.
 
-Each behaviour test, except each route's own spend-late test, runs on every
-live route a registry row matches, through that route's own URL, so a subclass
-that overrides a gated action is tested as it is served.
+Behaviour tests run on every live route a registry row matches, through that
+route's own URL, unless the test says otherwise, so a subclass that overrides
+a gated action is tested as it is served.
 """
 
 import json

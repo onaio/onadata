@@ -140,8 +140,8 @@ class StepUpMixin:
         return super().handle_exception(exc)
 
     def finalize_response(self, request, response, *args, **kwargs):
-        """Forbid storing any answer from a gated route: a success carries a
-        new secret."""
+        """Forbid storing the answers the gate gives, and every success: a
+        success carries a new secret."""
         response = super().finalize_response(request, response, *args, **kwargs)
         if self.step_up_route is not None:
             response["Cache-Control"] = "no-store"

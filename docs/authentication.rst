@@ -202,7 +202,7 @@ Step-up for sensitive actions
 -----------------------------
 
 Some actions ask for a current second-factor code even when the caller is
-signed in. This is a *step-up*. The account must have a confirmed
+signed in. This is a *step-up*. It applies only to an account with a confirmed
 authenticator app.
 
 Gated routes
@@ -271,8 +271,8 @@ as ``grant``.
 
 Every credential is gated. Only session, SSO and API token callers can get a
 grant from ``/api/v1/totp/verify``. Other callers (OAuth, Digest, temporary
-token, Enketo token) pass a gate only with a grant that the user got with one
-of those.
+token, Enketo token) pass a gate only with a grant that the user got with a
+session, SSO or API token credential.
 
 A user with no confirmed authenticator passes with no grant. The gate records a
 ``step_up_skipped`` event for it. So a gate protects only users with an
@@ -294,7 +294,8 @@ call. A route added later stays open until its audience is listed.
     TWO_FACTOR_STEP_UP_ENFORCED = frozenset({"regenerate-api-key"})
 
 A gate needs ``ENABLE_TWO_FACTOR`` and a cache that all workers share and that
-reads from the server it writes to (no read replicas), such as Redis. These system checks report a list that cannot work:
+reads from the server it writes to (no read replicas), such as Redis. These
+system checks report a list that cannot work:
 
 - ``api.E006`` (error): an audience that no gated route uses.
 - ``api.E007`` (error): the default cache is ``DummyCache``.
@@ -309,6 +310,7 @@ Roll out in two steps. First deploy with the list empty. Then set the list.
 Set the list only when the clients in use can answer the ``401``: get a grant
 from ``/api/v1/totp/verify`` and send the request again with
 ``X-Step-Up-Grant``.
+
 During a rolling deploy, an older server refuses to mint a grant for a new
 audience. To roll back, empty the list. Do not turn off ``ENABLE_TWO_FACTOR``
 for this, because that also stops enrolment.
@@ -317,8 +319,8 @@ Other settings for a gate:
 
 - ``CORS_ALLOW_HEADERS`` includes ``x-step-up-grant``. A deployment that sets
   its own list must add it.
-- Add ``x-step-up-grant`` and ``grant`` to the Sentry scrubber denylist. Django error reports
-  do not hide this header.
+- Add ``x-step-up-grant`` and ``grant`` to the Sentry scrubber denylist.
+  Django error reports do not hide this header.
 - Keep the session cookie ``SameSite=Lax`` or ``Strict``.
 
 Making CORS - Cross-Origin Resource Sharing - requests to the Ona API
