@@ -9,6 +9,7 @@ from django.contrib.auth.models import AnonymousUser, Group
 from guardian.shortcuts import (
     assign_perm,
     get_group_perms,
+    get_user_perms,
     get_users_with_perms,
     remove_perm,
 )
@@ -135,7 +136,7 @@ class TestPermissions(TestBase):
             lambda: alice.has_perms([CAN_VIEW_XFORM, CAN_CHANGE_XFORM], self.xform),
         )
 
-        self.assertNotIn(False, trace)
+        self.assertEqual(trace, [])
         self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
 
     def test_role_add_change_keeps_shared_access(self):
@@ -174,11 +175,30 @@ class TestPermissions(TestBase):
             ),
         )
 
-        self.assertNotIn(False, trace)
+        self.assertEqual(trace, [])
         self.assertTrue(
             set(OwnerRole.class_to_permissions[type(self.xform)]).issubset(
                 set(get_group_perms(group, self.xform))
             )
+        )
+
+    def test_role_add_gives_own_perms_despite_group_perms(self):
+        """
+        A user whose group already has some of the role's permissions still
+        gets all of the role's permissions as their own.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        group = Group.objects.create(name="role-add-readonly-group")
+        alice.groups.add(group)
+        ReadOnlyRole.add(group, self.xform)
+        self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+
+        OwnerRole.add(alice, self.xform)
+
+        self.assertEqual(
+            set(get_user_perms(alice, self.xform)),
+            set(OwnerRole.class_to_permissions[type(self.xform)]),
         )
 
     # pylint: disable=C0103

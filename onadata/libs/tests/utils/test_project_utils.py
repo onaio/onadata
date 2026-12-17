@@ -20,6 +20,7 @@ from onadata.libs.permissions import (
     DataEntryRole,
     ManagerRole,
     OwnerRole,
+    ReadOnlyRole,
     set_project_perms_to_object,
 )
 from onadata.libs.utils.project_utils import (
@@ -84,7 +85,7 @@ class TestProjectUtils(TestBase):
         ManagerRole.add(alice, self.project)
         self.xform.created_by = alice
         self.xform.save()
-        OwnerRole.add(alice, self.xform)
+        ReadOnlyRole.add(alice, self.xform)
         self.assertNotEqual(alice, self.project.user)
         self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
         trace = []
@@ -105,6 +106,7 @@ class TestProjectUtils(TestBase):
         ):
             set_project_perms_to_xform(self.xform, self.project)
 
+        self.assertTrue(trace)
         self.assertNotIn(False, trace)
         self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
 
