@@ -28,6 +28,7 @@ class StepUpEnforcedCheckTestCase(SimpleTestCase):
         cases = [
             ("nothing listed", frozenset(), _cache("dummy.DummyCache"), False, []),
             ("ready", {GATED}, SHARED, True, []),
+            ("a list", [GATED], SHARED, True, []),
             ("unknown audience", {GATED, "disable"}, SHARED, True, ["api.E006"]),
             ("dummy cache", {GATED}, _cache("dummy.DummyCache"), True, ["api.E007"]),
             ("local memory", {GATED}, _cache("locmem.LocMemCache"), True, ["api.W001"]),
@@ -42,6 +43,7 @@ class StepUpEnforcedCheckTestCase(SimpleTestCase):
             ("a string", GATED, SHARED, True, ["api.E008"]),
             ("None", None, SHARED, True, ["api.E008"]),
             ("a non-string item", {GATED, 1}, SHARED, True, ["api.E008"]),
+            ("an iterator", iter([GATED]), SHARED, True, ["api.E008"]),
         ]
         for label, enforced, caches, two_factor, expected in cases:
             with (
@@ -58,3 +60,12 @@ class StepUpEnforcedCheckTestCase(SimpleTestCase):
                     self.assertEqual(
                         message.is_serious(), message.id.startswith("api.E")
                     )
+
+    @override_settings(
+        TWO_FACTOR_STEP_UP_ENFORCED={GATED, ""}, CACHES=SHARED, ENABLE_TWO_FACTOR=True
+    )
+    def test_an_empty_audience_name_is_shown(self):
+        """An empty name from a split setting must be visible in the message."""
+        messages = step_up_enforced_check(None)
+        self.assertEqual([message.id for message in messages], ["api.E006"])
+        self.assertIn("''", messages[0].msg)

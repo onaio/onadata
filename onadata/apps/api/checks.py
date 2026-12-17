@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """System checks for the API app."""
 
-from collections.abc import Iterable
+from collections.abc import Collection
 
 from django.conf import settings
 from django.core.cache import DEFAULT_CACHE_ALIAS, caches
@@ -169,9 +169,10 @@ def _grant_cache_messages():
 
 
 def _is_audience_collection(value) -> bool:
-    """A str is iterable too, and would become a set of its letters."""
+    """A str is a collection too, and would become a set of its letters. An
+    iterator is refused: the first read in a worker would use it up."""
     return (
-        isinstance(value, Iterable)
+        isinstance(value, Collection)
         and not isinstance(value, str)
         and all(isinstance(item, str) for item in value)
     )
@@ -202,7 +203,7 @@ def step_up_enforced_check(app_configs, **kwargs):
     if unknown:
         messages.append(
             Error(
-                f"TWO_FACTOR_STEP_UP_ENFORCED lists {', '.join(unknown)}, "
+                f"TWO_FACTOR_STEP_UP_ENFORCED lists {', '.join(map(repr, unknown))}, "
                 "which no step-up route uses.",
                 hint="List only audiences from onadata.apps.api.step_up_routes.",
                 id="api.E006",
