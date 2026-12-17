@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.files.uploadedfile import InMemoryUploadedFile, SimpleUploadedFile
+from django.db import DatabaseError
 from django.http import Http404
 from django.test import override_settings
 from django.utils import timezone
@@ -1025,6 +1026,16 @@ class CreateEntityTestCase(TestAbstractViewSet):
                 "circumference_cm": 30,
             },
         }
+
+    def test_create_entity_history_fails(self):
+        """The Entity is not kept when its history record can't be saved"""
+        request = self.factory.post("/", data=self.data, format="json", **self.extra)
+
+        with patch.object(EntityHistory, "save", side_effect=DatabaseError):
+            with self.assertRaises(DatabaseError):
+                self.view(request, pk=self.entity_list.pk)
+
+        self.assertEqual(Entity.objects.count(), 0)
 
     @patch("django.utils.timezone.now")
     def test_create_entity(self, mock_now):

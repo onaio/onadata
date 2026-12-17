@@ -3,6 +3,7 @@
 Entities serializer module.
 """
 
+from django.db import transaction
 from django.http import Http404
 from django.utils.translation import gettext as _
 
@@ -280,6 +281,7 @@ class EntitySerializer(serializers.ModelSerializer):
 
         return super().validate(attrs)
 
+    @transaction.atomic()
     def create(self, validated_data):
         """Override `create`"""
         data = {key: val for key, val in validated_data.pop("data").items() if val}
