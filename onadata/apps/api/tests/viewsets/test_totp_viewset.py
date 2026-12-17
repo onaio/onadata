@@ -252,6 +252,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(
             response.data["recoveryCodes"], {"generated": False, "remaining": 0}
         )
+        self.assertEqual(response.data["managedBy"], "onadata")
 
     def test_enrollment_needs_a_code_from_the_device(self):
         """The pending device must not count as a second factor until the user
@@ -275,6 +276,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
             [(m["kind"], m["label"]) for m in methods],
             [("totp", TOTP_DEVICE_NAME)],
         )
+        self.assertEqual(self._get_status().data["managedBy"], "onadata")
 
     def test_enrolment_is_all_or_nothing(self):
         """An authenticator that confirmed while its recovery codes did not is
