@@ -151,6 +151,7 @@ class DataDictionary(XForm):  # pylint: disable=too-many-instance-attributes
         self.instances_for_export = lambda d: d.instances.all()
         self.has_external_choices = False
         self._id_string_changed = False
+        self._version_changed = False
         super().__init__(*args, **kwargs)
 
     def save(self, *args, **kwargs):
@@ -165,7 +166,9 @@ class DataDictionary(XForm):  # pylint: disable=too-many-instance-attributes
                 self.has_external_choices = True
             survey = check_version_set(survey)
             if self.pk is not None:
-                survey.version = self.get_unique_version(survey.get("version"))
+                new_version = self.get_unique_version(survey.get("version"))
+                self._version_changed = new_version != survey.get("version")
+                survey.version = new_version
             workbook_json["version"] = survey.get("version")
             if get_columns_with_hxl(survey.get("children")):
                 self.has_hxl_support = True
@@ -228,18 +231,26 @@ class DataDictionary(XForm):  # pylint: disable=too-many-instance-attributes
 
     def get_unique_version(self, version):
         """Return ``version`` unchanged if no XFormVersion exists for this xform
-        with that string; otherwise append "-N" with the smallest unused N >= 2."""
+        with that string; otherwise append "-N" with the smallest unused N >= 2.
+
+        Raises ``XLSFormError`` if the result is too long for an XFormVersion."""
         existing = set(
             XFormVersion.objects.filter(xform_id=self.pk).values_list(
                 "version", flat=True
             )
         )
-        if version not in existing:
-            return version
+        unique_version = version
         suffix = 2
-        while f"{version}-{suffix}" in existing:
+        while unique_version in existing:
+            unique_version = f"{version}-{suffix}"
             suffix += 1
-        return f"{version}-{suffix}"
+        max_length = XFormVersion._meta.get_field("version").max_length
+        if len(unique_version) > max_length:
+            raise XLSFormError(
+                _("The form version '%(version)s' is longer than %(max)s characters.")
+                % {"version": unique_version, "max": max_length}
+            )
+        return unique_version
 
 
 # pylint: disable=unused-argument

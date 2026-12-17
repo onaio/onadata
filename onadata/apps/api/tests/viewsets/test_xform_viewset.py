@@ -39,6 +39,7 @@ from flaky import flaky
 from httmock import HTTMock
 from rest_framework import status
 
+from onadata.apps.api import tools as api_tools
 from onadata.apps.api.tests.mocked_data import (
     enketo_error403_mock,
     enketo_error500_mock,
@@ -4393,8 +4394,12 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                 )
                 response = view(request, pk=self.xform.pk)
                 self.assertEqual(response.status_code, 200)
+                # the response carries the bumped version and flags the change
+                self.assertEqual(response.data["version"], f"{initial_version}-2")
+                self.assertTrue(response.data["has_version_changed"])
 
             self.xform.refresh_from_db()
+            self.assertEqual(response.data["version"], self.xform.version)
             self.assertEqual(
                 XFormVersion.objects.filter(xform=self.xform).count(),
                 initial_count + 1,
@@ -4442,6 +4447,367 @@ nhMo+jI88L3qfm4/rtWKuQ9/a268phlNj34uQeoDDHuRViQo00L5meE/pFptm
                     _xml_data_node_version(self.xform.xml, self.xform.id_string),
                     expected_version,
                 )
+
+    def test_replace_form_new_version_not_flagged(self):
+        """Replacing with a form whose version is not already used keeps the
+        submitted version and reports has_version_changed as False."""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation_version.xlsx",
+            )
+            with open(path, "rb") as xls_file:
+                request = self.factory.patch(
+                    "/", data={"xls_file": xls_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+                self.assertEqual(response.status_code, 200)
+                # version "212121211" is new, so it is used as-is, no flag
+                self.assertEqual(response.data["version"], "212121211")
+                self.assertFalse(response.data["has_version_changed"])
+
+    def test_replace_workbook_form_with_xml(self):
+        """Replacing a form published from a workbook with XML uses the XML"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["version"], "201411120717")
+            self.assertFalse(response.data["has_version_changed"])
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.version, "201411120717")
+            self.assertFalse(self.xform.xls)
+
+            # the version is now taken, so the same XML gets a new one
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["version"], "201411120717-2")
+            self.assertTrue(response.data["has_version_changed"])
+
+            # the version's saved JSON has the new version too
+            view = XFormViewSet.as_view({"get": "versions"})
+            request = self.factory.get("/", **self.extra)
+            response = view(request, pk=self.xform.pk, version_id="201411120717-2")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["version"], "201411120717-2")
+            self.xform.refresh_from_db()
+            self.assertEqual(json.loads(self.xform.json)["version"], "201411120717-2")
+
+    def test_replace_form_version_too_long(self):
+        """Replacing a form is rejected if the version it would get is too long to
+        be saved in the form's history"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            version = "1" * 100
+            with open(path, encoding="utf-8") as xml_file:
+                xml = xml_file.read().replace("201411120717", version)
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            # the longest version is accepted, but leaves no room for a suffix
+            for status_code in (200, 400):
+                xml_file = SimpleUploadedFile(
+                    "transportation.xml", xml.encode(), content_type="text/xml"
+                )
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+                self.assertEqual(response.status_code, status_code)
+                self.xform.refresh_from_db()
+                self.assertEqual(self.xform.version, version)
+                self.assertEqual(
+                    self.xform.versions.get(version=version).xml, self.xform.xml
+                )
+
+    def test_replace_managed_form_with_xml_rejected(self):
+        """Replacing a form that has managed encryption with XML is rejected, and
+        the form stays encrypted"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            org = self._create_organization(
+                username="valigetta", name="Valigetta Inc", created_by=self.user
+            )
+            KMSKey.objects.create(
+                key_id="fake-key-id",
+                description="Key-2025-04-03",
+                public_key="fake-pub-key",
+                content_type=ContentType.objects.get_for_model(org),
+                object_id=org.pk,
+                provider=KMSKey.KMSProvider.AWS,
+            )
+            self.xform.user = org.user
+            self.xform.save()
+            encrypt_xform(self.xform, encrypted_by=self.user)
+            version = self.xform.version
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            for num_of_submissions in (1, 0):
+                with self.subTest(num_of_submissions=num_of_submissions):
+                    XForm.objects.filter(pk=self.xform.pk).update(
+                        num_of_submissions=num_of_submissions
+                    )
+                    with open(path, "rb") as xml_file:
+                        request = self.factory.patch(
+                            "/", data={"xml_file": xml_file}, **self.extra
+                        )
+                        response = view(request, pk=self.xform.pk)
+
+                    xform = XForm.objects.get(pk=self.xform.pk)
+                    self.assertTrue(xform.encrypted)
+                    self.assertEqual(xform.version, version)
+                    self.assertTrue(xform.xls)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(
+                        response.data["text"],
+                        "Forms with an encryption key must be replaced with an "
+                        "XLSForm.",
+                    )
+
+    def test_replace_form_with_own_public_key_with_xml_rejected(self):
+        """Replacing a form that has a public key set by its user with XML is
+        rejected, and the form keeps the key"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            # the key was set while the form had submissions, which left the form
+            # unencrypted, and the submissions were deleted later
+            XForm.objects.filter(pk=self.xform.pk).update(public_key="own-public-key")
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(
+                response.data["text"],
+                "Forms with an encryption key must be replaced with an XLSForm.",
+            )
+            version = self.xform.version
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.public_key, "own-public-key")
+            self.assertEqual(self.xform.version, version)
+            self.assertTrue(self.xform.xls)
+
+    def test_replace_form_with_xml_without_version(self):
+        """Replacing a form with XML that has no version gives it a new one"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            with open(path, encoding="utf-8") as xml_file:
+                xml = xml_file.read().replace(' version="201411120717"', "")
+            versions = {self.xform.version}
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+
+            for _ in range(2):
+                xml_file = SimpleUploadedFile(
+                    "transportation.xml", xml.encode(), content_type="text/xml"
+                )
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+                self.assertEqual(response.status_code, 200)
+                self.xform.refresh_from_db()
+                self.assertTrue(self.xform.version)
+                self.assertNotIn(self.xform.version, versions)
+                self.assertEqual(response.data["version"], self.xform.version)
+                self.assertEqual(
+                    _xml_data_node_version(self.xform.xml, self.xform.id_string),
+                    self.xform.version,
+                )
+                self.assertEqual(
+                    self.xform.versions.get(version=self.xform.version).xml,
+                    self.xform.xml,
+                )
+                self.assertEqual(
+                    json.loads(
+                        self.xform.versions.get(version=self.xform.version).json
+                    )["version"],
+                    self.xform.version,
+                )
+                versions.add(self.xform.version)
+
+            view = XFormViewSet.as_view({"get": "versions"})
+            response = view(self.factory.get("/", **self.extra), pk=self.xform.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({item["version"] for item in response.data}, versions)
+
+    def test_replace_form_with_xml_updates_title(self):
+        """Replacing a form with XML uses the title in the XML"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation.xml",
+            )
+            with open(path, encoding="utf-8") as xml_file:
+                xml = xml_file.read().replace(
+                    "<h:title>transportation_2011_07_25</h:title>",
+                    "<h:title>Transport survey</h:title>",
+                )
+            xml_file = SimpleUploadedFile(
+                "transportation.xml", xml.encode(), content_type="text/xml"
+            )
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            request = self.factory.patch("/", data={"xml_file": xml_file}, **self.extra)
+            response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["title"], "Transport survey")
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.title, "Transport survey")
+            self.assertIn("<h:title>Transport survey</h:title>", self.xform.xml)
+
+    def test_replace_form_with_xml_of_another_form(self):
+        """Replacing a form with XML whose form id differs is rejected"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            version = self.xform.version
+
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            path = os.path.join(
+                os.path.dirname(__file__),
+                "..",
+                "fixtures",
+                "forms",
+                "contributions",
+                "contributions.xml",
+            )
+            with open(path, "rb") as xml_file:
+                request = self.factory.patch(
+                    "/", data={"xml_file": xml_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 400)
+            self.xform.refresh_from_db()
+            self.assertEqual(self.xform.id_string, "transportation_2011_07_25")
+            self.assertEqual(self.xform.version, version)
+
+    def test_replace_form_reports_latest_submission_time(self):
+        """Replacing a form reports a submission made while it was published"""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            last_submission_time = datetime(2026, 12, 11, 9, 30, tzinfo=timezone.utc)
+            publish_xlsform = api_tools.publish_xlsform
+
+            def publish_then_receive_submission(*args, **kwargs):
+                survey = publish_xlsform(*args, **kwargs)
+                XForm.objects.filter(pk=self.xform.pk).update(
+                    last_submission_time=last_submission_time
+                )
+                return survey
+
+            view = XFormViewSet.as_view({"patch": "partial_update"})
+            path = os.path.join(
+                settings.PROJECT_ROOT,
+                "apps",
+                "main",
+                "tests",
+                "fixtures",
+                "transportation",
+                "transportation_version.xlsx",
+            )
+            with (
+                open(path, "rb") as xls_file,
+                patch(
+                    "onadata.apps.api.viewsets.xform_viewset.utils.publish_xlsform",
+                    side_effect=publish_then_receive_submission,
+                ),
+            ):
+                request = self.factory.patch(
+                    "/", data={"xls_file": xls_file}, **self.extra
+                )
+                response = view(request, pk=self.xform.pk)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.data["last_submission_time"], last_submission_time.isoformat()
+            )
+            self.assertFalse(response.data["has_version_changed"])
+
+    def test_has_version_changed_absent_on_form_retrieve(self):
+        """has_version_changed is scoped to the replace response; a plain
+        form retrieve does not include it."""
+        with HTTMock(enketo_mock):
+            self._publish_xls_form_to_project()
+            view = XFormViewSet.as_view({"get": "retrieve"})
+            request = self.factory.get("/", **self.extra)
+            response = view(request, pk=self.xform.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("has_version_changed", response.data)
 
     def test_versions_endpoint(self):
         """

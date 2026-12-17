@@ -61,7 +61,11 @@ from onadata.apps.logger.models.instance import (
     clear_merged_dataset_caches_on_commit,
     get_id_string_from_xml_str,
 )
-from onadata.apps.logger.models.xform import DuplicateUUIDError, XLSFormError
+from onadata.apps.logger.models.xform import (
+    DuplicateUUIDError,
+    XLSFormError,
+    check_version_set,
+)
 from onadata.apps.logger.xform_instance_parser import (
     AttachmentNameError,
     DuplicateInstance,
@@ -1193,20 +1197,38 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
     if isinstance(xml, bytes):
         xml = xml.decode("utf-8")
     survey = create_survey_element_from_xml(xml)
-    form_json = survey.to_json()
     xml_version = _get_version_from_xform_xml(xml, survey.id_string)
     if id_string:
         dd = DataDictionary.objects.get(
             user=user, id_string=id_string, project=project, deleted_at__isnull=True
         )
-        new_version = xml_version
-        if xml_version:
-            new_version = dd.get_unique_version(xml_version)
+        if survey.id_string != dd.id_string:
+            raise XLSFormError(
+                _(
+                    "Your updated form's id_string '%(new_id)s' must match "
+                    "the existing forms' id_string '%(old_id)s'."
+                )
+                % {"new_id": survey.id_string, "old_id": dd.id_string}
+            )
+        # The XML may lack the form's key, which would turn encryption off
+        if dd.is_managed or dd.public_key:
+            raise XLSFormError(
+                _("Forms with an encryption key must be replaced with an XLSForm.")
+            )
+        # Saving would otherwise rebuild the form from its previous workbook
+        dd.xls = None
+        survey.version = xml_version
+        default_version = check_version_set(survey).version
+        new_version = dd.get_unique_version(default_version)
+        # pylint: disable-next=protected-access
+        dd._version_changed = new_version != default_version
         if new_version != xml_version:
             xml = _set_version_in_xform_xml(xml, dd.id_string, new_version)
         dd.version = new_version
+        dd.title = survey.title
         dd.xml = xml
-        dd.json = form_json
+        survey.version = new_version
+        dd.json = survey.to_json()
         dd.mark_start_time_boolean()
         set_uuid(dd)
         dd.set_uuid_in_xml()
@@ -1218,7 +1240,7 @@ def publish_xml_form(xml_file, user, project, id_string=None, created_by=None):
             created_by=created_by,
             user=user,
             xml=xml,
-            json=form_json,
+            json=survey.to_json(),
             project=project,
             version=xml_version,
         )
