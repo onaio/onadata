@@ -201,6 +201,32 @@ class TestPermissions(TestBase):
             set(OwnerRole.class_to_permissions[type(self.xform)]),
         )
 
+    def test_role_add_grants_and_removes_in_sorted_order(self):
+        """
+        Role.add grants and removes permissions in codename order, so two
+        processes write the same rows in the same order.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+
+        with patch(
+            "onadata.libs.permissions.assign_perm", wraps=assign_perm
+        ) as mock_assign:
+            OwnerRole.add(alice, self.xform)
+        granted = [call.args[0] for call in mock_assign.call_args_list]
+
+        with patch(
+            "onadata.libs.permissions.remove_perm", wraps=remove_perm
+        ) as mock_remove:
+            ReadOnlyRole.add(alice, self.xform)
+        removed = [call.args[0] for call in mock_remove.call_args_list]
+
+        self.assertEqual(
+            granted, sorted(set(OwnerRole.class_to_permissions[type(self.xform)]))
+        )
+        self.assertGreater(len(removed), 1)
+        self.assertEqual(removed, sorted(removed))
+
     # pylint: disable=C0103
     def test_reassign_role_owner_to_editor(self):
         """
