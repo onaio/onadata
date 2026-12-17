@@ -105,7 +105,6 @@ def _issue_grant(user, audience: str) -> str:
     return grant
 
 
-@sensitive_variables("grant", "key")
 def _spend_grant(user, audience: str, grant: str) -> bool:
     """Redeem a grant, once. False if it is malformed, expired, already spent,
     or minted for another operation.

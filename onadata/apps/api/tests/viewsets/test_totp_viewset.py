@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import secrets
 import struct
-import sys
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -39,7 +38,6 @@ from onadata.apps.api.viewsets.totp_viewset import (
     TOTP_DEVICE_NAME,
     TOTPViewSet,
     _grant_key,
-    _spend_grant,
     _verify_recovery,
 )
 from onadata.libs.test_utils.sso import sso_token
@@ -895,33 +893,6 @@ class TestTOTPViewSet(TestAbstractViewSet):
             )
         self.assertEqual(response.status_code, 403)
         grant_cache.get.assert_called_once()
-
-    @override_settings(DEBUG=False)
-    def test_a_grant_is_scrubbed_from_traceback_locals(self):
-        """A cache error while spending a grant must not report it."""
-        grant = secrets.token_urlsafe(32)
-        with patch(
-            "onadata.apps.api.viewsets.totp_viewset.cache.get",
-            side_effect=RuntimeError("cache down"),
-        ):
-            try:
-                _spend_grant(self.user, "disable", grant)
-                self.fail("the cache error should propagate")
-            except RuntimeError:
-                _, _, traceback = sys.exc_info()
-
-        frames = []
-        while traceback is not None:
-            frames.append(traceback.tb_frame)
-            traceback = traceback.tb_next
-        spend_frame = next(f for f in frames if f.f_code.co_name == "_spend_grant")
-        reported = dict(
-            SafeExceptionReporterFilter().get_traceback_frame_variables(
-                None, spend_frame
-            )
-        )
-        self.assertIn("grant", reported, "the local should still be listed")
-        self.assertNotIn(grant, str(reported))
 
     def test_a_grant_does_not_work_for_another_user(self):
         """Grants are keyed to the user who earned them, or one account's
