@@ -11,3 +11,7 @@ regex = ^.*[^.]$
 
 [body-max-line-length]
 line-length = 72
+
+[ignore-body-lines]
+# GitHub needs each co-author credit on a single line.
+regex = ^Co-authored-by: .+ <[^<> ]+@[^<> ]+>$

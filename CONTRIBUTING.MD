@@ -175,6 +175,8 @@ With the above points in mind feel free to comment on one of our [beginner-frien
 
 ### Git commit messages
 
+Follow Ona's commit standards when writing a message.
+
 - Keep the subject to 50 characters or fewer. Start with a capitalized
   imperative verb and omit the trailing period.
 - Add a body when the change needs context. Leave a blank line after the
@@ -182,6 +184,13 @@ With the above points in mind feel free to comment on one of our [beginner-frien
 - Wrap body lines at 72 characters using actual line breaks. Separate
   paragraphs with a blank line. Start bullets with `- ` and indent
   continuation lines beneath the text.
+- If the commit resolves an issue, include `Closes #345` in the body
+  with the relevant issue number.
+- Credit anyone who helped write the change. Leave a blank line after
+  the body, then add one `Co-authored-by:` line per contributor. Use an
+  email address linked to their GitHub account and keep each attribution
+  on one line, even if it exceeds 72 characters. See the
+  [co-author credits in this Onadata commit](https://github.com/onaio/onadata/commit/8220b60815d77a8e9ca5a7ceff95c024bd2516f9).
 
 ```text
 Handle empty submission responses
@@ -190,6 +199,10 @@ Some clients return an empty response when a submission fails.
 Decoding it hides the original error.
 
 Preserve the original error so clients can decide whether to retry.
+
+Closes #345
+
+Co-authored-by: Alex Kim <alex@example.org>
 ```
 
 If gitlint rejects a message, edit it and retry `git commit`. If the PR
@@ -199,8 +212,6 @@ Review the wording and capitalization manually.
 When squashing a PR, review the final message in GitHub before merging.
 Count the PR number toward the 50-character limit and rewrap the body.
 The PR check only sees the commits submitted for review.
-
-For more examples, see [How to Write a Git Commit Message](https://chris.beams.io/posts/git-commit/).
 
 ### Python styleguide
 
