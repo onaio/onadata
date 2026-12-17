@@ -38,7 +38,10 @@ from onadata.apps.api.viewsets.totp_viewset import (
     TOTP_DEVICE_NAME,
     TOTPViewSet,
     _grant_key,
+    _issue_grant,
+    _spend_grant,
     _verify_recovery,
+    grant_is_live,
 )
 from onadata.libs.test_utils.sso import sso_token
 from onadata.libs.utils.field_encryption import decrypt
@@ -860,6 +863,31 @@ class TestTOTPViewSet(TestAbstractViewSet):
         forged = secrets.token_urlsafe(32)
         response = self._post_with_api_key("disable", {"grant": forged})
         self.assertEqual(response.status_code, 403)
+
+    def test_the_cache_key_never_holds_the_grant(self):
+        """Cache clients and their tracing record keys in plain text."""
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache.set") as grant_set:
+            grant = _issue_grant(self.user, "recovery-generate")
+
+        key = grant_set.call_args.args[0]
+        self.assertEqual(key, _grant_key(self.user, "recovery-generate", grant))
+        self.assertNotIn(grant, key)
+        self.assertIn(hashlib.sha256(grant.encode()).hexdigest(), key)
+
+    def test_a_grant_round_trips_through_the_hashed_key(self):
+        """Issue, read and spend all reach the same entry."""
+        device = self._enroll()
+        with next_totp_window():
+            grant = self._verify(
+                {"code": current_code(device.key), "audience": "recovery-generate"}
+            ).data["grant"]
+        response = self._post_with_api_key("recovery_generate", {"grant": grant})
+        self.assertEqual(response.status_code, 201)
+
+        gate_grant = _issue_grant(self.user, "regenerate-api-key")
+        self.assertTrue(grant_is_live(self.user, "regenerate-api-key", gate_grant))
+        self.assertTrue(_spend_grant(self.user, "regenerate-api-key", gate_grant))
+        self.assertFalse(grant_is_live(self.user, "regenerate-api-key", gate_grant))
 
     def test_an_expired_grant_is_refused(self):
         """The local-memory, database and file caches drop an expired entry
