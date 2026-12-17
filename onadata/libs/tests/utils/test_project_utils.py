@@ -226,6 +226,22 @@ class TestProjectUtils(TestBase):
         self.assertEqual(len(project_reads), 1)
         self.assertTrue(DataEntryRole.user_has_role(alice, self.xform))
 
+    def test_set_project_perms_to_xform_reads_form_users_first(self):
+        """
+        set_project_perms_to_xform reads the form's users before the
+        project's users.
+        """
+        self._publish_transportation_form()
+
+        with patch(
+            "onadata.libs.utils.xform_utils.get_object_users_with_permissions",
+            wraps=get_object_users_with_permissions,
+        ) as read:
+            set_project_perms_to_xform(self.xform, self.project)
+
+        read_objects = [read_call.args[0] for read_call in read.call_args_list]
+        self.assertEqual(read_objects, [self.xform, self.project])
+
     # pylint: disable=invalid-name
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
     @patch("onadata.libs.utils.xform_utils.set_project_perms_to_xform")

@@ -74,6 +74,9 @@ def set_project_perms_to_xform(xform, project):
         xform.shared_data = project.shared
         xform.save()
 
+    # The form is read first: a user shared on the project between the two
+    # reads is then in the project read too, and is not cleared.
+    xform_users = get_object_users_with_permissions(xform, with_group_users=True)
     # Users who get a role back from the project are left for Role.add, so
     # they keep access while their role is applied again.
     project_users = get_object_users_with_permissions(project, with_group_users=True)
@@ -82,7 +85,7 @@ def set_project_perms_to_xform(xform, project):
         for perm in project_users
         if perm["user"] == xform.created_by or ROLES.get(perm["role"])
     }
-    for perm in get_object_users_with_permissions(xform, with_group_users=True):
+    for perm in xform_users:
         user = perm["user"]
         role = ROLES.get(perm["role"])
         if (
