@@ -249,7 +249,7 @@ def set_object_permissions(sender, instance=None, created=False, **kwargs):
     have access to it.
     """
     # seems the super is not called, have to get xform from here
-    xform = XForm.objects.get(pk=instance.pk)
+    xform = XForm.all_objects.get(pk=instance.pk)
 
     if created:
         # pylint: disable=import-outside-toplevel
@@ -312,7 +312,7 @@ def _create_meta_perms(sender, instance, created, **kwargs):
     ).exists()
 
     if created and not meta_perms_exists:
-        xform = XForm.objects.get(pk=instance.pk)
+        xform = XForm.all_objects.get(pk=instance.pk)
 
         # Avoid cyclic dependency
         metadata_serializer = importlib.import_module(
@@ -450,7 +450,7 @@ def create_follow_up_form(sender, instance=None, created=False, **kwargs):
 
     children = instance_json.get("children", [])
     active_entity_datasets = set()
-    xform = XForm.objects.get(pk=instance.pk)
+    xform = XForm.all_objects.get(pk=instance.pk)
     candidate_survey_types = {"select one", "select all that apply"}
 
     def link_dataset(children):
@@ -531,7 +531,7 @@ def invalidate_caches(sender, instance=None, created=False, **kwargs):
     # Avoid cyclic dependency errors
     api_tools = importlib.import_module("onadata.apps.api.tools")
 
-    xform = XForm.objects.get(pk=instance.pk)
+    xform = XForm.all_objects.get(pk=instance.pk)
 
     safe_cache_delete(f"{PROJ_FORMS_CACHE}{instance.project.pk}")
     safe_cache_delete(f"{PROJ_BASE_FORMS_CACHE}{instance.project.pk}")
@@ -572,7 +572,7 @@ def auto_encrypt_xform(sender, instance, created, **kwargs):
 
         if kms_key_qs.exists():
             # seems the super is not called, have to get xform from here
-            xform = XForm.objects.get(pk=instance.pk)
+            xform = XForm.all_objects.get(pk=instance.pk)
             transaction.on_commit(
                 lambda: kms_tools.encrypt_xform(
                     xform, encrypted_by=instance.created_by, override_encryption=True

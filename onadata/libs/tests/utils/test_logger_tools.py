@@ -39,6 +39,7 @@ from onadata.libs.test_utils.pyxform_test_case import PyxformTestCase
 from onadata.libs.utils.common_tags import MEDIA_ALL_RECEIVED, MEDIA_COUNT, TOTAL_MEDIA
 from onadata.libs.utils.logger_tools import (
     InstanceEditConflictError,
+    InstanceEditDeletedError,
     create_instance,
     delete_xform_submissions,
     generate_content_disposition_header,
@@ -731,6 +732,85 @@ class CreateInstanceTestCase(PyxformTestCase, TestBase):
         )
         self.assertEqual(instance.media_all_received, False)
 
+    def _create_deleted_instance(self, xform, instance_uuid):
+        xml = f"""
+        <data id="{xform.id_string}">
+            <meta>
+                <instanceID>uuid:{instance_uuid}</instanceID>
+            </meta>
+            <name>Test Name</name>
+        </data>
+        """.strip()
+        request = HttpRequest()
+        request.user = self.user
+        instance = create_instance(
+            self.user.username,
+            BytesIO(xml.encode("utf-8")),
+            [],
+            request=request,
+        )
+        instance.set_deleted(timezone.now(), self.user)
+
+        return instance, xml
+
+    def test_resubmit_deleted_submission(self):
+        """Re-sending a deleted submission is a duplicate"""
+        md = """
+        | survey |      |      |       |
+        |        | type | name | label |
+        |        | text | name | Name  |
+        """
+        xform = self._publish_markdown(md, self.user)
+        instance, xml = self._create_deleted_instance(
+            xform, "d37ba258-ca63-4773-9535-37c1e7198516"
+        )
+        request = HttpRequest()
+        request.user = self.user
+
+        result = create_instance(
+            self.user.username,
+            BytesIO(xml.encode("utf-8")),
+            [],
+            request=request,
+        )
+
+        self.assertIsInstance(result, DuplicateInstance)
+        instance.refresh_from_db()
+        self.assertIsNotNone(instance.deleted_at)
+        self.assertEqual(Instance.all_objects.filter(xform=xform).count(), 1)
+
+    def test_edit_deleted_submission(self):
+        """An edit of a deleted submission is rejected"""
+        md = """
+        | survey |      |      |       |
+        |        | type | name | label |
+        |        | text | name | Name  |
+        """
+        xform = self._publish_markdown(md, self.user)
+        old_uuid = "d37ba258-ca63-4773-9535-37c1e7198516"
+        self._create_deleted_instance(xform, old_uuid)
+        edit_xml = f"""
+        <data id="{xform.id_string}">
+            <meta>
+                <instanceID>uuid:f793c627-ce05-4225-8426-b59b86416754</instanceID>
+                <deprecatedID>uuid:{old_uuid}</deprecatedID>
+            </meta>
+            <name>Test Name 2</name>
+        </data>
+        """.strip()
+        request = HttpRequest()
+        request.user = self.user
+
+        with self.assertRaises(InstanceEditDeletedError):
+            create_instance(
+                self.user.username,
+                BytesIO(edit_xml.encode("utf-8")),
+                [],
+                request=request,
+            )
+
+        self.assertEqual(Instance.all_objects.filter(xform=xform).count(), 1)
+
     @override_settings(INSTANCE_EDIT_CONFLICT_RESOLUTION="reject")
     def test_edit_conflict_resolution_reject(self):
         """A conflict edit is rejected when the resolution strategy is set to reject"""
@@ -1243,13 +1323,15 @@ class DeleteXFormSubmissionsTestCase(TestBase):
         self._make_submissions()
         # Ordered so the two reads of instances[0] in a test agree. Not list():
         # it must stay unevaluated until the tests below read it, after mutating.
-        self.instances = self.xform.instances.order_by("pk")
+        self.instances = self.xform.instances(manager="all_objects").order_by("pk")
 
     def test_soft_delete_all(self):
         """All submissions are soft deleted"""
         delete_xform_submissions(self.xform, self.user)
 
-        self.assertEqual(Instance.objects.filter(deleted_at__isnull=False).count(), 4)
+        self.assertEqual(
+            Instance.all_objects.filter(deleted_at__isnull=False).count(), 4
+        )
         self.xform.refresh_from_db()
         self.assertEqual(self.xform.num_of_submissions, 0)
 
@@ -1268,7 +1350,9 @@ class DeleteXFormSubmissionsTestCase(TestBase):
             self.xform, self.user, instance_ids=[self.instances[0].pk]
         )
 
-        self.assertEqual(Instance.objects.filter(deleted_at__isnull=False).count(), 1)
+        self.assertEqual(
+            Instance.all_objects.filter(deleted_at__isnull=False).count(), 1
+        )
         self.xform.refresh_from_db()
         self.assertEqual(self.xform.num_of_submissions, 3)
 

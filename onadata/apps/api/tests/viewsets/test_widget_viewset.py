@@ -273,8 +273,7 @@ class TestWidgetViewSet(TestAbstractViewSet):
         self.xform.soft_delete()
         request = self.factory.get("/", data={"xform": self.xform.pk}, **self.extra)
         response = view(request)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.data), 0)
+        self.assertEqual(response.status_code, 404)
 
     def test_widget_permission_create(self):
         alice_data = {"username": "alice", "email": "alice@localhost.com"}

@@ -45,7 +45,7 @@ from six import iteritems
 from taggit.managers import TaggableManager
 
 from onadata.apps.logger.xform_instance_parser import XLSFormError, clean_and_parse_xml
-from onadata.libs.models.base_model import BaseModel
+from onadata.libs.models.base_model import BaseModel, SoftDeleteManager
 from onadata.libs.utils.cache_tools import (
     DATAVIEW_COUNT,
     DATAVIEW_LAST_SUBMISSION_TIME,
@@ -1153,6 +1153,8 @@ class XForm(XFormMixin, BaseModel):
     is_instance_json_regenerated = models.BooleanField(default=False)
     is_managed = models.BooleanField(default=False)
     tags = TaggableManager()
+    objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     class Meta:
         app_label = "logger"
@@ -1482,13 +1484,18 @@ class XForm(XFormMixin, BaseModel):
             ]
         )
         # Restore associated filtered datasets
-        for dataview in self.dataview_set.all():
+        for dataview in self.dataview_set(manager="all_objects").all():
             dataview.restore()
         # Restore associated Merged-Datasets
-        for merged_dataset in self.mergedxform_ptr.filter(deleted_at__isnull=False):
+        for merged_dataset in self.mergedxform_ptr(manager="all_objects").filter(
+            deleted_at__isnull=False
+        ):
             merged_dataset.restore()
         # Restore associated Form Media Files
-        for metadata in self.metadata_set.filter(deleted_at__isnull=False):
+        # pylint: disable=not-callable
+        for metadata in self.metadata_set(manager="all_objects").filter(
+            deleted_at__isnull=False
+        ):
             metadata.restore()
 
         self._refresh_merged_datasets()
@@ -1499,9 +1506,12 @@ class XForm(XFormMixin, BaseModel):
         source of."""
         # Without the lock, concurrent changes to two source forms each sum without
         # the other's change. The order stops two refreshes deadlocking each other.
-        merged_datasets = self.mergedxform_ptr.select_for_update(
-            of=("xform_ptr",)
-        ).order_by("pk")
+        # Merged datasets deleted with this form still need their counts updated
+        merged_datasets = (
+            self.mergedxform_ptr(manager="all_objects")
+            .select_for_update(of=("xform_ptr",))
+            .order_by("pk")
+        )
         for merged_dataset in merged_datasets:
             merged_dataset.submission_count(force_update=True)
             # A read before the commit would refill these caches from the old
@@ -1582,7 +1592,11 @@ class XForm(XFormMixin, BaseModel):
         last_submission_time = None
         try:
             # we also consider deleted instances in this case
-            last_submission_time = self.instances.latest("date_modified").date_modified
+            last_submission_time = (
+                self.instances(manager="all_objects")
+                .latest("date_modified")
+                .date_modified
+            )
         except ObjectDoesNotExist:
             pass
 

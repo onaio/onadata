@@ -30,7 +30,7 @@ class Command(BaseCommand):
 
         try:
             # Retrieve the soft-deleted form
-            xform = XForm.objects.get(pk=form_id)
+            xform = XForm.all_objects.get(pk=form_id)
 
             if xform.deleted_at is None:
                 raise CommandError(f"Form with ID {form_id} is not soft-deleted")

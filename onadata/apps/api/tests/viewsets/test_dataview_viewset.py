@@ -807,7 +807,7 @@ class TestDataViewViewSet(TestAbstractViewSet):
         self.assertEqual(response.status_code, 204)
 
         # check that it is soft deleted
-        data_view = DataView.objects.get(pk=dataview_id)
+        data_view = DataView.all_objects.get(pk=dataview_id)
         self.assertIsNotNone(data_view.deleted_at)
         self.assertIn("-deleted-at-", data_view.name)
         self.assertEqual(data_view.deleted_by.username, "bob")

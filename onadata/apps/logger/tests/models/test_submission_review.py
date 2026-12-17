@@ -196,7 +196,7 @@ class TestSubmissionReview(TestBase):
             instance=instance, status=SubmissionReview.APPROVED
         )
 
-        self.assertIsNotNone(Instance.objects.get(pk=instance.pk).deleted_at)
+        self.assertIsNotNone(Instance.all_objects.get(pk=instance.pk).deleted_at)
         self.entity.refresh_from_db()
         self.assertEqual(self.entity.json["circumference_cm"], 300)
         self.assertEqual(self.entity.history.count(), 0)

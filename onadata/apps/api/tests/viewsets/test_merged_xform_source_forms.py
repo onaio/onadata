@@ -107,7 +107,7 @@ class MergedXFormSourceFormsTestCase(TestBase):
         self.merged_xform.refresh_from_db()
         self.xform.refresh_from_db()
         self.assertIsNone(self.merged_xform.deleted_at)
-        self.assertEqual(self.merged_xform.xforms.count(), 2)
+        self.assertEqual(self.merged_xform.xforms(manager="all_objects").count(), 2)
         self.assertFalse(self.merged_xform.xforms.filter(deleted_at=None).exists())
 
     def _get_data(self, viewset, **params):

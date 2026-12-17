@@ -130,7 +130,7 @@ class TestRecoverDeletedAttachments(TestBase):
 
     def _copy_attachment(self, attachment, deleted_at=None):
         """Creates another copy of an attachment with the same name."""
-        copy = Attachment.objects.get(pk=attachment.pk)
+        copy = Attachment.all_objects.get(pk=attachment.pk)
         copy.pk = None
         copy.deleted_at = deleted_at
         copy.save()

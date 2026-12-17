@@ -1017,7 +1017,7 @@ class TestMessagingAuthorization(TestBase):
         for target in (self.xform, self.targets[1], self.targets[3]):
             assign_perm(f"logger.view_{target._meta.model_name}", self.other, target)
             self._assert_read_status(target, self.other, 200)
-            queryset = type(target).objects.filter(pk=target.pk)
+            queryset = type(target).all_objects.filter(pk=target.pk)
             queryset.update(deleted_at=timezone.now())
             self._assert_read_status(target, self.other, 404)
             send_message(
@@ -1038,11 +1038,11 @@ class TestMessagingAuthorization(TestBase):
             action.send(self.user, verb=SUBMISSION_CREATED, target=target)
             self._assert_read_status(target, self.other, 200, populated=True)
             project = target.project
-            type(project).objects.filter(pk=project.pk).update(
+            type(project).all_objects.filter(pk=project.pk).update(
                 deleted_at=timezone.now()
             )
             self._assert_read_status(target, self.other, 404, populated=True)
-            type(project).objects.filter(pk=project.pk).update(deleted_at=None)
+            type(project).all_objects.filter(pk=project.pk).update(deleted_at=None)
 
     def test_inactive_organization_hides_feeds_and_resources(self):
         """Organization deactivation blocks reads despite retained roles."""

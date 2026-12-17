@@ -1351,7 +1351,7 @@ class TestMergedXFormViewSet(TestAbstractViewSet):
         merged_xform.restore()
         merged_xform.refresh_from_db()
         self.assertIsNone(merged_xform.deleted_at)
-        self.assertEqual(merged_xform.xforms.count(), 2)
+        self.assertEqual(merged_xform.xforms(manager="all_objects").count(), 2)
 
         self._assert_retrieved_and_listed(merged_xform, 0, None, [])
 

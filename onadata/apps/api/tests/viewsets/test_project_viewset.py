@@ -3225,7 +3225,7 @@ class TestProjectViewSet(TestAbstractViewSet):
         response = view(request, pk=project_id)
         self.assertEqual(response.status_code, 204)
 
-        self.project = Project.objects.get(pk=project_id)
+        self.project = Project.all_objects.get(pk=project_id)
 
         self.assertIsNotNone(self.project.deleted_at)
         self.assertTrue("deleted-at" in self.project.name)

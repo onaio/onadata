@@ -17,7 +17,7 @@ from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from onadata.apps.logger.models.project import Project
 from onadata.apps.logger.models.xform import clear_project_cache
-from onadata.libs.models import BaseModel
+from onadata.libs.models import BaseModel, SoftDeleteManager
 from onadata.libs.utils.model_tools import queryset_iterator
 
 User = get_user_model()
@@ -43,6 +43,9 @@ class EntityList(BaseModel):
     exports = GenericRelation("viewer.GenericExport")
     deleted_at = models.DateTimeField(null=True, blank=True)
     deleted_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+
+    objects = SoftDeleteManager()
+    all_objects = models.Manager()
 
     def __str__(self):
         name = self.name
@@ -115,7 +118,7 @@ class EntityList(BaseModel):
             self.save()
             clear_project_cache(self.project.pk)
             # Restore follow up forms link
-            metadata_qs = meta_data.MetaData.objects.filter(
+            metadata_qs = meta_data.MetaData.all_objects.filter(
                 data_type="media",
                 data_value=f"entity_list {self.pk} {self.name}",
             )

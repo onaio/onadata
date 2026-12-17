@@ -240,7 +240,8 @@ class EntitySerializer(serializers.ModelSerializer):
 
     def validate_uuid(self, value):
         """Validate `uuid` field"""
-        entity_qs = Entity.objects.filter(
+        # A soft deleted Entity still holds its uuid
+        entity_qs = Entity.all_objects.filter(
             entity_list=self.context["entity_list"], uuid=value
         )
 

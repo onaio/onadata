@@ -25,7 +25,21 @@ class FilterByUserMixin:  # pylint: disable=too-few-public-methods
         return queryset.filter(**{self.user_lookup_field: request.user})
 
 
-class XFormAdmin(FilterByUserMixin, VersionAdmin, admin.ModelAdmin):
+class AllObjectsMixin:  # pylint: disable=too-few-public-methods
+    """Include soft deleted rows, e.g. so they can be restored."""
+
+    def get_queryset(self, request):
+        """Returns the unfiltered queryset in the admin ordering."""
+        queryset = self.model.all_objects.get_queryset()
+        ordering = self.get_ordering(request)
+
+        if ordering:
+            queryset = queryset.order_by(*ordering)
+
+        return queryset
+
+
+class XFormAdmin(FilterByUserMixin, AllObjectsMixin, VersionAdmin, admin.ModelAdmin):
     """Customise the XForm admin view."""
 
     exclude = ("user",)

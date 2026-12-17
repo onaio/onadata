@@ -1134,7 +1134,7 @@ class DecryptInstanceTestCase(TestBase):
         )
 
         # Decrypted media files are saved
-        att_qs = Attachment.objects.filter(instance=self.instance).order_by("pk")
+        att_qs = Attachment.all_objects.filter(instance=self.instance).order_by("pk")
 
         self.assertEqual(att_qs.count(), 5)
         self.assertEqual(att_qs[3].name, "sunset.png")
@@ -1217,7 +1217,7 @@ class DecryptInstanceTestCase(TestBase):
             ),
             ["forest.mp4", "sunset.png"],
         )
-        self.assertEqual(self.instance.attachments.count(), 5)
+        self.assertEqual(self.instance.attachments(manager="all_objects").count(), 5)
         self.assertEqual(self.instance.submission_history.count(), 1)
         mock_adjust_decrypted_submission_count.assert_called_once_with(
             self.xform.pk, delta=1

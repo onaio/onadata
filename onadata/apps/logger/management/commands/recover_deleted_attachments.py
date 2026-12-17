@@ -6,6 +6,7 @@ but are still required/present within the submission XML
 
 Sample usage: python manage.py recover_deleted_attachments --form 1 [--name audit.csv]
 """
+
 from django.core.management.base import BaseCommand
 
 from onadata.apps.logger.models import Instance, XForm
@@ -34,9 +35,8 @@ def recover_deleted_attachments(form_id: str, stdout=None, name=None):
             missing_names &= {name}
         if missing_names:
             attachments_to_recover = (
-                instance.attachments.filter(
-                    deleted_at__isnull=False, name__in=missing_names
-                )
+                instance.attachments(manager="all_objects")
+                .filter(deleted_at__isnull=False, name__in=missing_names)
                 .order_by("name", "-date_created", "-pk")
                 .distinct("name")
             )

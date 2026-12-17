@@ -827,9 +827,10 @@ class TestBriefcaseViewSet(TestAbstractViewSet):
         op_sql_query = (
             'SELECT "logger_instance"."id" AS "pk", '
             '"logger_instance"."uuid" AS "uuid" FROM "logger_instance"'
-            f' WHERE "logger_instance"."id" IN ({optimized_instances[0].get("pk")},'
+            ' WHERE ("logger_instance"."deleted_at" IS NULL AND'
+            f' "logger_instance"."id" IN ({optimized_instances[0].get("pk")},'
             f" {optimized_instances[1].get('pk')}, {optimized_instances[2].get('pk')},"
-            f" {optimized_instances[3].get('pk')})"
+            f" {optimized_instances[3].get('pk')}))"
         )
         self.assertEqual(str(optimized_instances.query), op_sql_query)
 
