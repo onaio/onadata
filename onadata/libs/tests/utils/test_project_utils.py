@@ -91,23 +91,8 @@ class TestProjectUtils(TestBase):
         ReadOnlyRole.add(alice, self.xform)
         self.assertNotEqual(alice, self.project.user)
         self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
-        trace = []
 
-        def assign_and_check(*args, **kwargs):
-            result = assign_perm(*args, **kwargs)
-            trace.append(alice.has_perm(CAN_VIEW_XFORM, self.xform))
-            return result
-
-        def remove_and_check(*args, **kwargs):
-            result = remove_perm(*args, **kwargs)
-            trace.append(alice.has_perm(CAN_VIEW_XFORM, self.xform))
-            return result
-
-        with (
-            patch("onadata.libs.permissions.assign_perm", side_effect=assign_and_check),
-            patch("onadata.libs.permissions.remove_perm", side_effect=remove_and_check),
-        ):
-            set_project_perms_to_xform(self.xform, self.project)
+        trace = self._trace_view_access(alice)
 
         self.assertTrue(trace)
         self.assertNotIn(False, trace)
