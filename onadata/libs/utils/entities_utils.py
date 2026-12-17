@@ -44,9 +44,11 @@ from onadata.libs.utils.model_tools import (
 
 logger = logging.getLogger(__name__)
 
-# Above this many Entities, a submission locks whole Entity Lists instead, so
-# that it can't fill the database's shared lock table
-MAX_ENTITY_LOCKS = 100
+# Above this many Entities to create or update, a submission locks whole Entity
+# Lists instead. This keeps each submission's share of the shared lock table
+# well under max_locks_per_transaction (64 by default), which its own table and
+# index locks also use
+MAX_ENTITY_LOCKS = 16
 
 
 def get_entity_json_from_instance(
@@ -266,10 +268,10 @@ def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     Unlike a row lock, this also covers Entities that don't exist yet, so two
     submissions creating the same Entity wait for each other.
 
-    A submission naming more than MAX_ENTITY_LOCKS Entities takes an exclusive
-    lock on each of their Entity Lists instead. Smaller submissions take a
-    shared lock on each of their lists, so large and small submissions still
-    wait for each other. It locks lists before Entities, each in a fixed order,
+    A submission that creates or updates more than MAX_ENTITY_LOCKS Entities
+    takes an exclusive lock on each of their Entity Lists instead. Smaller
+    submissions take a shared lock on each of their lists, so large and small
+    submissions still wait for each other. It locks lists before Entities, each in a fixed order,
     so submissions never deadlock on these locks.
 
     It then locks the rows of the Entities that exist, so a concurrent API

@@ -30,6 +30,7 @@ from onadata.libs.exceptions import CSVImportError
 from onadata.libs.serializers.entity_serializer import EntitySerializer
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
+    MAX_ENTITY_LOCKS,
     adjust_elist_num_entities,
     commit_cached_elist_num_entities,
     create_or_update_entity_from_instance,
@@ -1316,6 +1317,35 @@ class CreateUpdateEntityTestCase(TestBase):
 
         self.assertEqual(self._count_advisory_locks_after_processing(instance), 1)
         self.assertEqual(Entity.objects.count(), 150)
+
+    def test_entity_lock_limit_boundary(self):
+        """At the limit each Entity is locked, one more locks the Entity List"""
+        for count, expected_locks in (
+            (MAX_ENTITY_LOCKS, MAX_ENTITY_LOCKS + 1),
+            (MAX_ENTITY_LOCKS + 1, 1),
+        ):
+            with self.subTest(count=count):
+                instance = self._create_registration_instance(
+                    [str(uuid.uuid4()) for _ in range(count)]
+                )
+
+                self.assertEqual(
+                    self._count_advisory_locks_after_processing(instance),
+                    expected_locks,
+                )
+
+    def test_concurrent_creates_with_differently_spelled_id(self):
+        """Submissions creating the same Entity, its id spelled differently, both store"""
+        other_instance = self._create_registration_instance(
+            ["DBEE4C32-A922-451C-9DF7-42F40BF78F48"]
+        )
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(self.instance),
+            lambda: create_or_update_entity_from_instance(other_instance),
+        )
+
+        self.assertEqual(Entity.objects.count(), 1)
 
     def test_concurrent_creates_from_small_and_large_submissions(self):
         """A small and a large submission creating the same Entity are both stored"""
