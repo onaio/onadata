@@ -74,8 +74,9 @@ def set_project_perms_to_xform(xform, project):
         xform.shared_data = project.shared
         xform.save()
 
-    # The form is read first: a user shared on the project between the two
-    # reads is then in the project read too, and is not cleared.
+    # Read the form before the project. A user shared on the project after the
+    # form read is not in the list to clear; one shared before it is in the
+    # project read as well, so they keep their role.
     xform_users = get_object_users_with_permissions(xform, with_group_users=True)
     # Users who get a role back from the project are left for Role.add, so
     # they keep access while their role is applied again.
