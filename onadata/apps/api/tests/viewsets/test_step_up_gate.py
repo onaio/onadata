@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core import mail
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError, transaction
 from django.test import Client, SimpleTestCase, override_settings
 from django.urls import URLResolver, get_resolver, reverse
 
@@ -406,38 +407,53 @@ class TestStepUpGate(TestAbstractViewSet):
 
     def test_a_lost_event_does_not_change_the_answer(self):
         """An event is a record: a failed write is logged, and the gate still
-        challenges, passes or spends as it would."""
+        challenges, passes or spends as it would. Each test runs inside a
+        transaction, so a database error here is one inside an atomic block."""
+
+        def database_error(**_kwargs):
+            transaction.set_rollback(True)
+            raise DatabaseError("insert failed")
+
+        failures = {
+            "broker down": RuntimeError("broker down"),
+            "database error": database_error,
+        }
         for row, name, _cls in self.routes:
             success = ROUTE_CALLS[name].success
-            cases = {
-                "no grant": (True, None, 401),
-                "no authenticator": (False, None, success),
-                "live grant": (True, _issue_grant(self.user, row.audience), success),
-            }
-            for label, (enrolled, grant, expected) in cases.items():
-                EncryptedTOTPDevice.objects.filter(user=self.user).delete()
-                if enrolled:
-                    EncryptedTOTPDevice.objects.create(
-                        user=self.user, name=TOTP_DEVICE_NAME, confirmed=True
-                    )
-                before = self._state(name)
-                with (
-                    self.subTest(route=name, case=label),
-                    patch(
-                        "onadata.apps.api.step_up.send_message",
-                        side_effect=RuntimeError("broker down"),
+            for failure, side_effect in failures.items():
+                cases = {
+                    "no grant": (True, None, 401),
+                    "no authenticator": (False, None, success),
+                    "live grant": (
+                        True,
+                        _issue_grant(self.user, row.audience),
+                        success,
                     ),
-                    self.assertLogs("onadata.apps.api.step_up", "ERROR") as logs,
-                ):
-                    response = self._call(name, grant=grant, client=self.client)
-                    if expected == 401:
-                        self.assert_challenged(response, row)
-                        self.assertEqual(self._state(name), before)
-                    else:
-                        self.assertEqual(response.status_code, expected)
-                        self.assertNotEqual(self._state(name), before)
-                    if grant:
-                        self.assertNotIn(grant, "".join(logs.output))
+                }
+                for label, (enrolled, grant, expected) in cases.items():
+                    EncryptedTOTPDevice.objects.filter(user=self.user).delete()
+                    if enrolled:
+                        EncryptedTOTPDevice.objects.create(
+                            user=self.user, name=TOTP_DEVICE_NAME, confirmed=True
+                        )
+                    before = self._state(name)
+                    with (
+                        self.subTest(route=name, failure=failure, case=label),
+                        patch(
+                            "onadata.apps.api.step_up.send_message",
+                            side_effect=side_effect,
+                        ),
+                        self.assertLogs("onadata.apps.api.step_up", "ERROR") as logs,
+                    ):
+                        response = self._call(name, grant=grant, client=self.client)
+                        if expected == 401:
+                            self.assert_challenged(response, row)
+                            self.assertEqual(self._state(name), before)
+                        else:
+                            self.assertEqual(response.status_code, expected)
+                            self.assertNotEqual(self._state(name), before)
+                        if grant:
+                            self.assertNotIn(grant, "".join(logs.output))
 
     def test_spending_outside_a_gated_action_is_an_error(self):
         """An action that reaches a gated action's body under another name

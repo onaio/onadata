@@ -13,6 +13,7 @@ import logging
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
 from django.utils.translation import gettext as _
 
 from rest_framework import status
@@ -154,18 +155,19 @@ class StepUpMixin:
         answer.
         """
         try:
-            send_message(
-                instance_id=request.user.pk,
-                target_id=request.user.pk,
-                target_type=USER,
-                user=request.user,
-                message_verb=verb,
-                message_description={
-                    "audience": self.step_up_route.audience,
-                    "route": getattr(request.resolver_match, "url_name", None)
-                    or self.action,
-                    "method": request.method,
-                },
-            )
+            with transaction.atomic():
+                send_message(
+                    instance_id=request.user.pk,
+                    target_id=request.user.pk,
+                    target_type=USER,
+                    user=request.user,
+                    message_verb=verb,
+                    message_description={
+                        "audience": self.step_up_route.audience,
+                        "route": getattr(request.resolver_match, "url_name", None)
+                        or self.action,
+                        "method": request.method,
+                    },
+                )
         except Exception:  # pylint: disable=broad-exception-caught
             logger.exception("Failed to record %s for user %s", verb, request.user.pk)
