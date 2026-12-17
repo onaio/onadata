@@ -29,12 +29,7 @@ from rest_framework.viewsets import ViewSet
 from onadata.apps.api.models.encrypted_totp_device import EncryptedTOTPDevice
 from onadata.apps.api.models.temp_token import TempToken
 from onadata.apps.api.step_up import StepUpMixin
-from onadata.apps.api.step_up_routes import (
-    ALL,
-    STEP_UP_ROUTES,
-    WRITES,
-    StepUpRoute,
-)
+from onadata.apps.api.step_up_routes import STEP_UP_ROUTES, StepUpRoute
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.api.tests.viewsets.test_totp_viewset import (
     current_code,
@@ -88,8 +83,8 @@ def gated_routes():
             (row, name, cls)
             for name, cls, actions in _viewset_routes(get_resolver().url_patterns)
             for row in STEP_UP_ROUTES
-            for method, action in actions.items()
-            if row.matches(cls, action, method.upper())
+            for action in actions.values()
+            if row.matches(cls, action)
         },
         key=lambda found: found[1],
     )
@@ -123,36 +118,12 @@ class TestStepUpRoutes(SimpleTestCase):
             with self.subTest(row=row):
                 self.assertNotIn(row.audience, LIFECYCLE_AUDIENCES)
 
-    def test_a_row_takes_all_or_writes_only(self):
-        """A method list would miss HEAD on a GET action, or PATCH on v2."""
-        with self.assertRaises(ValueError):
-            StepUpRoute(CONNECT_VIEWSET, "expire", "x", methods="GET")
-
-    def test_methods_select_the_requests_a_row_gates(self):
-        """ALL takes every method; WRITES takes every method but the safe ones."""
-        cases = [
-            (ALL, "HEAD", True),
-            (ALL, "GET", True),
-            (WRITES, "GET", False),
-            (WRITES, "HEAD", False),
-            (WRITES, "OPTIONS", False),
-            (WRITES, "POST", True),
-            (WRITES, "PUT", True),
-            (WRITES, "PATCH", True),
-            (WRITES, "DELETE", True),
-        ]
-        for methods, method, gated in cases:
-            row = StepUpRoute(CONNECT_VIEWSET, "expire", "x", methods=methods)
-            with self.subTest(methods=methods, method=method):
-                self.assertEqual(row.matches(ConnectViewSet, "expire", method), gated)
-                self.assertFalse(row.matches(ConnectViewSet, "list", method))
-
     def test_a_row_gates_every_subclass_of_its_viewset(self):
         """A viewset that extends a gated one serves the gated action too."""
         row = StepUpRoute(CONNECT_VIEWSET, "expire", "x")
         subclass = type("SubConnectViewSet", (ConnectViewSet,), {})
-        self.assertTrue(row.matches(subclass, "expire", "GET"))
-        self.assertFalse(row.matches(ViewSet, "expire", "GET"))
+        self.assertTrue(row.matches(subclass, "expire"))
+        self.assertFalse(row.matches(ViewSet, "expire"))
 
 
 TEST_ENCRYPTION_KEY = Fernet.generate_key().decode()

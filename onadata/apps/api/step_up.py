@@ -95,7 +95,7 @@ class StepUpMixin:
     def initial(self, request, *args, **kwargs):
         """Refuse a gated request that carries no live grant."""
         super().initial(request, *args, **kwargs)
-        self.step_up_route = route_for(type(self), self.action, request.method)
+        self.step_up_route = route_for(type(self), self.action)
         self._step_up_grant = self._live_grant(request)
 
     def _live_grant(self, request):
