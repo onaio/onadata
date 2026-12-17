@@ -10,6 +10,7 @@ demand, so it takes the login session alone.
 
 import base64
 import io
+import re
 import secrets
 from contextlib import suppress
 
@@ -62,6 +63,8 @@ TOTP_DEVICE_NAME = "default"
 RECOVERY_DEVICE_NAME = "backup"
 
 STEP_UP_GRANT_TTL = 5 * 60
+#: The shape of ``secrets.token_urlsafe(32)``: 43 URL-safe characters.
+_GRANT_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 #: The step-up operations this viewset owns. The single source of truth for
 #: the audience strings the endpoints pass, and always recognised by
@@ -93,8 +96,9 @@ def _issue_grant(user, audience: str) -> str:
     verifies first and acts second has nothing to resend.
 
     Grants live in the cache, as do the lockout and repeated-failure counters,
-    so the deployment must run a cache shared across workers (Redis/memcached);
-    a per-process cache would fragment all three and weaken them.
+    so the deployment must run a cache shared across workers (Redis/memcached)
+    that reads from the node it writes to, with no replica reads; a
+    per-process cache would fragment all three and weaken them.
     """
     grant = secrets.token_urlsafe(32)
     cache.set(_grant_key(user, audience, grant), True, STEP_UP_GRANT_TTL)
@@ -102,14 +106,19 @@ def _issue_grant(user, audience: str) -> str:
 
 
 def _spend_grant(user, audience: str, grant: str) -> bool:
-    """Redeem a grant, once. False if minted for a different operation.
+    """Redeem a grant, once. False if it is malformed, expired, already spent,
+    or minted for another user or operation.
 
-    The delete is the check: ``cache.delete`` reports whether it removed
-    anything, so two requests racing on one grant cannot both be told yes.
+    A value without that shape never reaches the cache, where some backends
+    raise on the key. The read refuses an expired grant on the backends that
+    drop expired entries only on read. The delete then decides a race:
+    ``cache.delete`` reports whether it removed anything, so two requests
+    racing on one grant cannot both be told yes.
     """
-    if not grant:
+    if not _GRANT_SHAPE.fullmatch(grant):
         return False
-    return bool(cache.delete(_grant_key(user, audience, grant)))
+    key = _grant_key(user, audience, grant)
+    return cache.get(key) is not None and bool(cache.delete(key))
 
 
 def _known_audiences() -> frozenset[str]:
