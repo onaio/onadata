@@ -8,11 +8,14 @@ from collections import defaultdict
 from typing import Any
 
 from django.apps import apps
+from django.contrib.auth.models import Group
+from django.db import transaction
 from django.db.models import Q
 from django.db.models.base import ModelBase
 from django.http import Http404
 
 import six
+from guardian import shortcuts as guardian_shortcuts
 from guardian.core import ObjectPermissionChecker
 from guardian.shortcuts import assign_perm, get_perms, get_users_with_perms, remove_perm
 from rest_framework.exceptions import PermissionDenied
@@ -95,6 +98,13 @@ UserProfile = apps.get_model("main", "UserProfile")
 EntityList = apps.get_model("logger", "EntityList")
 
 
+def _get_direct_perms(user_or_group, obj):
+    """Return the permissions given to the user or group itself, not through a group."""
+    if isinstance(user_or_group, Group):
+        return set(guardian_shortcuts.get_group_perms(user_or_group, obj))
+    return set(guardian_shortcuts.get_user_perms(user_or_group, obj))
+
+
 class Role:
     """
     Base Role class.
@@ -118,11 +128,19 @@ class Role:
     @classmethod
     def add(cls, user, obj):
         """
-        Add obj permissions to the a user.
+        Set the user's or group's own permissions on obj to this role's.
+
+        Permissions that the role keeps are never removed, so the user does
+        not lose access while the role is applied again. Permissions that
+        come from a group are left alone.
         """
-        cls._remove_obj_permissions(user, obj)
-        for codename in cls.class_to_permissions.get(obj.__class__, []):
-            assign_perm(codename, user, obj)
+        role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
+        with transaction.atomic():
+            current_perms = _get_direct_perms(user, obj)
+            for codename in role_perms - current_perms:
+                assign_perm(codename, user, obj)
+            for codename in current_perms - role_perms:
+                remove_perm(codename, user, obj)
 
     @classmethod
     def has_role(cls, permissions, obj):
