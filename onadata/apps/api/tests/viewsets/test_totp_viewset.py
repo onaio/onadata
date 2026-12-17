@@ -717,6 +717,19 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(mistyped.status_code, 400)
         self.assertEqual(still_good.status_code, 200)
 
+    @override_settings(TWO_FACTOR_STEP_UP_AUDIENCES=frozenset())
+    def test_verify_knows_every_gated_route_audience(self):
+        """A gated route's audience needs no setting: without it, verify
+        answers 400 and the route can never be passed."""
+        device = self._enroll()
+        with next_totp_window():
+            response = self._verify(
+                {"code": current_code(device.key), "audience": "regenerate-api-key"}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("grant", response.data)
+
     def test_the_audience_refusal_does_not_echo_the_audience_back(self):
         """The message is static: this is unbounded caller input."""
         device = self._enroll()

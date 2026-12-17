@@ -23,6 +23,7 @@ from django.core.exceptions import SuspiciousOperation
 from django.utils.log import AdminEmailHandler
 
 from celery.signals import after_setup_logger
+from corsheaders.defaults import default_headers
 
 # setting default encoding to utf-8
 if sys.version[0] == "2":
@@ -159,6 +160,11 @@ TWO_FACTOR_SMS_GATEWAY = None
 TWO_FACTOR_STEP_UP_AUDIENCES = frozenset(
     {"enroll-start", "disable", "recovery-generate", "recovery-view"}
 )
+
+# The step-up audiences whose routes demand a grant, from
+# onadata.apps.api.step_up_routes. Empty: no route is gated. A list, not a
+# switch, so a route added later stays open until a deployment lists it.
+TWO_FACTOR_STEP_UP_ENFORCED = frozenset()
 
 # Demand the account password before a first authenticator enrolment, where
 # there is no factor yet for ``_require_code`` to challenge.
@@ -433,6 +439,7 @@ CORS_ORIGIN_ALLOW_ALL = False
 CORS_ALLOW_CREDENTIALS = True
 CORS_ORIGIN_WHITELIST = ("http://dev.ona.io",)
 CORS_URLS_ALLOW_ALL_REGEX = (r"^/api/v1/osm/.*$",)
+CORS_ALLOW_HEADERS = (*default_headers, "x-step-up-grant")
 
 USE_THOUSAND_SEPARATOR = True
 

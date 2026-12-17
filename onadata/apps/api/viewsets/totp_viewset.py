@@ -41,6 +41,7 @@ from onadata.apps.api.models.encrypted_recovery_device import (
     generate_recovery_code,
 )
 from onadata.apps.api.models.encrypted_totp_device import EncryptedTOTPDevice
+from onadata.apps.api.step_up_routes import ROUTE_AUDIENCES
 from onadata.libs.authentication import (
     SSOHeaderAuthentication,
     add_login_attempt,
@@ -115,10 +116,16 @@ def _spend_grant(user, audience: str, grant: str) -> bool:
     ``cache.delete`` reports whether it removed anything, so two requests
     racing on one grant cannot both be told yes.
     """
-    if not _GRANT_SHAPE.fullmatch(grant):
-        return False
-    key = _grant_key(user, audience, grant)
-    return cache.get(key) is not None and bool(cache.delete(key))
+    return grant_is_live(user, audience, grant) and bool(
+        cache.delete(_grant_key(user, audience, grant))
+    )
+
+
+def grant_is_live(user, audience: str, grant: str) -> bool:
+    """Whether ``_spend_grant`` would redeem this grant now. Spends nothing."""
+    return bool(_GRANT_SHAPE.fullmatch(grant)) and (
+        cache.get(_grant_key(user, audience, grant)) is not None
+    )
 
 
 def _known_audiences() -> frozenset[str]:
@@ -127,8 +134,10 @@ def _known_audiences() -> frozenset[str]:
     Read per call rather than at import so a deployment's override -- and a
     test's -- takes effect.
     """
-    return LIFECYCLE_AUDIENCES | frozenset(
-        getattr(settings, "TWO_FACTOR_STEP_UP_AUDIENCES", ())
+    return (
+        LIFECYCLE_AUDIENCES
+        | ROUTE_AUDIENCES
+        | frozenset(getattr(settings, "TWO_FACTOR_STEP_UP_AUDIENCES", ()))
     )
 
 
