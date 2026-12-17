@@ -96,18 +96,22 @@ def _issue_grant(user, audience: str) -> str:
     verifies first and acts second has nothing to resend.
 
     Grants live in the cache, as do the lockout and repeated-failure counters,
-    so the deployment must run a cache shared across workers (Redis/memcached);
-    a per-process cache would fragment all three and weaken them.
+    so the deployment must run a cache shared across workers (Redis/memcached)
+    that reads from the node it writes to, with no replica reads; a
+    per-process cache would fragment all three and weaken them.
     """
     grant = secrets.token_urlsafe(32)
     cache.set(_grant_key(user, audience, grant), True, STEP_UP_GRANT_TTL)
     return grant
 
 
+@sensitive_variables("grant", "key")
 def _spend_grant(user, audience: str, grant: str) -> bool:
-    """Redeem a grant, once. False if minted for a different operation.
+    """Redeem a grant, once. False if it is malformed, expired, already spent,
+    or minted for another operation.
 
-    Any other shape never reaches the cache, where some backends raise on
+    A value that is not what ``secrets.token_urlsafe(32)`` returns never
+    reaches the cache, where some backends raise on
     the key. The read refuses an expired grant on the backends that drop
     expired entries only on read. The delete then decides a race:
     ``cache.delete`` reports whether it removed anything, so two requests

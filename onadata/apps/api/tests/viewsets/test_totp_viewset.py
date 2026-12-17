@@ -4,7 +4,9 @@ Tests for the two-factor management endpoints.
 
 import hashlib
 import hmac
+import secrets
 import struct
+import sys
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -37,6 +39,7 @@ from onadata.apps.api.viewsets.totp_viewset import (
     TOTP_DEVICE_NAME,
     TOTPViewSet,
     _grant_key,
+    _spend_grant,
     _verify_recovery,
 )
 from onadata.libs.test_utils.sso import sso_token
@@ -826,7 +829,8 @@ class TestTOTPViewSet(TestAbstractViewSet):
 
     def test_a_forged_grant_is_refused(self):
         self._enroll()
-        response = self._post_with_api_key("disable", {"grant": "not-a-real-grant"})
+        forged = secrets.token_urlsafe(32)
+        response = self._post_with_api_key("disable", {"grant": forged})
         self.assertEqual(response.status_code, 403)
 
     def test_an_expired_grant_is_refused(self):
@@ -841,15 +845,16 @@ class TestTOTPViewSet(TestAbstractViewSet):
         with self.settings(CACHES=local_memory):
             device = self._enroll()
             with next_totp_window():
-                # The window shifts the clock, so expiry runs from this time.
-                issued_at = time.time()
                 grant = self._verify(
                     {"code": current_code(device.key), "audience": "recovery-generate"}
                 ).data["grant"]
+                # Read after the grant is set, so a slow verify cannot leave
+                # it unexpired at the spend time. The window shifts the clock.
+                issued_by = time.time()
             key = _grant_key(self.user, "recovery-generate", grant)
             self.assertTrue(cache.get(key))
 
-            expired = issued_at + STEP_UP_GRANT_TTL + 1
+            expired = issued_by + STEP_UP_GRANT_TTL + 1
             with patch("time.time", return_value=expired):
                 response = self._post_with_api_key(
                     "recovery_generate", {"grant": grant}
@@ -862,7 +867,15 @@ class TestTOTPViewSet(TestAbstractViewSet):
         """Some cache backends, memcached among them, raise on a key with a
         space or over 250 characters."""
         self._enroll()
-        for grant in ("has a space", "x" * 300, "a" * 42, "a" * 42 + "+"):
+        malformed = (
+            "has a space",
+            "x" * 300,
+            "a" * 42,
+            "a" * 44,
+            "a" * 42 + "+",
+            "a" * 42 + "\u00e9",
+        )
+        for grant in malformed:
             with self.subTest(grant=grant), patch(
                 "onadata.apps.api.viewsets.totp_viewset.cache"
             ) as grant_cache:
@@ -872,6 +885,43 @@ class TestTOTPViewSet(TestAbstractViewSet):
                 grant_cache.get.assert_not_called()
                 grant_cache.delete.assert_not_called()
         self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())
+
+        # A well-shaped grant must reach the patched cache, or the checks
+        # above pass without the shape check.
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache:
+            grant_cache.get.return_value = None
+            response = self._post_with_api_key(
+                "disable", {"grant": secrets.token_urlsafe(32)}
+            )
+        self.assertEqual(response.status_code, 403)
+        grant_cache.get.assert_called_once()
+
+    @override_settings(DEBUG=False)
+    def test_a_grant_is_scrubbed_from_traceback_locals(self):
+        """A cache error while spending a grant must not report it."""
+        grant = secrets.token_urlsafe(32)
+        with patch(
+            "onadata.apps.api.viewsets.totp_viewset.cache.get",
+            side_effect=RuntimeError("cache down"),
+        ):
+            try:
+                _spend_grant(self.user, "disable", grant)
+                self.fail("the cache error should propagate")
+            except RuntimeError:
+                _, _, traceback = sys.exc_info()
+
+        frames = []
+        while traceback is not None:
+            frames.append(traceback.tb_frame)
+            traceback = traceback.tb_next
+        spend_frame = next(f for f in frames if f.f_code.co_name == "_spend_grant")
+        reported = dict(
+            SafeExceptionReporterFilter().get_traceback_frame_variables(
+                None, spend_frame
+            )
+        )
+        self.assertIn("grant", reported, "the local should still be listed")
+        self.assertNotIn(grant, str(reported))
 
     def test_a_grant_does_not_work_for_another_user(self):
         """Grants are keyed to the user who earned them, or one account's
