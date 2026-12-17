@@ -947,6 +947,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
                 )
 
                 self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.data["reason"], "code_required")
                 grant_cache.get.assert_not_called()
                 grant_cache.delete.assert_not_called()
         self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())
