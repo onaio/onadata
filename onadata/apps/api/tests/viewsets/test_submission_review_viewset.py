@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
+from django.db.models.signals import post_save
 from django.test.utils import CaptureQueriesContext
 
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -34,7 +35,7 @@ from onadata.apps.messaging.constants import SUBMISSION_REVIEWED, XFORM
 from onadata.libs.permissions import EditorRole, ManagerRole, OwnerRole, ReadOnlyRole
 from onadata.libs.utils.common_tags import REVIEW_COMMENT, REVIEW_STATUS
 from onadata.libs.utils.common_tools import get_uuid
-from onadata.libs.utils.entities_utils import _advisory_lock_key
+from onadata.libs.utils.entities_utils import _advisory_lock_key, _bulk_registrations
 
 
 class TestSubmissionReviewViewSet(TestBase):
@@ -530,7 +531,7 @@ class TestEntityApproval(TestBase):
         self.xform = self._publish_entity_update_form(self.user, self.project)
         MetaData.submission_review(self.xform, "true")
 
-    def _submit(self, entity_id):
+    def _submit(self, entity_id, *, dataset="trees", update="1"):
         """Submit an update and verify that the tree remains unchanged."""
         trees = list(Entity.objects.filter(entity_list=self.entity_list))
         instance_uuid = get_uuid(hex_only=False)
@@ -539,7 +540,7 @@ class TestEntityApproval(TestBase):
             '<data id="trees_update" version="2024050801">'
             f"<tree>{self.entity.uuid}</tree><circumference>400</circumference>"
             f"<meta><instanceID>uuid:{instance_uuid}</instanceID>"
-            f'<entity dataset="trees" {attribute} update="1"/></meta></data>'
+            f'<entity dataset="{dataset}" {attribute} update="{update}"/></meta></data>'
         )
         request = self.factory.post(
             f"/enketo/{self.xform.pk}/submission",
@@ -600,7 +601,14 @@ class TestEntityApproval(TestBase):
         valid = self._submit(self.entity.uuid)
         invalid = self._submit("12345")
         request = self.factory.post("/", [valid, invalid], format="json")
-        self._assert_failed_approval(request)
+        with self.assertLogs(
+            "onadata.libs.utils.entities_utils", level="WARNING"
+        ) as logs:
+            self._assert_failed_approval(request)
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [f"Invalid entity ID for submission {invalid['instance']}"],
+        )
 
         # Retry the same first item to prove it really updates this entity.
         request = self.factory.post("/", [valid], format="json")
@@ -611,23 +619,103 @@ class TestEntityApproval(TestBase):
         self.assertEqual(self.entity.history.get().instance_id, valid["instance"])
         self.send_message.assert_called_once()
 
+    def test_inactive_entity_node(self):
+        """A disabled update neither validates its ID nor locks its list."""
+        skipped = self._submit("N/A", update="false")
+        empty = self._submit(None)
+        valid = self._submit(self.entity.uuid)
+        with CaptureQueriesContext(connection) as queries:
+            response = self._review(
+                self.factory.post("/", [skipped, empty], format="json")
+            )
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(any("pg_advisory_xact_lock" in q["sql"] for q in queries))
+
+        skipped = self._submit("N/A", update="false")
+        response = self._review(self.factory.post("/", [valid, skipped], format="json"))
+        self.assertEqual(response.status_code, 201)
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 400)
+        self.assertEqual(self.entity.history.get().instance_id, valid["instance"])
+
+    def _check_late_target(self, *, rename):
+        """Change the registration after the first update, then retry both."""
+        other = EntityList.objects.create(
+            project=self.project, name="old" if rename else "shrubs"
+        )
+        if rename:
+            RegistrationForm.objects.create(xform=self.xform, entity_list=other)
+        shrub = Entity.objects.create(entity_list=other, json=self.entity.json)
+        first = self._submit(self.entity.uuid)
+        second = self._submit(shrub.uuid, dataset="shrubs")
+        data = [first, second]
+
+        def publish(instance=None, **kwargs):
+            if instance is not None and instance.instance_id != first["instance"]:
+                return
+            if rename:
+                EntityList.objects.filter(pk=other.pk).update(name="shrubs")
+            else:
+                RegistrationForm.objects.create(xform=self.xform, entity_list=other)
+
+        before = self._state()
+        post_save.connect(publish, sender=EntityHistory)
+        try:
+            response = self._review(self.factory.post("/", data, format="json"))
+        finally:
+            post_save.disconnect(publish, sender=EntityHistory)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("retry", response.data["detail"])
+        self.assertEqual(self._state(), before)
+        self.send_message.assert_not_called()
+        self.assertIsNone(_bulk_registrations.get())
+
+        # The simulated publish was in the rolled-back transaction too.
+        publish()
+        response = self._review(self.factory.post("/", data, format="json"))
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(_bulk_registrations.get())
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 400)
+        self.assertEqual(self.entity.history.get().instance_id, first["instance"])
+        self.assertEqual(shrub.history.get().instance_id, second["instance"])
+        self.send_message.assert_called_once()
+
+    def test_registration_added_during_batch(self):
+        """A newly registered target requires a fresh batch lock plan."""
+        self._check_late_target(rename=False)
+
+    def test_list_renamed_during_batch(self):
+        """A newly matching list requires a fresh batch lock plan."""
+        self._check_late_target(rename=True)
+
     def test_inactive_registration_with_same_dataset_name(self):
-        """An inactive registration in another project cannot hide an active one."""
-        project = Project.objects.create(
-            name="Other", organization=self.user, created_by=self.user
-        )
-        other = EntityList.objects.create(project=project, name="trees")
-        RegistrationForm.objects.create(
-            xform=self.xform, entity_list=other, is_active=False
-        )
+        """Inactive registrations in other projects are ignored and unlocked."""
+        RegistrationForm.objects.filter(xform=self.xform).delete()
+        for name in ("Before", None, "After"):
+            entity_list = self.entity_list
+            if name:
+                project = Project.objects.create(
+                    name=name, organization=self.user, created_by=self.user
+                )
+                entity_list = EntityList.objects.create(project=project, name="trees")
+            RegistrationForm.objects.create(
+                xform=self.xform, entity_list=entity_list, is_active=name is None
+            )
         valid = self._submit(self.entity.uuid)
         invalid = self._submit("12345")
         request = self.factory.post("/", [valid, invalid], format="json")
         self._assert_failed_approval(request)
 
         skipped = self._submit(None)
-        response = self._review(self.factory.post("/", [valid, skipped], format="json"))
+        with CaptureQueriesContext(connection) as queries:
+            response = self._review(
+                self.factory.post("/", [valid, skipped], format="json")
+            )
         self.assertEqual(response.status_code, 201)
+        locks = [q for q in queries if "pg_advisory_xact_lock(" in q["sql"]]
+        self.assertEqual(len(locks), 1)
         self.entity.refresh_from_db()
         self.assertEqual(self.entity.json["circumference_cm"], 400)
         self.assertEqual(self.entity.history.get().instance_id, valid["instance"])

@@ -15,7 +15,6 @@ from rest_framework.viewsets import ModelViewSet
 from onadata.apps.api.permissions import SubmissionReviewPermissions
 from onadata.apps.api.tools import get_baseviewset_class
 from onadata.apps.logger.models import Instance, SubmissionReview
-from onadata.apps.logger.xform_instance_parser import InstanceFormatError
 from onadata.apps.messaging.constants import XFORM, SUBMISSION_REVIEWED
 from onadata.apps.messaging.serializers import send_message
 from onadata.libs.filters import SubmissionReviewFilter
@@ -26,7 +25,10 @@ from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
 from onadata.libs.serializers.submission_review_serializer import \
     SubmissionReviewSerializer
-from onadata.libs.utils.entities_utils import lock_bulk_approval_entities
+from onadata.libs.utils.entities_utils import (
+    InvalidEntityID,
+    lock_bulk_approval_entities,
+)
 
 BaseViewset = get_baseviewset_class()
 
@@ -60,8 +62,8 @@ class SubmissionReviewViewSet(AuthenticateHeaderMixin, CacheControlMixin,
         """Translate submission format errors into API validation errors."""
         try:
             serializer.save()
-        except InstanceFormatError as exc:
-            raise ValidationError(str(exc)) from exc
+        except InvalidEntityID as exc:
+            raise ValidationError(InvalidEntityID.default_message) from exc
 
     @transaction.atomic
     def perform_create(self, serializer):

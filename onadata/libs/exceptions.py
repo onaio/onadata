@@ -38,6 +38,13 @@ class ServiceUnavailable(APIException):
     default_detail = "Service temporarily unavailable, try again later."
 
 
+class ApprovalTargetChanged(APIException):
+    """A newly matching registration requires a fresh set of locks."""
+
+    status_code = 409
+    default_detail = _("Entity registrations changed. Please retry the whole batch.")
+
+
 class InavlidDateFormat(ParseError):
     """Raise when request query has invalid date."""
 

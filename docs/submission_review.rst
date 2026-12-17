@@ -193,6 +193,25 @@ Response
         }
     ]
 
+Bulk approval errors
+^^^^^^^^^^^^^^^^^^^^
+
+A bulk POST saves all reviews or none. If an approval requests an entity
+create or update with a malformed nonempty ID, the API returns HTTP 400::
+
+    ["Entity ID must be a valid UUID."]
+
+The original submissions remain available for correction. Correct the
+submission and resubmit the entire batch, including earlier items.
+
+If an approval encounters a newly matching entity registration after the
+batch has locked its targets, the API returns HTTP 409::
+
+    {"detail": "Entity registrations changed. Please retry the whole batch."}
+
+Retry the entire batch so the server can lock the current targets.
+Neither error sends a successful review notification.
+
 Filtering by Instance
 ---------------------
 
