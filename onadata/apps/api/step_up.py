@@ -151,8 +151,8 @@ class StepUpMixin:
         """Record a step-up outcome on the user's feed.
 
         The description holds the audience, the route name and the method
-        only. It never holds the grant, a code or a token. A failed write is logged and does not change the
-        answer.
+        only. It never holds the grant, a code or a token. A failed write is
+        logged and does not change the answer.
         """
         try:
             with transaction.atomic():
