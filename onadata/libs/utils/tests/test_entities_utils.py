@@ -1071,14 +1071,38 @@ class CreateUpdateEntityTestCase(TestBase):
         first_thread = threading.Thread(target=run_first)
         second_thread = threading.Thread(target=run_second)
         first_thread.start()
-        applied.wait(timeout=10)
+        self.assertTrue(applied.wait(timeout=10))
         second_thread.start()
-        # Let the second reach the point where it waits for the first
-        time.sleep(0.5)
-        release.set()
-        first_thread.join(timeout=10)
-        second_thread.join(timeout=10)
+        try:
+            self._wait_until_another_backend_waits()
+        finally:
+            release.set()
+            first_thread.join(timeout=10)
+            second_thread.join(timeout=10)
+
+        self.assertFalse(first_thread.is_alive())
+        self.assertFalse(second_thread.is_alive())
         self.assertEqual(errors, [])
+
+    def _wait_until_another_backend_waits(self, timeout=10):
+        """Wait until another connection to the test database waits for a lock"""
+        deadline = time.monotonic() + timeout
+
+        with connection.cursor() as cursor:
+            while time.monotonic() < deadline:
+                cursor.execute(
+                    "SELECT count(*) FROM pg_locks l"
+                    " JOIN pg_stat_activity a ON a.pid = l.pid"
+                    " WHERE NOT l.granted AND l.pid <> pg_backend_pid()"
+                    " AND a.datname = current_database()"
+                )
+
+                if cursor.fetchone()[0]:
+                    return
+
+                time.sleep(0.01)
+
+        self.fail("No other connection waited for a lock")
 
     def test_concurrent_creates_of_same_entity(self):
         """Two submissions creating the same Entity at once are both stored"""
