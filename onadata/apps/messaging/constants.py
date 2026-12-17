@@ -70,8 +70,4 @@ VERB_TOPIC_DICT = {
     ENTITY_LIST_IMPORTED: "entitylist/imported",
     ENTITY_LIST_DELETED: "entitylist/deleted",
     PROFILE_UPDATED: "profile/updated",
-    STEP_UP_REQUIRED: "stepup/required",
-    STEP_UP_REFUSED: "stepup/refused",
-    STEP_UP_SPENT: "stepup/spent",
-    STEP_UP_SKIPPED: "stepup/skipped",
 }
