@@ -181,6 +181,30 @@ class TestProjectUtils(TestBase):
             set(ReadOnlyRole.class_to_permissions[type(self.xform)]),
         )
 
+    def test_set_project_perms_to_xform_clears_users_without_a_project_role(self):
+        """
+        A user with a form role who gets no role from the project loses it,
+        whether or not they created the form.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        carol = self._create_user("carol", "carol", create_profile=True)
+        self.xform.created_by = alice
+        self.xform.save()
+        ManagerRole.add(alice, self.xform)
+        ReadOnlyRole.add(carol, self.xform)
+        assign_perm(CAN_VIEW_PROJECT, carol, self.project)
+        self.assertIsNone(get_role(get_perms(carol, self.project), self.project))
+        self.assertEqual(get_perms(alice, self.project), [])
+        self.assertNotIn(alice, (self.project.user, self.project.created_by))
+        self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+        self.assertTrue(carol.has_perm(CAN_VIEW_XFORM, self.xform))
+
+        set_project_perms_to_xform(self.xform, self.project)
+
+        self.assertEqual(list(get_user_perms(alice, self.xform)), [])
+        self.assertEqual(list(get_user_perms(carol, self.xform)), [])
+
     def test_set_project_perms_to_xform_reads_project_users_once(self):
         """
         set_project_perms_to_xform reads the project's users once, in either
