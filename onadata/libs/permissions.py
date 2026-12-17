@@ -5,16 +5,21 @@ Permissions module.
 
 import json
 from collections import defaultdict
+from contextlib import nullcontext
 from typing import Any
 
 from django.apps import apps
+from django.contrib.auth.models import Group
+from django.db import transaction
 from django.db.models import Q
 from django.db.models.base import ModelBase
 from django.http import Http404
 
 import six
+from guardian import shortcuts as guardian_shortcuts
 from guardian.core import ObjectPermissionChecker
 from guardian.shortcuts import assign_perm, get_perms, get_users_with_perms, remove_perm
+from multidb.pinning import this_thread_is_pinned, use_master
 from rest_framework.exceptions import PermissionDenied
 
 from onadata.apps.logger.models.project import (
@@ -95,6 +100,19 @@ UserProfile = apps.get_model("main", "UserProfile")
 EntityList = apps.get_model("logger", "EntityList")
 
 
+def _read_from_primary():
+    # Nested use_master blocks overwrite the saved pin state and leave the
+    # thread pinned after the outer block exits.
+    return nullcontext() if this_thread_is_pinned() else use_master
+
+
+def _get_direct_perms(user_or_group, obj):
+    """Return the permissions given to the user or group itself, not through a group."""
+    if isinstance(user_or_group, Group):
+        return set(guardian_shortcuts.get_group_perms(user_or_group, obj))
+    return set(guardian_shortcuts.get_user_perms(user_or_group, obj))
+
+
 class Role:
     """
     Base Role class.
@@ -118,11 +136,22 @@ class Role:
     @classmethod
     def add(cls, user, obj):
         """
-        Add obj permissions to the a user.
+        Set the user's or group's own permissions on obj to this role's.
+
+        Permissions that the role keeps are never removed, so the user does
+        not lose access while the role is applied again. Permissions that
+        come from a group are left alone. Current permissions are read from
+        the primary database, since a replica can lag behind a recent change.
+        Guardian reports no permissions for inactive users, so their extra
+        permissions are not removed.
         """
-        cls._remove_obj_permissions(user, obj)
-        for codename in cls.class_to_permissions.get(obj.__class__, []):
-            assign_perm(codename, user, obj)
+        role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
+        with _read_from_primary(), transaction.atomic():
+            current_perms = _get_direct_perms(user, obj)
+            for codename in sorted(role_perms - current_perms):
+                assign_perm(codename, user, obj)
+            for codename in sorted(current_perms - role_perms):
+                remove_perm(codename, user, obj)
 
     @classmethod
     def has_role(cls, permissions, obj):
@@ -836,12 +865,16 @@ def filter_queryset_xform_meta_perms_sql(xform, user, query):
     raise NoRecordsPermission()
 
 
-def set_project_perms_to_object(obj: Any, project: Project) -> None:
+def set_project_perms_to_object(
+    obj: Any, project: Project, project_users: list[dict] | None = None
+) -> None:
     """Apply project permissions to an object
 
     Args:
         obj: Object to set permissions for
         project: Project under which the object belongs to
+        project_users: The project's get_object_users_with_permissions result,
+            with group users; read from the project when None
     """
     owners = project.organization.team_set.filter(
         name=f"{project.organization.username}#{OWNER_TEAM_NAME}",
@@ -851,7 +884,12 @@ def set_project_perms_to_object(obj: Any, project: Project) -> None:
     if owners:
         OwnerRole.add(owners[0], obj)
 
-    for perm in get_object_users_with_permissions(project, with_group_users=True):
+    if project_users is None:
+        project_users = get_object_users_with_permissions(
+            project, with_group_users=True
+        )
+
+    for perm in project_users:
         user = perm["user"]
         role_name = perm["role"]
         role = ROLES.get(role_name)

@@ -6,14 +6,27 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Group
 
-from guardian.shortcuts import get_users_with_perms
+from guardian.shortcuts import (
+    assign_perm,
+    get_group_perms,
+    get_user_perms,
+    get_users_with_perms,
+    remove_perm,
+)
+from multidb.pinning import this_thread_is_pinned, unpin_this_thread, use_master
 
 from onadata.apps.api import tools
 from onadata.apps.api.models.team import Team
+from onadata.apps.logger.models.xform import (
+    XFormGroupObjectPermission,
+    XFormUserObjectPermission,
+)
 from onadata.apps.main.models.user_profile import UserProfile
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.permissions import (
     CAN_ADD_XFORM_TO_PROFILE,
+    CAN_CHANGE_XFORM,
+    CAN_VIEW_XFORM,
     DataEntryMinorRole,
     EditorRole,
     ManagerRole,
@@ -25,6 +38,7 @@ from onadata.libs.permissions import (
     get_object_users_with_permissions,
     is_organization_admin,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 
 
 def perms_for(user, obj):
@@ -86,6 +100,234 @@ class TestPermissions(TestBase):
         self.assertTrue(ReadOnlyRole.user_has_role(alice, self.xform))
         self.assertFalse(ManagerRole.has_role(perms_for(alice, self.xform), self.xform))
         self.assertTrue(ReadOnlyRole.has_role(perms_for(alice, self.xform), self.xform))
+
+    def _role_add_access_trace(self, role, user_or_group, has_access):
+        """
+        Apply role to self.xform and return has_access() after each grant or
+        removal that Role.add makes.
+        """
+        trace = []
+
+        def assign_and_check(*args, **kwargs):
+            result = assign_perm(*args, **kwargs)
+            trace.append(has_access())
+            return result
+
+        def remove_and_check(*args, **kwargs):
+            result = remove_perm(*args, **kwargs)
+            trace.append(has_access())
+            return result
+
+        with (
+            patch("onadata.libs.permissions.assign_perm", side_effect=assign_and_check),
+            patch("onadata.libs.permissions.remove_perm", side_effect=remove_and_check),
+        ):
+            role.add(user_or_group, self.xform)
+
+        return trace
+
+    def _user_perm_row_ids(self, user):
+        return set(
+            XFormUserObjectPermission.objects.filter(
+                user=user, content_object=self.xform
+            ).values_list("pk", flat=True)
+        )
+
+    def _group_perm_row_ids(self, group):
+        return set(
+            XFormGroupObjectPermission.objects.filter(
+                group=group, content_object=self.xform
+            ).values_list("pk", flat=True)
+        )
+
+    def test_role_add_again_never_removes_access(self):
+        """
+        Giving a user the same role again writes nothing, so the user keeps
+        view and change access throughout.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+        row_ids = self._user_perm_row_ids(alice)
+        self.assertTrue(row_ids)
+
+        trace = self._role_add_access_trace(
+            OwnerRole,
+            alice,
+            lambda: alice.has_perms([CAN_VIEW_XFORM, CAN_CHANGE_XFORM], self.xform),
+        )
+
+        self.assertEqual(trace, [])
+        self.assertEqual(self._user_perm_row_ids(alice), row_ids)
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+
+    def test_role_add_change_keeps_shared_access(self):
+        """
+        Moving a user from one role to another keeps view access at every
+        step, and leaves exactly the new role.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+
+        trace = self._role_add_access_trace(
+            ReadOnlyRole, alice, lambda: alice.has_perm(CAN_VIEW_XFORM, self.xform)
+        )
+
+        self.assertTrue(trace)
+        self.assertNotIn(False, trace)
+        self.assertEqual(
+            set(get_user_perms(alice, self.xform)),
+            set(ReadOnlyRole.class_to_permissions[type(self.xform)]),
+        )
+
+    def test_role_add_again_to_group_never_removes_access(self):
+        """
+        Giving a group the same role again writes nothing, so the group keeps
+        view and change access throughout.
+        """
+        self._publish_transportation_form()
+        group = Group.objects.create(name="role-add-group")
+        OwnerRole.add(group, self.xform)
+        self.assertIn(CAN_CHANGE_XFORM, get_group_perms(group, self.xform))
+        row_ids = self._group_perm_row_ids(group)
+        self.assertTrue(row_ids)
+
+        trace = self._role_add_access_trace(
+            OwnerRole,
+            group,
+            lambda: {CAN_VIEW_XFORM, CAN_CHANGE_XFORM}.issubset(
+                set(get_group_perms(group, self.xform))
+            ),
+        )
+
+        self.assertEqual(trace, [])
+        self.assertEqual(self._group_perm_row_ids(group), row_ids)
+        self.assertTrue(
+            set(OwnerRole.class_to_permissions[type(self.xform)]).issubset(
+                set(get_group_perms(group, self.xform))
+            )
+        )
+
+    def test_role_add_gives_own_perms_despite_group_perms(self):
+        """
+        A user whose group already has some of the role's permissions still
+        gets all of the role's permissions as their own.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        group = Group.objects.create(name="role-add-readonly-group")
+        alice.groups.add(group)
+        ReadOnlyRole.add(group, self.xform)
+        self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+
+        OwnerRole.add(alice, self.xform)
+
+        self.assertEqual(
+            set(get_user_perms(alice, self.xform)),
+            set(OwnerRole.class_to_permissions[type(self.xform)]),
+        )
+
+    def test_role_add_grants_and_removes_in_sorted_order(self):
+        """
+        Role.add grants and removes permissions in codename order, so two
+        processes write the same rows in the same order.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+
+        with patch(
+            "onadata.libs.permissions.assign_perm", wraps=assign_perm
+        ) as mock_assign:
+            OwnerRole.add(alice, self.xform)
+        granted = [call.args[0] for call in mock_assign.call_args_list]
+
+        with patch(
+            "onadata.libs.permissions.remove_perm", wraps=remove_perm
+        ) as mock_remove:
+            ReadOnlyRole.add(alice, self.xform)
+        removed = [call.args[0] for call in mock_remove.call_args_list]
+
+        self.assertEqual(
+            granted, sorted(set(OwnerRole.class_to_permissions[type(self.xform)]))
+        )
+        self.assertGreater(len(removed), 1)
+        self.assertEqual(removed, sorted(removed))
+
+    def test_role_add_failed_write_keeps_previous_perms(self):
+        """
+        A write that fails partway through Role.add leaves the user's
+        permissions as they were. TestBase is a TransactionTestCase, so the
+        first removal would stay committed without the transaction.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+        owner_perms = set(get_user_perms(alice, self.xform))
+        self.assertEqual(
+            owner_perms, set(OwnerRole.class_to_permissions[type(self.xform)])
+        )
+        calls = []
+
+        def remove_once_then_fail(*args):
+            calls.append(args)
+            if len(calls) > 1:
+                raise RuntimeError("write failed")
+            return remove_perm(*args)
+
+        with patch(
+            "onadata.libs.permissions.remove_perm", side_effect=remove_once_then_fail
+        ):
+            with self.assertRaises(RuntimeError):
+                ReadOnlyRole.add(alice, self.xform)
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(set(get_user_perms(alice, self.xform)), owner_perms)
+
+    def test_role_add_reads_perms_from_primary(self):
+        """
+        Role.add gives back a permission that was removed on the primary but
+        that a lagging replica still shows.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        OwnerRole.add(alice, self.xform)
+
+        with lagging_replica():
+            remove_perm(CAN_CHANGE_XFORM, alice, self.xform)
+            self.assertIn(CAN_CHANGE_XFORM, get_user_perms(alice, self.xform))
+            OwnerRole.add(alice, self.xform)
+
+        with use_master:
+            self.assertIn(CAN_CHANGE_XFORM, get_user_perms(alice, self.xform))
+
+    def test_role_add_inside_use_master_leaves_thread_unpinned(self):
+        """Role.add inside a use_master block does not keep the thread pinned."""
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        unpin_this_thread()
+        self.addCleanup(unpin_this_thread)
+
+        with use_master:
+            self.assertTrue(this_thread_is_pinned())
+            OwnerRole.add(alice, self.xform)
+            self.assertTrue(this_thread_is_pinned())
+
+        self.assertFalse(this_thread_is_pinned())
+
+    def test_role_add_outside_use_master_leaves_thread_unpinned(self):
+        """Role.add on an unpinned thread leaves the thread unpinned."""
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice")
+        unpin_this_thread()
+        self.addCleanup(unpin_this_thread)
+        self.assertFalse(this_thread_is_pinned())
+
+        OwnerRole.add(alice, self.xform)
+
+        self.assertFalse(this_thread_is_pinned())
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
 
     # pylint: disable=C0103
     def test_reassign_role_owner_to_editor(self):
