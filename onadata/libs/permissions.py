@@ -135,6 +135,8 @@ class Role:
         not lose access while the role is applied again. Permissions that
         come from a group are left alone. Current permissions are read from
         the primary database, since a replica can lag behind a recent change.
+        Guardian reports no permissions for inactive users, so their extra
+        permissions are not removed.
         """
         role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
         with use_master, transaction.atomic():

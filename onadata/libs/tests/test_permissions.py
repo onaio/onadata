@@ -124,8 +124,8 @@ class TestPermissions(TestBase):
 
     def test_role_add_again_never_removes_access(self):
         """
-        A user given the same role again keeps view and change access at every
-        step of Role.add.
+        Giving a user the same role again writes nothing, so the user keeps
+        view and change access throughout.
         """
         self._publish_transportation_form()
         alice = self._create_user("alice", "alice")
@@ -143,8 +143,8 @@ class TestPermissions(TestBase):
 
     def test_role_add_change_keeps_shared_access(self):
         """
-        Moving a user from one role to another keeps the permissions both roles
-        give at every step, and leaves exactly the new role.
+        Moving a user from one role to another keeps view access at every
+        step, and leaves exactly the new role.
         """
         self._publish_transportation_form()
         alice = self._create_user("alice", "alice")
@@ -161,8 +161,8 @@ class TestPermissions(TestBase):
 
     def test_role_add_again_to_group_never_removes_access(self):
         """
-        A group given the same role again keeps view and change access at every
-        step of Role.add.
+        Giving a group the same role again writes nothing, so the group keeps
+        view and change access throughout.
         """
         self._publish_transportation_form()
         group = Group.objects.create(name="role-add-group")
