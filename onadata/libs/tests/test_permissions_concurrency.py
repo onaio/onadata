@@ -5,12 +5,12 @@ TestBase is a TransactionTestCase: each thread has its own connection, and
 the fixture must be committed for the other connections to see it.
 
 The first change stops right after it reads the user's current permissions,
-and the second change runs while it is held. Without the lock, the second
-change finishes within SECOND_CHANGE_GRACE and the first one then writes from
-a stale read. With the lock, the result does not depend on timing.
+and the second change runs while it is held. The tests then check in
+PostgreSQL that the second change waits for a lock the first one holds.
 """
 
 import threading
+import time
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -39,9 +39,12 @@ from onadata.libs.utils.user_auth import get_user_default_project
 User = get_user_model()
 
 WAIT = 10
-# How long the second change gets to finish while the first one is held.
-# Unserialized, it needs a few queries; serialized, it waits all of this.
-SECOND_CHANGE_GRACE = 2
+
+
+def _backend_pid():
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_backend_pid()")
+        return cursor.fetchone()[0]
 
 
 def _form_perms(role):
@@ -71,6 +74,20 @@ class TestRoleChangeConcurrency(TestBase):
             User.objects.get(pk=self.alice.pk), XForm.objects.get(pk=self.xform.pk)
         )
 
+    def _blocked_by(self, waiter, waiter_pid, holder_pid):
+        """Return True once waiter_pid waits on a lock that holder_pid holds,
+        or False if the waiter thread ends first."""
+        deadline = time.monotonic() + WAIT
+        while waiter.is_alive() and time.monotonic() < deadline:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT %s = ANY(pg_blocking_pids(%s))", [holder_pid, waiter_pid]
+                )
+                if cursor.fetchone()[0]:
+                    return True
+            time.sleep(0.01)
+        return False
+
     def _race(self, first_change, second_change, second_waits=True):
         """Hold first_change after its read of the current perms, run
         second_change, then let first_change write. Return the errors.
@@ -81,6 +98,8 @@ class TestRoleChangeConcurrency(TestBase):
         real_get_direct_perms = permissions._get_direct_perms
         first_read = threading.Event()
         release = threading.Event()
+        started = {"first": threading.Event(), "second": threading.Event()}
+        pids = {}
         errors = []
 
         # Only the first change reads before first_read is set: the second
@@ -92,16 +111,18 @@ class TestRoleChangeConcurrency(TestBase):
                 release.wait(timeout=WAIT * 3)
             return perms
 
-        def run(change):
+        def run(change, name):
             try:
+                pids[name] = _backend_pid()
+                started[name].set()
                 change()
             except Exception as error:  # pylint: disable=broad-exception-caught
                 errors.append(error)
             finally:
                 connection.close()
 
-        first = threading.Thread(target=run, args=(first_change,))
-        second = threading.Thread(target=run, args=(second_change,))
+        first = threading.Thread(target=run, args=(first_change, "first"))
+        second = threading.Thread(target=run, args=(second_change, "second"))
         with patch(
             "onadata.libs.permissions._get_direct_perms", side_effect=hold_first_read
         ):
@@ -112,7 +133,11 @@ class TestRoleChangeConcurrency(TestBase):
                 )
                 second.start()
                 if second_waits:
-                    second.join(timeout=SECOND_CHANGE_GRACE)
+                    self.assertTrue(started["second"].wait(timeout=WAIT))
+                    self.assertTrue(
+                        self._blocked_by(second, pids["second"], pids["first"]),
+                        "the second change did not wait for the first one",
+                    )
                 else:
                     second.join(timeout=WAIT)
                     self.assertTrue(first.is_alive(), "the first change was not held")
