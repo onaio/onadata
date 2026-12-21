@@ -223,6 +223,35 @@ class TestMoveProjectToAnewOwner(TestBase):  # pylint: disable=C0111
         ]
         mock_safe_cache_delete.assert_has_calls(expected_calls)
 
+    def test_transfer_locks_only_each_projects_own_users(self):
+        """A transfer of two projects locks each project's own users for that
+        project only."""
+        # pylint: disable-next=import-outside-toplevel
+        from onadata.apps.logger.management.commands.transferproject import Command
+
+        owner = self._create_user("owner", "test_pass")
+        new_owner = self._create_user("newowner", "test_pass")
+        alice = self._create_user("alice", "test_pass")
+        carol = self._create_user("carol", "test_pass")
+        project_1 = Project.objects.create(
+            name="one", organization=owner, created_by=owner
+        )
+        project_2 = Project.objects.create(
+            name="two", organization=owner, created_by=owner
+        )
+        ReadOnlyRole.add(alice, project_1)
+        ReadOnlyRole.add(carol, project_2)
+
+        pairs = {
+            (user_or_group.pk, project.pk)
+            for user_or_group, project in Command()._role_changes(
+                [project_1, project_2], new_owner
+            )
+            if user_or_group in (alice, carol)
+        }
+
+        self.assertEqual(pairs, {(alice.pk, project_1.pk), (carol.pk, project_2.pk)})
+
 
 class TestUserValidation(TestBase):
     """Created this class to specifically test for the user validation.

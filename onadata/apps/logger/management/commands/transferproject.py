@@ -102,34 +102,40 @@ class Command(BaseCommand):
 
     def _role_changes(self, projects, to_user):
         """Return a (user or group, project) pair for every user or group
-        whose role the transfer can change."""
+        whose role the transfer of each project can change."""
+        owner_team_ids = set(
+            Team.objects.filter(organization=to_user).values_list("pk", flat=True)
+        )
+        return [
+            change
+            for project in projects
+            for change in self._project_role_changes(project, to_user, owner_team_ids)
+        ]
+
+    def _project_role_changes(self, project, to_user, owner_team_ids):
         group_ids = {
+            *owner_team_ids,
             *ProjectGroupObjectPermission.objects.filter(
-                content_object__in=projects
+                content_object=project
             ).values_list("group_id", flat=True),
             *XFormGroupObjectPermission.objects.filter(
-                content_object__project__in=projects
+                content_object__project=project
             ).values_list("group_id", flat=True),
-            *Team.objects.filter(organization=to_user).values_list("pk", flat=True),
         }
         user_ids = {
             to_user.pk,
             *ProjectUserObjectPermission.objects.filter(
-                content_object__in=projects
+                content_object=project
             ).values_list("user_id", flat=True),
             *XFormUserObjectPermission.objects.filter(
-                content_object__project__in=projects
+                content_object__project=project
             ).values_list("user_id", flat=True),
         }
         groups = list(Group.objects.filter(pk__in=group_ids))
-        users = list(
-            get_user_model().objects.filter(Q(pk__in=user_ids) | Q(groups__in=groups))
+        users = get_user_model().objects.filter(
+            Q(pk__in=user_ids) | Q(groups__in=groups)
         )
-        return [
-            (user_or_group, project)
-            for project in projects
-            for user_or_group in [*groups, *users]
-        ]
+        return [(user_or_group, project) for user_or_group in [*groups, *users]]
 
     def transfer_project(self, project, to_user):
         """Transfer Project to the new owner."""
