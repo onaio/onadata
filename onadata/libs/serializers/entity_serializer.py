@@ -328,10 +328,15 @@ class EntitySerializer(serializers.ModelSerializer):
 
         return entity
 
+    @transaction.atomic()
     def update(self, instance, validated_data):
         """Override `update`"""
         data = validated_data.pop("data", {})
         label = validated_data.pop("label", None)
+        entity_uuid = validated_data.get("uuid")
+
+        if entity_uuid is not None and entity_uuid != instance.uuid:
+            self._lock_uuid(entity_uuid)
 
         def merge(entity_json):
             updated_json = {**entity_json}
