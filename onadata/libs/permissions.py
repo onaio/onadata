@@ -136,19 +136,24 @@ def _role_lock_key(user_or_group, obj):
 
 @contextmanager
 def lock_role_changes(*changes):
-    """Run the permission changes of users or groups in a project one
-    transaction at a time.
+    """Lock the roles of users or groups in a project until the transaction
+    ends.
 
-    Each change is a (user or group, object) pair. The lock is per user or
-    group and per project, so that a transaction that changes many objects in
-    one project holds one lock. Forms, merged datasets and entity lists use
-    their project, from the object as it is when the call runs. Profiles and
-    other objects use the object itself.
+    Each change is a (user or group, object) pair. The key is the user or
+    group and the object's project. Forms, merged datasets and entity lists
+    use the project they have when the call runs, also while a form is moved
+    to another project. Profiles and other objects use the object itself.
+
+    A role change for the same user or group in the same project waits until
+    the transaction that holds the lock ends. A share of a project holds the
+    lock until all of its forms are done, so other role changes for that user
+    in that project wait for the whole share. Changes in other projects do
+    not wait.
 
     A transaction that changes roles for more than one user or group must
-    lock them all in one call, before the first change. The locks are taken
-    in one order, so two such transactions do not wait for each other in a
-    cycle.
+    lock them all in one call, before the first change. This call takes its
+    locks in one order, so two transactions that do this do not wait for
+    each other's role locks in a cycle.
     """
     with _read_from_primary(), transaction.atomic():
         if connection.vendor == "postgresql":
@@ -160,6 +165,7 @@ def lock_role_changes(*changes):
 
 
 def _perm_change(user_or_group, obj):
+    """Lock the role of one user or group, see lock_role_changes."""
     return lock_role_changes((user_or_group, obj))
 
 
@@ -193,10 +199,10 @@ class Role:
         not lose access while the role is applied again. Permissions that
         come from a group are left alone. Current permissions are read from
         the primary database, since a replica can lag behind a recent change.
-        Changes for the same user or group run one at a time, so each one
-        reads the permissions the last one wrote. Guardian reports no
-        permissions for inactive users, so their extra permissions are not
-        removed.
+        Changes for the same user or group in the same project run one
+        transaction at a time, so each one reads the permissions the last
+        one wrote. Guardian reports no permissions for inactive users, so
+        their extra permissions are not removed.
         """
         role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
         with _perm_change(user, obj):
