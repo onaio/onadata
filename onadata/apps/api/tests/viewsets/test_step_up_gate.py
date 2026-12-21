@@ -12,11 +12,17 @@ from typing import Callable
 from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, transaction
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import (
+    Client,
+    SimpleTestCase,
+    TransactionTestCase,
+    override_settings,
+)
 from django.urls import URLResolver, get_resolver, reverse
 from django.views.debug import SafeExceptionReporterFilter
 
@@ -41,9 +47,11 @@ from onadata.apps.api.viewsets.connect_viewset import ConnectViewSet
 from onadata.apps.api.viewsets.totp_viewset import (
     LIFECYCLE_AUDIENCES,
     TOTP_DEVICE_NAME,
+    _has_second_factor,
     _issue_grant,
     grant_is_live,
 )
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 
 CONNECT_VIEWSET = "onadata.apps.api.viewsets.connect_viewset.ConnectViewSet"
 
@@ -520,3 +528,41 @@ class TestStepUpGate(TestAbstractViewSet):
                 response = self._call(name, client=self.client)
                 self.assertEqual(response.status_code, 429)
         self.assertEqual(self._events(), [])
+
+
+@override_settings(
+    ENABLE_TWO_FACTOR=True,
+    TWO_FACTOR_FIELD_ENCRYPTION_KEYS=[TEST_ENCRYPTION_KEY],
+    TWO_FACTOR_STEP_UP_ENFORCED=ENFORCED,
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "step-up-gate-replica-tests",
+        }
+    },
+)
+class TestStepUpGateWithReplica(TransactionTestCase):
+    """The gate reads enrolment on the primary. Needs a TransactionTestCase,
+    because lagging_replica() cannot see a TestCase's uncommitted rows."""
+
+    def test_a_device_the_replica_has_not_seen_is_still_challenged(self):
+        user = get_user_model().objects.create_user("bob", password="bobbobbob")
+        token, _created = Token.objects.get_or_create(user=user)
+        name = "connect-regenerate-auth-token"
+        row = next(row for row, route, _cls in gated_routes() if route == name)
+        url = reverse(name)
+
+        with lagging_replica():
+            EncryptedTOTPDevice.objects.create(
+                user=user, name=TOTP_DEVICE_NAME, confirmed=True
+            )
+            self.assertFalse(
+                EncryptedTOTPDevice.objects.filter(user=user).exists(),
+                "the replica must not see the new device yet",
+            )
+            self.assertTrue(_has_second_factor(user))
+            response = Client().get(url, HTTP_AUTHORIZATION=f"Token {token.key}")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertIn(f'audience="{row.audience}"', response["WWW-Authenticate"])
+        self.assertEqual(_api_token(user), token.key)

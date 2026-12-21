@@ -12,7 +12,7 @@ import base64
 import io
 import re
 import secrets
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -24,6 +24,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 import qrcode
 from django_otp import devices_for_user
+from multidb.pinning import this_thread_is_pinned, use_master
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
@@ -222,8 +223,12 @@ def _has_second_factor(user) -> bool:
     on any confirmed device named ``"default"`` whatever its class.
     ``_verify_code`` understands only TOTP and recovery codes -- teach it any
     new device type in the same change.
+
+    Read on the primary, so a device confirmed a moment ago counts before a
+    replica replays it. A nested ``use_master`` would leave the thread pinned.
     """
-    return default_device(user) is not None
+    with nullcontext() if this_thread_is_pinned() else use_master:
+        return default_device(user) is not None
 
 
 def _verify_totp(user, code: str) -> bool:
