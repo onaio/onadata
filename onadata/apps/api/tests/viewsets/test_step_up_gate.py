@@ -24,7 +24,7 @@ from django.test import (
     override_settings,
 )
 from django.urls import URLResolver, get_resolver, reverse
-from django.views.debug import SafeExceptionReporterFilter
+from django.views.debug import ExceptionReporter, SafeExceptionReporterFilter
 
 from actstream.models import Action
 from cryptography.fernet import Fernet
@@ -45,8 +45,10 @@ from onadata.apps.api.tests.viewsets.test_totp_viewset import (
 )
 from onadata.apps.api.viewsets.connect_viewset import ConnectViewSet
 from onadata.apps.api.viewsets.totp_viewset import (
+    AUDIENCE_DISABLE,
     LIFECYCLE_AUDIENCES,
     TOTP_DEVICE_NAME,
+    TOTPViewSet,
     _has_second_factor,
     _issue_grant,
     grant_is_live,
@@ -411,6 +413,63 @@ class TestStepUpGate(TestAbstractViewSet):
 
         self.assertIn(key, meta)
         self.assertNotEqual(meta[key], "secret-grant")
+
+    def _report_frames(self, view, request):
+        """The error-report frames of a request that fails in the grant cache.
+
+        Frames from this file are left out: they hold the grant as a test
+        local, and no deployed request runs them. An entry with no frame (a
+        chained exception that has no traceback) holds no variables."""
+        # Not assertRaises: it drops the traceback.
+        try:
+            view(request)
+        except ConnectionError as error:
+            exc = error
+        else:
+            self.fail("the cache failure did not reach the caller")
+        frames = ExceptionReporter(
+            None, type(exc), exc, exc.__traceback__
+        ).get_traceback_frames()
+        return [
+            frame
+            for frame in frames
+            if "filename" in frame and frame["filename"] != __file__
+        ]
+
+    def test_error_reports_hide_the_grant_in_every_frame(self):
+        """A cache failure while the gate checks or spends a grant, or while a
+        two-factor action spends one, shows the grant in no frame variable."""
+        self.assertFalse(settings.DEBUG)
+        regenerate = ConnectViewSet.as_view({"get": "regenerate_auth_token"})
+        disable = TOTPViewSet.as_view({"post": "disable"})
+        cases = {
+            "gate check": ("get", regenerate, "grant_is_live"),
+            "gate spend": ("delete", regenerate, "_spend_grant"),
+            "two-factor spend": ("get", disable, "_spend_grant"),
+        }
+        for label, (failing, view, holder) in cases.items():
+            audience = "regenerate-api-key" if view is regenerate else AUDIENCE_DISABLE
+            grant = _issue_grant(self.user, audience)
+            if view is regenerate:
+                request = APIRequestFactory().get("/", HTTP_X_STEP_UP_TOKEN=grant)
+            else:
+                request = APIRequestFactory().post("/", {"grant": grant}, format="json")
+            force_authenticate(request, user=self.user)
+            with (
+                self.subTest(case=label),
+                patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache,
+            ):
+                grant_cache.get.return_value = True
+                getattr(grant_cache, failing).side_effect = ConnectionError("down")
+
+                frames = self._report_frames(view, request)
+
+                names = [frame["function"] for frame in frames]
+                self.assertIn(holder, names)
+                for frame in frames:
+                    self.assertNotIn(
+                        grant, str(frame["vars"]), f"{frame['function']} shows it"
+                    )
 
     def test_a_failed_token_rotation_keeps_the_grant(self):
         """Spent late: a rotation that fails keeps its grant for the retry."""

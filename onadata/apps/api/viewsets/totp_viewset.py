@@ -87,6 +87,7 @@ LIFECYCLE_AUDIENCES = frozenset(
 )
 
 
+@sensitive_variables()
 def _grant_key(user, audience: str, grant: str) -> str:
     return f"totp-step-up:{user.pk}:{audience}:{grant}"
 
@@ -107,6 +108,7 @@ def _issue_grant(user, audience: str) -> str:
     return grant
 
 
+@sensitive_variables()
 def _spend_grant(user, audience: str, grant: str) -> bool:
     """Redeem a grant, once. False if it is malformed, expired, already spent,
     or minted for another user or operation.
@@ -122,6 +124,7 @@ def _spend_grant(user, audience: str, grant: str) -> bool:
     )
 
 
+@sensitive_variables()
 def grant_is_live(user, audience: str, grant: str) -> bool:
     """Whether ``_spend_grant`` would redeem this grant now. Spends nothing."""
     return bool(_GRANT_SHAPE.fullmatch(grant)) and (

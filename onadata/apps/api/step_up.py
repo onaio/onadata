@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.utils.translation import gettext as _
+from django.views.decorators.debug import sensitive_variables
 
 from rest_framework import status
 from rest_framework.response import Response
@@ -99,6 +100,7 @@ class StepUpMixin:
         self.step_up_route = route_for(type(self), self.action)
         self._step_up_grant = self._live_grant(request)
 
+    @sensitive_variables()
     def _live_grant(self, request):
         """The grant to spend, or None when this request needs none."""
         route = self.step_up_route
@@ -119,6 +121,7 @@ class StepUpMixin:
             raise StepUpRequired(route.audience)
         return grant
 
+    @sensitive_variables()
     def spend_step_up(self, request):
         """Spend the grant that ``initial`` found, if the request needs one."""
         if self.step_up_route is None:
