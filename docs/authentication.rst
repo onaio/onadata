@@ -277,7 +277,7 @@ A user with no confirmed authenticator passes with no grant. The gate records a
 ``step_up_skipped`` event for it. So a gate protects only users with an
 authenticator.
 
-Every outcome is recorded as a messaging event on the user. See
+The gate records four outcomes as messaging events on the user. See
 :doc:`messaging`.
 
 Turning it on
