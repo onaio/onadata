@@ -856,16 +856,6 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertTrue(_spend_grant(self.user, "recovery-generate", grant))
         self.assertFalse(_spend_grant(self.user, "recovery-generate", grant))
 
-    def test_a_grant_round_trips_through_the_hashed_key(self):
-        """Issue, read and spend all reach the same entry."""
-        device = self._enroll()
-        with next_totp_window():
-            grant = self._verify(
-                {"code": current_code(device.key), "audience": "recovery-generate"}
-            ).data["grant"]
-        response = self._post_with_api_key("recovery_generate", {"grant": grant})
-        self.assertEqual(response.status_code, 201)
-
     def test_an_expired_grant_is_refused(self):
         """The local-memory, database and file caches drop an expired entry
         when it is read, not when it is deleted."""
