@@ -835,12 +835,14 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(response.status_code, 403)
 
     def test_the_cache_key_never_holds_the_grant(self):
-        """The cache key holds a digest of the grant, never the grant."""
+        """The cache key holds a digest of the grant, never the grant, and is
+        outside the old ``totp-step-up:`` namespace."""
         with patch("onadata.apps.api.viewsets.totp_viewset.cache.set") as grant_set:
             grant = _issue_grant(self.user, "recovery-generate")
 
         key = grant_set.call_args.args[0]
         self.assertEqual(key, _grant_key(self.user, "recovery-generate", grant))
+        self.assertFalse(key.startswith("totp-step-up:"))
         self.assertNotIn(grant, key)
         self.assertIn(hashlib.sha256(grant.encode()).hexdigest(), key)
 
