@@ -92,6 +92,7 @@ def _grant_key(user, audience: str, grant: str) -> str:
     return f"totp-step-up:{user.pk}:{audience}:{grant}"
 
 
+@sensitive_variables()
 def _issue_grant(user, audience: str) -> str:
     """Proof that this user showed a second factor a moment ago.
 

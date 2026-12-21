@@ -471,6 +471,26 @@ class TestStepUpGate(TestAbstractViewSet):
                         grant, str(frame["vars"]), f"{frame['function']} shows it"
                     )
 
+    def test_error_reports_hide_a_grant_being_issued(self):
+        """A cache failure while a grant is stored shows it in no frame variable."""
+        grant = "a-grant-that-was-never-stored"
+        with (
+            patch(
+                "onadata.apps.api.viewsets.totp_viewset.secrets.token_urlsafe",
+                return_value=grant,
+            ),
+            patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache,
+        ):
+            grant_cache.set.side_effect = ConnectionError("down")
+
+            frames = self._report_frames(
+                lambda _request: _issue_grant(self.user, AUDIENCE_DISABLE), None
+            )
+
+        self.assertIn("_issue_grant", [frame["function"] for frame in frames])
+        for frame in frames:
+            self.assertNotIn(grant, str(frame["vars"]), f"{frame['function']} shows it")
+
     def test_a_failed_token_rotation_keeps_the_grant(self):
         """Spent late: a rotation that fails keeps its grant for the retry."""
         grant = _issue_grant(self.user, "regenerate-api-key")
