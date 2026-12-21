@@ -680,7 +680,8 @@ class TOTPViewSet(ViewSet):
             # device class named "default". Deleting only the classes this
             # module creates would report two-factor off while leaving one
             # standing that nothing here can verify, so never removable.
-            # for_verify locks, so the read is on the primary that decided.
+            # for_verify locks the rows, so this reads the primary, as the
+            # enrolment check above did.
             for device in devices_for_user(
                 request.user, confirmed=None, for_verify=True
             ):
