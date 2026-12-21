@@ -14,13 +14,17 @@ import threading
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 
 from guardian.shortcuts import get_user_perms
 
+from onadata.apps.logger.models import merged_xform
+from onadata.apps.logger.models.merged_xform import MergedXForm
 from onadata.apps.logger.models.project import Project
 from onadata.apps.logger.models.xform import XForm
 from onadata.apps.main.tests.test_base import TestBase
+from onadata.apps.viewer.models import data_dictionary
 from onadata.libs import permissions
 from onadata.libs.models.share_project import ShareProject
 from onadata.libs.permissions import (
@@ -227,3 +231,100 @@ class TestRoleChangeConcurrency(TestBase):
         self.assertEqual(errors, [])
         self.assertTrue(OwnerRole.user_has_role(self.alice, other_project))
         self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.project))
+
+    @patch("onadata.libs.utils.xform_utils.set_project_perms_to_xform_async.delay")
+    def test_publish_and_merged_dataset_in_one_project_do_not_deadlock(
+        self, _mock_task
+    ):
+        """
+        A form in bob's project, owned by bob and uploaded by alice, and a
+        merged dataset in the same project, owned by alice and made by bob,
+        are set up at the same time. Both succeed. Each handler changes the
+        owner's role first, so their first role changes are for different
+        users.
+        """
+        bob = self.user
+        merged = self._create_merged_dataset()
+        # pylint: disable-next=protected-access
+        real_get_direct_perms = permissions._get_direct_perms
+        barrier = threading.Barrier(2)
+        seen = threading.local()
+        first_changed = {}
+        errors = []
+
+        def meet_after_first_read(user_or_group, obj):
+            perms = real_get_direct_perms(user_or_group, obj)
+            if not getattr(seen, "done", False):
+                seen.done = True
+                first_changed[threading.get_ident()] = user_or_group.pk
+                try:
+                    barrier.wait(timeout=2)
+                except threading.BrokenBarrierError:
+                    pass
+            return perms
+
+        def publish():
+            form = XForm.objects.get(pk=self.xform.pk)
+            form.user = User.objects.get(pk=bob.pk)
+            form.created_by = User.objects.get(pk=self.alice.pk)
+            data_dictionary.set_object_permissions(XForm, instance=form, created=True)
+
+        def merge():
+            dataset = MergedXForm.objects.get(pk=merged.pk)
+            dataset.user = User.objects.get(pk=self.alice.pk)
+            dataset.created_by = User.objects.get(pk=bob.pk)
+            merged_xform.set_object_permissions(
+                MergedXForm, instance=dataset, created=True
+            )
+
+        def run(handler):
+            try:
+                with transaction.atomic():
+                    handler()
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                errors.append(error)
+            finally:
+                connection.close()
+
+        threads = [
+            threading.Thread(target=run, args=(publish,)),
+            threading.Thread(target=run, args=(merge,)),
+        ]
+        with patch(
+            "onadata.libs.permissions._get_direct_perms",
+            side_effect=meet_after_first_read,
+        ):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=WAIT * 3)
+
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(set(first_changed.values()), {bob.pk, self.alice.pk})
+        self.assertEqual(errors, [])
+        self.assertTrue(OwnerRole.user_has_role(self.alice, self.xform))
+        self.assertTrue(OwnerRole.user_has_role(self.alice, merged))
+
+    def test_lock_role_changes_takes_the_locks_in_one_order(self):
+        """
+        lock_role_changes takes the same locks in the same order, whatever
+        the order of the changes it is given.
+        """
+        bob = User.objects.get(pk=self.user.pk)
+        alice = User.objects.get(pk=self.alice.pk)
+
+        def locks_taken(*changes):
+            with CaptureQueriesContext(connection) as queries:
+                with permissions.lock_role_changes(*changes):
+                    pass
+            return [
+                query["sql"]
+                for query in queries
+                if "pg_advisory_xact_lock" in query["sql"]
+            ]
+
+        bob_first = locks_taken((bob, self.project), (alice, self.project))
+        alice_first = locks_taken((alice, self.project), (bob, self.project))
+
+        self.assertEqual(len(bob_first), 2)
+        self.assertEqual(bob_first, alice_first)

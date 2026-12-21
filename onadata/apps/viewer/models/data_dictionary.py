@@ -253,12 +253,17 @@ def set_object_permissions(sender, instance=None, created=False, **kwargs):
 
     if created:
         # pylint: disable=import-outside-toplevel
-        from onadata.libs.permissions import OwnerRole  # noqa: PLC0415
+        from onadata.libs.permissions import (  # noqa: PLC0415
+            OwnerRole,
+            lock_role_changes,
+        )
 
-        OwnerRole.add(instance.user, xform)
-
+        owners = [instance.user]
         if instance.created_by and instance.user != instance.created_by:
-            OwnerRole.add(instance.created_by, xform)
+            owners.append(instance.created_by)
+        with lock_role_changes(*((owner, xform) for owner in owners)):
+            for owner in owners:
+                OwnerRole.add(owner, xform)
 
         try:
             # pylint: disable=import-outside-toplevel

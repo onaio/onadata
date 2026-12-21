@@ -2,16 +2,26 @@
 """Functionality to transfer a project from one owner to another."""
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Q
 
 from onadata.apps.api.models import Team
 from onadata.apps.api.models.organization_profile import get_organization_members_team
 from onadata.apps.logger.models import MergedXForm, Project, XForm
 from onadata.apps.logger.models.project import (
+    ProjectGroupObjectPermission,
+    ProjectUserObjectPermission,
+)
+from onadata.apps.logger.models.project import (
     set_object_permissions as set_project_permissions,
 )
-from onadata.libs.permissions import ReadOnlyRole
+from onadata.apps.logger.models.xform import (
+    XFormGroupObjectPermission,
+    XFormUserObjectPermission,
+)
+from onadata.libs.permissions import ReadOnlyRole, lock_role_changes
 from onadata.libs.utils.cache_tools import project_cache_prefixes, safe_cache_delete
 from onadata.libs.utils.xform_utils import set_project_perms_to_xform
 
@@ -90,6 +100,37 @@ class Command(BaseCommand):
             form.save()
             set_project_perms_to_xform(form, project)
 
+    def _role_changes(self, projects, to_user):
+        """Return a (user or group, project) pair for every user or group
+        whose role the transfer can change."""
+        group_ids = {
+            *ProjectGroupObjectPermission.objects.filter(
+                content_object__in=projects
+            ).values_list("group_id", flat=True),
+            *XFormGroupObjectPermission.objects.filter(
+                content_object__project__in=projects
+            ).values_list("group_id", flat=True),
+            *Team.objects.filter(organization=to_user).values_list("pk", flat=True),
+        }
+        user_ids = {
+            to_user.pk,
+            *ProjectUserObjectPermission.objects.filter(
+                content_object__in=projects
+            ).values_list("user_id", flat=True),
+            *XFormUserObjectPermission.objects.filter(
+                content_object__project__in=projects
+            ).values_list("user_id", flat=True),
+        }
+        groups = list(Group.objects.filter(pk__in=group_ids))
+        users = list(
+            get_user_model().objects.filter(Q(pk__in=user_ids) | Q(groups__in=groups))
+        )
+        return [
+            (user_or_group, project)
+            for project in projects
+            for user_or_group in [*groups, *users]
+        ]
+
     def transfer_project(self, project, to_user):
         """Transfer Project to the new owner."""
         project.organization = to_user
@@ -148,7 +189,9 @@ class Command(BaseCommand):
         else:
             projects = Project.objects.filter(id=project_id, organization=from_user)
 
-        for project in projects:
-            self.transfer_project(project, to_user)
+        projects = list(projects)
+        with lock_role_changes(*self._role_changes(projects, to_user)):
+            for project in projects:
+                self.transfer_project(project, to_user)
 
         self.stdout.write("Projects transferred successfully")

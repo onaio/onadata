@@ -127,27 +127,40 @@ def _lock_scope(obj):
     return f"object:{content_type.pk}:{obj.pk}"
 
 
+def _role_lock_key(user_or_group, obj):
+    kind = "group" if isinstance(user_or_group, Group) else "user"
+    name = f"onadata-role:{kind}:{user_or_group.pk}:{_lock_scope(obj)}"
+    digest = hashlib.blake2b(name.encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big", signed=True)
+
+
 @contextmanager
-def _perm_change(user_or_group, obj):
-    """Run the permission changes of a user or group in a project one
+def lock_role_changes(*changes):
+    """Run the permission changes of users or groups in a project one
     transaction at a time.
 
-    The lock is per user or group and per project, so that a transaction that
-    changes many objects in one project holds one lock. Forms, merged datasets
-    and entity lists use their project, from the object as it is when the call
-    runs. Profiles and other objects use the object itself.
+    Each change is a (user or group, object) pair. The lock is per user or
+    group and per project, so that a transaction that changes many objects in
+    one project holds one lock. Forms, merged datasets and entity lists use
+    their project, from the object as it is when the call runs. Profiles and
+    other objects use the object itself.
+
+    A transaction that changes roles for more than one user or group must
+    lock them all in one call, before the first change. The locks are taken
+    in one order, so two such transactions do not wait for each other in a
+    cycle.
     """
     with _read_from_primary(), transaction.atomic():
         if connection.vendor == "postgresql":
-            kind = "group" if isinstance(user_or_group, Group) else "user"
-            name = f"onadata-role:{kind}:{user_or_group.pk}:{_lock_scope(obj)}"
-            digest = hashlib.blake2b(name.encode(), digest_size=8).digest()
+            keys = sorted({_role_lock_key(*change) for change in changes})
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT pg_advisory_xact_lock(%s)",
-                    [int.from_bytes(digest, "big", signed=True)],
-                )
+                for key in keys:
+                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
         yield
+
+
+def _perm_change(user_or_group, obj):
+    return lock_role_changes((user_or_group, obj))
 
 
 class Role:
