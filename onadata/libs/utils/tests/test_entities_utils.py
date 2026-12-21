@@ -1048,7 +1048,7 @@ class CreateUpdateEntityTestCase(TestBase):
         )
 
     def _run_while_first_is_uncommitted(self, first, second):
-        """Run `second` while the change made by `first` is not yet committed"""
+        """Run `second` before `first` has committed its change"""
         applied = threading.Event()
         release = threading.Event()
         errors = []
@@ -1322,7 +1322,7 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(Entity.objects.count(), 150)
 
     def test_entity_lock_limit_boundary(self):
-        """At the limit each Entity is locked, one more locks the Entity List"""
+        """A submission at the limit locks each Entity, one over locks the list"""
         for count, expected_locks in (
             (MAX_ENTITY_LOCKS, MAX_ENTITY_LOCKS + 1),
             (MAX_ENTITY_LOCKS + 1, 1),

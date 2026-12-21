@@ -1,4 +1,4 @@
-# 0003: Entities have versions, and only API updates can be refused for a stale version
+# 0003: Entities have versions, and the server refuses only API updates for a stale version
 
 - Status: Accepted
 - Recorded date: 2026-12-16
@@ -17,7 +17,7 @@ could undo the delete.
 ODK Collect can now work with entities offline. A device keeps a local copy of
 each entity list, edits entities without a connection and sends the edits later
 as submissions. For that, every entity needs a version that the server and the
-device agree on. The ODK entities spec carries it in the `__version` column of
+device agree on. The ODK entities spec puts it in the `__version` column of
 the entity list CSV, and a submission states the version its update was based
 on.
 
@@ -50,7 +50,7 @@ accepts any UUID and lets an update change it.
 - **Count history entries instead of storing the version.** Each CSV export
   needs the version of every entity, and counting is slow on large lists.
 - **Add 1 only when a value changes.** Every write path would have to compare
-  values, and conflict detection would have to reason about updates that didn't
+  values, and conflict detection would have to allow for updates that didn't
   count.
 - **Refuse submissions based on an older version.** The device is often offline
   and can't fix the submission. Refusing it loses field work.
@@ -69,7 +69,7 @@ overwrites newer values. Detection will only record the conflict. It won't
 change which values the server applies.
 
 Once decision 5 ships, API clients that change entity ids get an error instead.
-Entities with ids that are not version 4 UUIDs can't be used offline.
+Collect can't use an entity offline if its id is not a version 4 UUID.
 
 A migration sets the versions of existing entities from their history. An
 entity updated by a server still on older code during the deploy, or after a

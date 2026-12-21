@@ -8,11 +8,11 @@ from django.db.models import Count
 def backfill_entity_version(apps, schema_editor):
     """Number each Entity's history 1, 2, 3 and so on, and set its version.
 
-    The first history record is taken as the create, as in
-    logger.0033_populate_entityhistory_mutation_type. Entities created before
-    history was recorded (logger.0018) have no create record, so they are
-    numbered from their first update. Entities with at most one history record
-    keep version 1.
+    It takes the first history record as the create, as
+    logger.0033_populate_entityhistory_mutation_type does. Entities created
+    before logger.0018 added history have no create record, so it numbers them
+    from their first update. Entities with at most one history record keep
+    version 1.
     """
     # pylint: disable=invalid-name
     Entity = apps.get_model("logger", "Entity")

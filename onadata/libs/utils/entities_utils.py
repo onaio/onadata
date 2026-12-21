@@ -170,7 +170,7 @@ def update_entity(
     Locks the Entity and merges the update into the stored copy, so concurrent
     updates keep each other's changes and never undo a delete.
 
-    :param entity: Entity to update. Only its primary key is used
+    :param entity: Entity to update, looked up again by its primary key
     :param merge: Takes the stored json and returns the new json
     :param uuid: New uuid for the Entity, if it changes
     :param history_fields: Extra fields for the EntityHistory record
