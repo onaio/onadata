@@ -246,13 +246,13 @@ How a caller passes a gate
 
     {"verified": true, "grant": "GRANT"}
 
-3. Send the request again, with the grant in the ``X-Step-Up-Grant`` header:
+3. Send the request again, with the grant in the ``X-Step-Up-Token`` header:
 
 ::
 
     curl -X GET https://api.ona.io/api/v1/user/regenerate_auth_token \
         -H "Authorization: Token TOKEN_KEY" \
-        -H "X-Step-Up-Grant: GRANT"
+        -H "X-Step-Up-Token: GRANT"
 
 A grant works once, for 5 minutes, for one user and one audience. A gated route
 reads the grant from the header only, never from the body or the query string.
@@ -307,7 +307,7 @@ does not migrate must run ``manage.py check``.
 Roll out in two steps. First deploy with the list empty. Then set the list.
 Set the list only when the clients in use can answer the ``401``: get a grant
 from ``/api/v1/totp/verify`` and send the request again with
-``X-Step-Up-Grant``.
+``X-Step-Up-Token``.
 
 During a rolling deploy, an older server refuses to mint a grant for a new
 audience. To roll back, empty the list. Do not turn off ``ENABLE_TWO_FACTOR``
@@ -315,10 +315,11 @@ for this, because that also stops enrolment.
 
 Other settings for a gate:
 
-- ``CORS_ALLOW_HEADERS`` includes ``x-step-up-grant``. A deployment that sets
+- ``CORS_ALLOW_HEADERS`` includes ``x-step-up-token``. A deployment that sets
   its own list must add it.
-- Add ``x-step-up-grant`` and ``grant`` to the Sentry scrubber denylist.
-  Django error reports do not hide this header.
+- Add ``x-step-up-token`` and ``grant`` to the Sentry scrubber denylist.
+  Django error reports hide this header, because its name contains
+  ``TOKEN``. The Sentry denylist matches exact keys only.
 - Keep the session cookie ``SameSite=Lax`` or ``Strict``.
 
 Making CORS - Cross-Origin Resource Sharing - requests to the Ona API

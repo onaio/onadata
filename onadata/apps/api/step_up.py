@@ -34,7 +34,7 @@ from onadata.apps.messaging.constants import (
 )
 from onadata.apps.messaging.serializers import send_message
 
-GRANT_HEADER = "X-Step-Up-Grant"
+GRANT_HEADER = "X-Step-Up-Token"
 DIALECT = "local-totp"
 
 logger = logging.getLogger(__name__)

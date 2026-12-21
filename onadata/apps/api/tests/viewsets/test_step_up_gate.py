@@ -18,6 +18,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, transaction
 from django.test import Client, SimpleTestCase, override_settings
 from django.urls import URLResolver, get_resolver, reverse
+from django.views.debug import SafeExceptionReporterFilter
 
 from actstream.models import Action
 from cryptography.fernet import Fernet
@@ -29,7 +30,7 @@ from rest_framework.viewsets import ViewSet
 
 from onadata.apps.api.models.encrypted_totp_device import EncryptedTOTPDevice
 from onadata.apps.api.models.temp_token import TempToken
-from onadata.apps.api.step_up import StepUpMixin
+from onadata.apps.api.step_up import GRANT_HEADER, StepUpMixin
 from onadata.apps.api.step_up_routes import STEP_UP_ROUTES, StepUpRoute
 from onadata.apps.api.tests.viewsets.test_abstract_viewset import TestAbstractViewSet
 from onadata.apps.api.tests.viewsets.test_totp_viewset import (
@@ -161,7 +162,7 @@ class TestStepUpGate(TestAbstractViewSet):
         """Call a gated route with the API token, unless a client is given."""
         headers = {} if client else dict(self.extra)
         if grant is not None:
-            headers["HTTP_X_STEP_UP_GRANT"] = grant
+            headers["HTTP_X_STEP_UP_TOKEN"] = grant
         send = getattr(client or Client(), method or ROUTE_CALLS[name].method)
         return send(reverse(name) + path_suffix, **headers)
 
@@ -386,12 +387,22 @@ class TestStepUpGate(TestAbstractViewSet):
                     HTTP_ORIGIN="https://client.example",
                     HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
                     HTTP_ACCESS_CONTROL_REQUEST_HEADERS=(
-                        "authorization, x-csrftoken, x-step-up-grant"
+                        "authorization, x-csrftoken, x-step-up-token"
                     ),
                 )
                 allowed = response["access-control-allow-headers"]
-                for header in ("authorization", "x-csrftoken", "x-step-up-grant"):
+                for header in ("authorization", "x-csrftoken", "x-step-up-token"):
                     self.assertIn(header, allowed)
+
+    def test_error_reports_hide_the_step_up_header(self):
+        """Django's report filter cleanses the header by its name alone."""
+        key = "HTTP_" + GRANT_HEADER.upper().replace("-", "_")
+        request = APIRequestFactory().get("/", **{key: "secret-grant"})
+
+        meta = SafeExceptionReporterFilter().get_safe_request_meta(request)
+
+        self.assertIn(key, meta)
+        self.assertNotEqual(meta[key], "secret-grant")
 
     def test_a_failed_token_rotation_keeps_the_grant(self):
         """Spent late: a rotation that fails keeps its grant for the retry."""
@@ -399,12 +410,12 @@ class TestStepUpGate(TestAbstractViewSet):
         Token.objects.filter(user=self.user).delete()
         url = reverse("connect-regenerate-auth-token")
 
-        failed = self.client.get(url, HTTP_X_STEP_UP_GRANT=grant)
+        failed = self.client.get(url, HTTP_X_STEP_UP_TOKEN=grant)
 
         self.assertEqual(failed.status_code, 400)
         self.assertTrue(grant_is_live(self.user, "regenerate-api-key", grant))
         Token.objects.create(user=self.user)
-        passed = self.client.get(url, HTTP_X_STEP_UP_GRANT=grant)
+        passed = self.client.get(url, HTTP_X_STEP_UP_TOKEN=grant)
         self.assertEqual(passed.status_code, 201)
 
     def test_a_lost_event_does_not_change_the_answer(self):
