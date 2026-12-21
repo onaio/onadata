@@ -1321,6 +1321,24 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(self._count_advisory_locks_after_processing(instance), 1)
         self.assertEqual(Entity.objects.count(), 150)
 
+    def test_entity_locks_taken_in_key_order(self):
+        """A submission takes its Entity locks in ascending key order"""
+        instance = self._create_registration_instance(
+            [str(uuid.uuid4()) for _ in range(MAX_ENTITY_LOCKS)]
+        )
+
+        with CaptureQueriesContext(connection) as context:
+            create_or_update_entity_from_instance(instance)
+
+        prefix = "SELECT pg_advisory_xact_lock("
+        lock_keys = [
+            int(query["sql"][len(prefix) : -1])
+            for query in context.captured_queries
+            if query["sql"].startswith(prefix)
+        ]
+        self.assertEqual(len(lock_keys), MAX_ENTITY_LOCKS)
+        self.assertEqual(lock_keys, sorted(lock_keys))
+
     def test_entity_lock_limit_boundary(self):
         """A submission at the limit locks each Entity, one over locks the list"""
         for count, expected_locks in (
