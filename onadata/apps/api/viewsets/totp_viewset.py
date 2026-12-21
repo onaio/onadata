@@ -541,6 +541,7 @@ class TOTPViewSet(ViewSet):
                     "generated": recovery is not None,
                     "remaining": 0 if recovery is None else recovery.remaining,
                 },
+                "managedBy": "onadata",
             }
         )
 
