@@ -912,7 +912,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
             )
 
         for grant in malformed:
-            with self.subTest(grant=repr(grant)), patch(
+            with self.subTest(grant=grant), patch(
                 "onadata.apps.api.viewsets.totp_viewset.cache"
             ) as grant_cache:
                 response = post_json(grant)
