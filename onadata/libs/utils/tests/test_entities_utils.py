@@ -1126,10 +1126,7 @@ class CreateUpdateEntityTestCase(TestBase):
                 return
 
             reached.set()
-            deadline = time.monotonic() + 10
-
-            while time.monotonic() < deadline and not self._another_backend_waits():
-                time.sleep(0.01)
+            self._wait_until_another_backend_waits()
 
         def run(func):
             try:
@@ -1179,6 +1176,8 @@ class CreateUpdateEntityTestCase(TestBase):
                     return
 
                 time.sleep(0.01)
+
+            self.fail("The other writer neither saved an Entity nor waited for a lock")
 
         def run(func):
             try:
