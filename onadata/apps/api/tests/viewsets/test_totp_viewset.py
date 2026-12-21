@@ -900,17 +900,21 @@ class TestTOTPViewSet(TestAbstractViewSet):
             "\ud800" * 43,
         )
         view = TOTPViewSet.as_view({"post": "disable"})
-        for grant in malformed:
+
+        def post_json(grant):
             # A JSON escape is the only way to send a lone surrogate.
             body = json.dumps({"grant": grant})
-            with self.subTest(grant=body), patch(
+            return view(
+                self.factory.post(
+                    "/", body, content_type="application/json", **self.extra
+                )
+            )
+
+        for grant in malformed:
+            with self.subTest(grant=repr(grant)), patch(
                 "onadata.apps.api.viewsets.totp_viewset.cache"
             ) as grant_cache:
-                response = view(
-                    self.factory.post(
-                        "/", body, content_type="application/json", **self.extra
-                    )
-                )
+                response = post_json(grant)
 
                 self.assertEqual(response.status_code, 403)
                 self.assertEqual(response.data["reason"], "code_required")
@@ -922,9 +926,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
         # above pass without the shape check.
         with patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache:
             grant_cache.get.return_value = None
-            response = self._post_with_api_key(
-                "disable", {"grant": secrets.token_urlsafe(32)}
-            )
+            response = post_json(secrets.token_urlsafe(32))
         self.assertEqual(response.status_code, 403)
         grant_cache.get.assert_called_once()
 
