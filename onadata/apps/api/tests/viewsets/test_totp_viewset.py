@@ -848,8 +848,9 @@ class TestTOTPViewSet(TestAbstractViewSet):
 
     def test_the_digest_finds_no_grant_under_the_old_key_prefix(self):
         """Older releases key a grant as ``totp-step-up:<pk>:<aud>:<grant>``.
-        Releases before v5.31.10 spend any value a client sends. Sent the
-        digest during a rollout or a rollback, they must not find a grant."""
+        Releases before v5.31.10 build that key from any value a client sends.
+        Sent the digest during a rollout or a rollback, they must not find a
+        grant."""
         grant = _issue_grant(self.user, "recovery-generate")
         digest = hashlib.sha256(grant.encode()).hexdigest()
 
