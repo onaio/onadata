@@ -7,7 +7,7 @@ from django.db import transaction
 from django.http import Http404
 from django.utils.translation import gettext as _
 
-from multidb.pinning import use_master
+from multidb.pinning import pin_this_thread, this_thread_is_pinned, unpin_this_thread
 from pyxform.constants import ENTITIES_RESERVED_PREFIX, LABEL, NAME
 from rest_framework import serializers
 from rest_framework.reverse import reverse
@@ -282,6 +282,25 @@ class EntitySerializer(serializers.ModelSerializer):
 
         return super().validate(attrs)
 
+    def _lock_uuid(self, entity_uuid):
+        """Lock `entity_uuid` in the Entity List and check that it is still free
+
+        A submission creating the same Entity holds these locks, so the caller
+        waits for it instead of deadlocking on the unique uuid.
+        """
+        lock_entity_ids({(self.context["entity_list"].pk, str(entity_uuid))})
+        # use_master keeps one entry state per thread, which nested calls overwrite
+        was_pinned = this_thread_is_pinned()
+        pin_this_thread()
+
+        try:
+            self.validate_uuid(entity_uuid)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"uuid": exc.detail}) from exc
+        finally:
+            if not was_pinned:
+                unpin_this_thread()
+
     @transaction.atomic()
     def create(self, validated_data):
         """Override `create`"""
@@ -291,15 +310,7 @@ class EntitySerializer(serializers.ModelSerializer):
         entity_uuid = validated_data.get("uuid")
 
         if entity_uuid is not None:
-            # A submission creating the same Entity holds these locks, so wait
-            # for it instead of deadlocking on the insert
-            lock_entity_ids({(entity_list.pk, str(entity_uuid))})
-
-            with use_master:
-                try:
-                    self.validate_uuid(entity_uuid)
-                except serializers.ValidationError as exc:
-                    raise serializers.ValidationError({"uuid": exc.detail}) from exc
+            self._lock_uuid(entity_uuid)
 
         entity = super().create(
             {

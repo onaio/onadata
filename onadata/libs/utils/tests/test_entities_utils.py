@@ -16,6 +16,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from multidb.pinning import this_thread_is_pinned, unpin_this_thread, use_master
 from rest_framework.exceptions import ValidationError
 
 from onadata.apps.logger.models import (
@@ -2900,6 +2901,22 @@ class ImportEntitiesFromCSVTestCase(TestBase):
         self.assertEqual(
             str(Entity.objects.first().uuid), "dbee4c32-a922-451c-9df7-42f40bf78f48"
         )
+
+    def test_pinned_caller_unpins_after_create_with_uuid(self):
+        """A caller that pinned the thread can still unpin it after the import"""
+        csv_file = self._create_csv_file(
+            "label,species,circumference_cm,uuid\n"
+            "300cm purpleheart,purpleheart,300,dbee4c32-a922-451c-9df7-42f40bf78f48\n"
+        )
+        unpin_this_thread()
+
+        # Tests run this task inline, where it pins the thread itself
+        with patch("onadata.apps.logger.tasks.adjust_elist_num_entities_async.delay"):
+            with use_master:
+                list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(Entity.objects.count(), 1)
+        self.assertFalse(this_thread_is_pinned())
 
     def test_default_user(self):
         """Default user is None if not provided"""
