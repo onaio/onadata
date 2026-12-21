@@ -180,7 +180,7 @@ class TestRoleChangeConcurrency(TestBase):
         """
         ReadOnlyRole.add(self.alice, self.xform)
         self.assertEqual(self._direct_perms(), _form_perms(ReadOnlyRole))
-        self.assertTrue(_form_perms(ReadOnlyRole) < _form_perms(DataEntryRole))
+        self.assertLess(_form_perms(ReadOnlyRole), _form_perms(DataEntryRole))
 
         errors = self._race(
             self._on_form(DataEntryRole.add),

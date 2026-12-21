@@ -204,10 +204,9 @@ class TestPermissions(TestBase):
 
         self.assertEqual(trace, [])
         self.assertEqual(self._group_perm_row_ids(group), row_ids)
-        self.assertTrue(
-            set(OwnerRole.class_to_permissions[type(self.xform)]).issubset(
-                set(get_group_perms(group, self.xform))
-            )
+        self.assertLessEqual(
+            set(OwnerRole.class_to_permissions[type(self.xform)]),
+            set(get_group_perms(group, self.xform)),
         )
 
     def test_role_add_gives_own_perms_despite_group_perms(self):
