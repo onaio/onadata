@@ -4,7 +4,7 @@ ODK Briefcase API and a REST API to manage data analysis, collection and
 visualization.
 """
 
-__version__ = "5.31.9"
+__version__ = "5.31.10"
 
 
 # This will make sure the app is always imported when

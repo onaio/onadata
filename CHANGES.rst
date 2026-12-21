@@ -3,6 +3,51 @@ Changelog for Onadata
 
 ``* represents releases that introduce new migrations``
 
+v5.31.10(2026-12-21)*
+---------------------
+- feat: compress CSV form media downloads
+  [@ukanga]
+  `PR #3379 https://github.com/onaio/onadata/pull/3379`
+- fix: patch OpenSSL and update Python dependencies, including Django 5.2.19 and 5.2.20 security fixes
+  [@ukanga]
+  `PR #3381 https://github.com/onaio/onadata/pull/3381`
+- fix: submissions no longer update soft-deleted entities
+  [@kelvin-muchiri]
+  `PR #3383 https://github.com/onaio/onadata/pull/3383`
+- fix: serve static files with their content type from the Docker image
+  [@kelvin-muchiri]
+  `PR #3388 https://github.com/onaio/onadata/pull/3388`
+- fix: run SessionMiddleware before CommonMiddleware
+  [@FrankApiyo]
+  `PR #3326 https://github.com/onaio/onadata/pull/3326`
+- fix: re-saving a submission no longer re-applies its entity update
+  [@kelvin-muchiri]
+  `PR #3371 https://github.com/onaio/onadata/pull/3371`
+- test: stop three API tests failing at random
+  [@kelvin-muchiri]
+  `PR #3389 https://github.com/onaio/onadata/pull/3389`
+- fix: leave form definitions out when listing a form's exports
+  [@kelvin-muchiri]
+  `PR #3386 https://github.com/onaio/onadata/pull/3386`
+- perf: add a composite index for messaging
+  [@ukanga]
+  `PR #3392 https://github.com/onaio/onadata/pull/3392`
+- fix: editing a submission leaves entities it already updated unchanged
+  [@kelvin-muchiri]
+  `PR #3393 https://github.com/onaio/onadata/pull/3393`
+- fix: a blank field in an entity update submission clears the property
+  [@kelvin-muchiri]
+  `PR #3382 https://github.com/onaio/onadata/pull/3382`
+- fix: reject malformed entity IDs in submissions
+  [@ukanga]
+  `PR #3395 https://github.com/onaio/onadata/pull/3395`
+- fix: refuse expired and malformed step-up grants
+  [@FrankApiyo]
+  `PR #3409 https://github.com/onaio/onadata/pull/3409`
+- ci: enforce commit message standards
+  [@ukanga]
+  `PR #3413 https://github.com/onaio/onadata/pull/3413`
+
 v5.31.9(2026-12-01)
 --------------------
 - fix: keep audit logs sent with submissions
