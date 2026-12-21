@@ -258,7 +258,7 @@ A grant works once, for 5 minutes, for one user and one audience. A gated route
 reads the grant from the header only, never from the body or the query string.
 Every refusal (no grant, a spent grant, a grant for another user or audience)
 gets the same ``401``. The text does not say why. A refused grant is not a
-failed code: it does not count toward the sign-in lockout and sends no email.
+failed code. It does not count toward the sign-in lockout and sends no email.
 The request spends the grant only after its other checks pass, so a request
 that fails one of the checks before the spend keeps its grant. The challenge
 and every success have ``Cache-Control: no-store``.
@@ -291,9 +291,9 @@ call. A route added later stays open until its audience is listed.
 
     TWO_FACTOR_STEP_UP_ENFORCED = frozenset({"regenerate-api-key"})
 
-A gate needs ``ENABLE_TWO_FACTOR`` and a cache that all workers share and that
-reads from the server it writes to (no read replicas), such as Redis. These
-system checks report a list that cannot work:
+A gate needs ``ENABLE_TWO_FACTOR`` and a cache that all workers share, such as
+Redis. The cache must read from the server it writes to, so a cache with read
+replicas does not work. These system checks report a list that cannot work:
 
 - ``api.E006`` (error): an audience that no gated route uses.
 - ``api.E007`` (error): the default cache is ``DummyCache``.

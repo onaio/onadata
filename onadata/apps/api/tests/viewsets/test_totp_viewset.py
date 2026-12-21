@@ -719,8 +719,8 @@ class TestTOTPViewSet(TestAbstractViewSet):
 
     @override_settings(TWO_FACTOR_STEP_UP_AUDIENCES=frozenset())
     def test_verify_knows_every_gated_route_audience(self):
-        """A gated route's audience needs no setting: without it, verify
-        answers 400 and the route can never be passed."""
+        """A gated route's audience needs no setting. Without it, verify would
+        answer 400 and the route could never be passed."""
         device = self._enroll()
         with next_totp_window():
             response = self._verify(

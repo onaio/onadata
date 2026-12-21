@@ -5,7 +5,7 @@ grant before the action runs. The action spends the grant after its last check
 that can fail, so a request that fails one of the checks before the spend
 keeps its grant.
 
-A refusal is not a failed code: it never counts toward the sign-in lockout and
+A refusal is not a failed code. It never counts toward the sign-in lockout and
 never alerts the owner, so a link from another site cannot lock a user out.
 """
 
@@ -143,8 +143,8 @@ class StepUpMixin:
         return super().handle_exception(exc)
 
     def finalize_response(self, request, response, *args, **kwargs):
-        """Forbid storing the challenge and every success: a success carries
-        a new secret."""
+        """Forbid storing the challenge and every success, because a success
+        carries a new secret."""
         response = super().finalize_response(request, response, *args, **kwargs)
         if self.step_up_route is not None:
             response["Cache-Control"] = "no-store"

@@ -150,7 +150,7 @@ TEST_ENCRYPTION_KEY = Fernet.generate_key().decode()
 ENFORCED = frozenset(row.audience for row in STEP_UP_ROUTES)
 
 
-# A private LocMem cache: other settings may point the default at a shared
+# A private LocMem cache. Other settings may point the default at a shared
 # Redis, which a test must not clear.
 @override_settings(
     ENABLE_TWO_FACTOR=True,
@@ -401,7 +401,8 @@ class TestStepUpGate(TestAbstractViewSet):
         CORS_ALLOWED_ORIGINS=["https://client.example"],
     )
     def test_a_browser_on_another_origin_may_send_the_grant_header(self):
-        """The defaults stay allowed: a bare list would drop ``authorization``."""
+        """The defaults stay allowed, because a bare list would drop
+        ``authorization``."""
         for _row, name, _cls in self.routes:
             with self.subTest(route=name):
                 response = Client().options(
@@ -430,10 +431,10 @@ class TestStepUpGate(TestAbstractViewSet):
         """The error-report frames of a request that fails with ``error``,
         by default in the grant cache.
 
-        Frames from this file are left out: they hold the grant as a test
-        local, and no deployed request runs them. An entry with no frame (a
+        Frames from this file are left out, because they hold the grant as a
+        test local, and no deployed request runs them. An entry with no frame (a
         chained exception that has no traceback) holds no variables."""
-        # Not assertRaises: it drops the traceback.
+        # Not assertRaises, because it drops the traceback.
         try:
             view(request)
         except error as raised:
@@ -528,7 +529,8 @@ class TestStepUpGate(TestAbstractViewSet):
             self.assertNotIn(grant, str(frame["vars"]), f"{frame['function']} shows it")
 
     def test_a_failed_token_rotation_keeps_the_grant(self):
-        """Spent late: a rotation that fails keeps its grant for the retry."""
+        """The grant is spent late. A rotation that fails keeps its grant for
+        the retry."""
         grant = _issue_grant(self.user, "regenerate-api-key")
         Token.objects.filter(user=self.user).delete()
         url = reverse("connect-regenerate-auth-token")
@@ -542,7 +544,7 @@ class TestStepUpGate(TestAbstractViewSet):
         self.assertEqual(passed.status_code, 201)
 
     def test_a_lost_event_does_not_change_the_answer(self):
-        """An event is a record: a failed write is logged, and the gate still
+        """An event is a record. A failed write is logged, and the gate still
         challenges, passes or spends as it would. Each test runs inside a
         transaction, so a database error here is one inside an atomic block."""
 

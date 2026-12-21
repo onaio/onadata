@@ -171,7 +171,7 @@ def _grant_cache_messages():
 
 def _is_audience_collection(value) -> bool:
     """A str is a collection too, and would become a set of its letters. An
-    iterator is refused: the first read in a worker would use it up."""
+    iterator is refused, because the first read in a worker would use it up."""
     return (
         isinstance(value, Collection)
         and not isinstance(value, str)

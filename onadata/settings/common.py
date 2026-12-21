@@ -156,15 +156,16 @@ TWO_FACTOR_SMS_GATEWAY = None
 # knows the two-factor operations and every audience in
 # onadata.apps.api.step_up_routes, and refuses anything else, so a client typo
 # cannot spend a code on a grant nothing will honour. A deployment whose client
-# gates more of its own adds them, rather than OnaData naming actions it does
-# not check.
+# gates other actions adds their audiences here. OnaData does not list actions
+# it does not check.
 TWO_FACTOR_STEP_UP_AUDIENCES = frozenset(
     {"enroll-start", "disable", "recovery-generate", "recovery-view"}
 )
 
 # The step-up audiences whose routes demand a grant, from
-# onadata.apps.api.step_up_routes. Empty: no route is gated. A list, not a
-# switch, so a route added later stays open until a deployment lists it.
+# onadata.apps.api.step_up_routes. While it is empty, no route is gated. It is a
+# list and not a switch, so a route added later stays open until a deployment
+# lists it.
 TWO_FACTOR_STEP_UP_ENFORCED = frozenset()
 
 # Demand the account password before a first authenticator enrolment, where
