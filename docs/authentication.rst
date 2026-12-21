@@ -275,8 +275,7 @@ session, SSO or API token credential.
 
 A user with no confirmed authenticator passes with no grant. The gate records a
 ``step_up_skipped`` event for it. So a gate protects only users with an
-authenticator. ``/api/v1/totp/status`` returns ``"managedBy": "onadata"``, so
-a client can tell that OnaData asks for the code.
+authenticator.
 
 Every outcome is recorded as a messaging event on the user. See
 :doc:`messaging`.
