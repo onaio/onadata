@@ -161,7 +161,7 @@ class ConnectViewSet(
             raise ParseError(_(" Token not found!"))
         self.spend_step_up(request)
         tokens.delete()
-        new_token = Token.objects.create(user=request.user)
+        new_token, _created = Token.objects.get_or_create(user=request.user)
 
         return Response(data=new_token.key, status=status.HTTP_201_CREATED)
 

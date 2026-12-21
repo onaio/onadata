@@ -17,6 +17,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, transaction
+from django.db.models import QuerySet
 from django.db.models.deletion import Collector
 from django.test import (
     Client,
@@ -607,6 +608,31 @@ class TestStepUpGate(TestAbstractViewSet):
 
         self.assertIsNotNone(before)
         self.assertEqual(_api_token(self.user), before)
+
+    def test_a_rotation_that_races_another_answers_with_the_current_key(self):
+        """Another rotation can insert a token between this one's delete and
+        its create. The request must not fail after it spends its grant."""
+        old_key = _api_token(self.user)
+        self.assertIsNotNone(old_key)
+        grant = _issue_grant(self.user, "regenerate-api-key")
+        real_delete = QuerySet.delete
+
+        def delete_then_race(queryset):
+            result = real_delete(queryset)
+            if queryset.model is Token:
+                Token.objects.create(user=self.user)
+            return result
+
+        with patch.object(QuerySet, "delete", delete_then_race):
+            response = self.client.get(
+                reverse("connect-regenerate-auth-token"),
+                HTTP_X_STEP_UP_TOKEN=grant,
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertNotEqual(response.json(), old_key)
+        self.assertEqual(Token.objects.filter(user=self.user).count(), 1)
+        self.assertEqual(response.json(), _api_token(self.user))
 
     def test_a_grant_that_loses_the_spend_is_challenged(self):
         """Two requests can both find one grant live. Only the one whose delete
