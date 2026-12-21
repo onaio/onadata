@@ -208,11 +208,11 @@ authenticator app.
 Gated routes
 ~~~~~~~~~~~~
 
-==========================================  ======================  =======
+==========================================  ======================  =========
 Route                                       Audience                Methods
-==========================================  ======================  =======
-``/api/v1/user/regenerate_auth_token``      ``regenerate-api-key``  All
-==========================================  ======================  =======
+==========================================  ======================  =========
+``/api/v1/user/regenerate_auth_token``      ``regenerate-api-key``  GET, HEAD
+==========================================  ======================  =========
 
 The list is ``STEP_UP_ROUTES`` in ``onadata/apps/api/step_up_routes.py``. A row
 also gates the same action on every subclass of its viewset. This first route
