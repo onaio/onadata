@@ -112,7 +112,8 @@ def _spend_grant(user, audience: str, grant: str) -> bool:
     """Redeem a grant, once. False if it is malformed, expired, already spent,
     or minted for another user or operation.
 
-    A value without that shape never reaches the hash or the cache. The read
+    A value that does not match ``_GRANT_SHAPE`` never reaches the hash or
+    the cache: encoding a lone surrogate for the hash raises. The read
     refuses an expired grant on the backends that drop expired entries only
     on read. The delete then decides a race:
     ``cache.delete`` reports whether it removed anything, so two requests
