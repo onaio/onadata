@@ -152,8 +152,8 @@ class ConnectViewSet(
 
         Allows a user to expire and create a new API Token.
         """
-        # On the primary: a replica could still show a token that a rotation
-        # has replaced, and the create below would then fail after the spend.
+        # On the primary, so a token that the replica has not replayed yet is
+        # still found.
         tokens = Token.objects.using(router.db_for_write(Token)).filter(
             user=request.user
         )
