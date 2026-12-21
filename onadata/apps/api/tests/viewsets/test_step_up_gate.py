@@ -628,6 +628,7 @@ class TestStepUpGateWithReplica(TransactionTestCase):
     because lagging_replica() cannot see a TestCase's uncommitted rows."""
 
     def test_a_device_the_replica_has_not_seen_is_still_challenged(self):
+        """A device confirmed after the replica's snapshot still gets the challenge."""
         user = get_user_model().objects.create_user("bob", password="bobbobbob")
         token, _created = Token.objects.get_or_create(user=user)
         name = "connect-regenerate-auth-token"
