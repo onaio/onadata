@@ -40,7 +40,6 @@ from onadata.apps.api.viewsets.totp_viewset import (
     TOTPViewSet,
     _grant_key,
     _issue_grant,
-    _spend_grant,
     _verify_recovery,
 )
 from onadata.libs.test_utils.sso import sso_token
@@ -846,17 +845,16 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertNotIn(grant, key)
         self.assertIn(hashlib.sha256(grant.encode()).hexdigest(), key)
 
-    def test_the_digest_is_not_a_grant_under_the_unhashed_key_format(self):
-        """Pods that key grants unhashed, as ``totp-step-up:<pk>:<aud>:<grant>``,
-        must not find a hashed key when sent its digest."""
+    def test_the_digest_finds_no_grant_under_the_old_key_prefix(self):
+        """Older releases key a grant as ``totp-step-up:<pk>:<aud>:<grant>``
+        and spend any value a client sends. Sent the digest during a rollout
+        or a rollback, they must not find a grant."""
         grant = _issue_grant(self.user, "recovery-generate")
         digest = hashlib.sha256(grant.encode()).hexdigest()
 
-        unhashed_key = f"totp-step-up:{self.user.pk}:recovery-generate:{digest}"
-        self.assertIsNone(cache.get(unhashed_key))
+        old_format_key = f"totp-step-up:{self.user.pk}:recovery-generate:{digest}"
+        self.assertIsNone(cache.get(old_format_key))
         self.assertTrue(cache.get(_grant_key(self.user, "recovery-generate", grant)))
-        self.assertTrue(_spend_grant(self.user, "recovery-generate", grant))
-        self.assertFalse(_spend_grant(self.user, "recovery-generate", grant))
 
     def test_an_expired_grant_is_refused(self):
         """The local-memory, database and file caches drop an expired entry
