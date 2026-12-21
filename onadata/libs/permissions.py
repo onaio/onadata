@@ -201,9 +201,9 @@ class Role:
         role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
         with _perm_change(user, obj):
             current_perms = _get_direct_perms(user, obj)
-            for codename in sorted(role_perms - current_perms):
+            for codename in role_perms - current_perms:
                 assign_perm(codename, user, obj)
-            for codename in sorted(current_perms - role_perms):
+            for codename in current_perms - role_perms:
                 remove_perm(codename, user, obj)
 
     @classmethod
