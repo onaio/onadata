@@ -26,9 +26,11 @@ from onadata.libs.models.share_project import ShareProject
 from onadata.libs.permissions import (
     DataEntryOnlyRole,
     DataEntryRole,
+    OwnerRole,
     ReadOnlyRole,
     Role,
 )
+from onadata.libs.utils.user_auth import get_user_default_project
 
 User = get_user_model()
 
@@ -65,9 +67,12 @@ class TestRoleChangeConcurrency(TestBase):
             User.objects.get(pk=self.alice.pk), XForm.objects.get(pk=self.xform.pk)
         )
 
-    def _race(self, first_change, second_change):
+    def _race(self, first_change, second_change, second_waits=True):
         """Hold first_change after its read of the current perms, run
-        second_change, then let first_change write. Return the errors."""
+        second_change, then let first_change write. Return the errors.
+
+        When second_waits is False, second_change must end while
+        first_change is held."""
         # pylint: disable-next=protected-access
         real_get_direct_perms = permissions._get_direct_perms
         first_read = threading.Event()
@@ -80,7 +85,7 @@ class TestRoleChangeConcurrency(TestBase):
             perms = real_get_direct_perms(user_or_group, obj)
             if not first_read.is_set():
                 first_read.set()
-                release.wait(timeout=WAIT)
+                release.wait(timeout=WAIT * 3)
             return perms
 
         def run(change):
@@ -102,7 +107,14 @@ class TestRoleChangeConcurrency(TestBase):
                     first_read.wait(timeout=WAIT), "the first change never read"
                 )
                 second.start()
-                second.join(timeout=SECOND_CHANGE_GRACE)
+                if second_waits:
+                    second.join(timeout=SECOND_CHANGE_GRACE)
+                else:
+                    second.join(timeout=WAIT)
+                    self.assertTrue(first.is_alive(), "the first change was not held")
+                    self.assertFalse(
+                        second.is_alive(), "the second change waited for the first one"
+                    )
             finally:
                 release.set()
                 first.join(timeout=WAIT)
@@ -186,3 +198,32 @@ class TestRoleChangeConcurrency(TestBase):
                 (_project_perms(ReadOnlyRole), _form_perms(ReadOnlyRole)),
             ],
         )
+
+    @patch(
+        "onadata.libs.models.share_project.propagate_project_permissions_async"
+        ".apply_async"
+    )
+    def test_share_does_not_hold_up_the_user_in_another_project(self, _mock):
+        """
+        While a share of one project to a user runs, a role change for that
+        user in another project does not wait for it.
+        """
+        other_project = get_user_default_project(self.alice)
+        self.assertNotEqual(other_project.pk, self.project.pk)
+
+        errors = self._race(
+            lambda: ShareProject(
+                Project.objects.get(pk=self.project.pk),
+                self.alice.username,
+                ReadOnlyRole.name,
+            ).save(),
+            lambda: OwnerRole.add(
+                User.objects.get(pk=self.alice.pk),
+                Project.objects.get(pk=other_project.pk),
+            ),
+            second_waits=False,
+        )
+
+        self.assertEqual(errors, [])
+        self.assertTrue(OwnerRole.user_has_role(self.alice, other_project))
+        self.assertTrue(ReadOnlyRole.user_has_role(self.alice, self.project))
