@@ -9,6 +9,7 @@ from django.core.exceptions import MultipleObjectsReturned
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.views.decorators.debug import sensitive_variables
 
 from guardian.shortcuts import get_objects_for_user
 from multidb.pinning import use_master
@@ -143,6 +144,7 @@ class ConnectViewSet(
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(methods=["GET"], detail=False)
+    @sensitive_variables("token", "new_token")
     def regenerate_auth_token(self, request, *args, **kwargs):
         """
         Implements the /regenerate_auth_token endpoint

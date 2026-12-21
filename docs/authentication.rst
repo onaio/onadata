@@ -320,8 +320,8 @@ Other settings for a gate:
 - Add ``x-step-up-token`` and ``grant`` to the Sentry scrubber denylist.
   Django error reports hide this header, because its name contains
   ``TOKEN``. They also hide the grant in the local variables of the
-  functions that check or spend it. The Sentry denylist matches exact keys
-  only.
+  functions that issue, check or spend it, and the API key in the token
+  rotation action. The Sentry denylist matches exact keys only.
 - Keep the session cookie ``SameSite=Lax`` or ``Strict``.
 
 Making CORS - Cross-Origin Resource Sharing - requests to the Ona API

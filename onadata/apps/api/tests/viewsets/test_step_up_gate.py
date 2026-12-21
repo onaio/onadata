@@ -438,7 +438,8 @@ class TestStepUpGate(TestAbstractViewSet):
 
     def test_error_reports_hide_the_grant_in_every_frame(self):
         """A cache failure while the gate checks or spends a grant, or while a
-        two-factor action spends one, shows the grant in no frame variable."""
+        two-factor action spends one, shows the grant and the API key in no
+        frame variable."""
         self.assertFalse(settings.DEBUG)
         regenerate = ConnectViewSet.as_view({"get": "regenerate_auth_token"})
         disable = TOTPViewSet.as_view({"post": "disable"})
@@ -447,6 +448,7 @@ class TestStepUpGate(TestAbstractViewSet):
             "gate spend": ("delete", regenerate, "_spend_grant"),
             "two-factor spend": ("get", disable, "_spend_grant"),
         }
+        api_key = Token.objects.get(user=self.user).key
         for label, (failing, view, holder) in cases.items():
             audience = "regenerate-api-key" if view is regenerate else AUDIENCE_DISABLE
             grant = _issue_grant(self.user, audience)
@@ -467,9 +469,10 @@ class TestStepUpGate(TestAbstractViewSet):
                 names = [frame["function"] for frame in frames]
                 self.assertIn(holder, names)
                 for frame in frames:
-                    self.assertNotIn(
-                        grant, str(frame["vars"]), f"{frame['function']} shows it"
-                    )
+                    for secret in (grant, api_key):
+                        self.assertNotIn(
+                            secret, str(frame["vars"]), f"{frame['function']} shows it"
+                        )
 
     def test_error_reports_hide_a_grant_being_issued(self):
         """A cache failure while a grant is stored shows it in no frame variable."""
