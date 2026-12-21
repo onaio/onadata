@@ -251,11 +251,13 @@ class TestStepUpGate(TestAbstractViewSet):
             }
             before = self._state(name)
             bodies = set()
-            for label, call in cases.items():
-                with self.subTest(route=name, grant=label):
-                    response = self._call(name, **call)
-                    self.assert_challenged(response, row)
-                    bodies.add(response.content)
+            late = AssertionError("refused late, not in initial()")
+            with patch("onadata.apps.api.step_up._spend_grant", side_effect=late):
+                for label, call in cases.items():
+                    with self.subTest(route=name, grant=label):
+                        response = self._call(name, **call)
+                        self.assert_challenged(response, row)
+                        bodies.add(response.content)
             self.assertEqual(len(bodies), 1, "every refusal has the same body")
             self.assertEqual(self._state(name), before)
 
