@@ -30,6 +30,12 @@ from django.views.debug import ExceptionReporter, SafeExceptionReporterFilter
 from actstream.models import Action
 from cryptography.fernet import Fernet
 from django_otp.plugins.otp_static.models import StaticDevice
+from multidb.pinning import (
+    pin_this_thread,
+    this_thread_is_pinned,
+    unpin_this_thread,
+    use_master,
+)
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import Throttled
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -621,6 +627,23 @@ class TestStepUpGate(TestAbstractViewSet):
                     [verb for verb, _description in self._events()],
                     ["step_up_refused"],
                 )
+
+    def test_reading_enrolment_leaves_the_pin_as_it_was(self):
+        """_has_second_factor leaves the thread's pin as it found it, also
+        inside an outer use_master, as when OperationalErrorMiddleware retries
+        a request."""
+        was_pinned = this_thread_is_pinned()
+        self.addCleanup(pin_this_thread if was_pinned else unpin_this_thread)
+        for pinned in (False, True):
+            with self.subTest(pinned=pinned):
+                (pin_this_thread if pinned else unpin_this_thread)()
+                self.assertTrue(_has_second_factor(self.user))
+                self.assertEqual(this_thread_is_pinned(), pinned)
+        unpin_this_thread()
+        with use_master:
+            self.assertTrue(this_thread_is_pinned())
+            self.assertTrue(_has_second_factor(self.user))
+        self.assertFalse(this_thread_is_pinned())
 
     def test_the_gate_runs_after_the_throttle(self):
         """A throttled caller gets 429, with no challenge and no event."""
