@@ -728,8 +728,9 @@ class TestStepUpGateWithReplica(TransactionTestCase):
         self.assertEqual(_api_token(user), token.key)
 
     def test_a_rotation_the_replica_has_not_seen_rotates_again(self):
-        """A rotation deletes every token of the user, so a second rotation
-        inside the replica's lag replaces the current key."""
+        """A rotation deletes the token by user on the primary, not by the key
+        it read. So a second rotation inside the replica's lag replaces the
+        current key."""
         user = get_user_model().objects.create_user("bob", password="bobbobbob")
         EncryptedTOTPDevice.objects.create(
             user=user, name=TOTP_DEVICE_NAME, confirmed=True
