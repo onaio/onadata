@@ -56,8 +56,8 @@ accepts any UUID and lets an update change it.
   and can't fix the submission. Refusing it loses field work.
 - **Require `baseVersion` on every API update.** This breaks existing API
   clients and CSV import updates.
-- **Keep allowing id changes.** A device treats a renamed entity as a new one and
-  keeps the old one forever.
+- **Keep allowing id changes.** A device treats a renamed entity as a new one,
+  and the offline updates it holds for the old id are lost.
 
 ## Consequences
 
