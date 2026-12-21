@@ -839,6 +839,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
         with patch("onadata.apps.api.viewsets.totp_viewset.cache.set") as grant_set:
             grant = _issue_grant(self.user, "recovery-generate")
 
+        grant_set.assert_called_once()
         key = grant_set.call_args.args[0]
         self.assertEqual(key, _grant_key(self.user, "recovery-generate", grant))
         self.assertFalse(key.startswith("totp-step-up:"))
