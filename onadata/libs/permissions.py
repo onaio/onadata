@@ -3,14 +3,15 @@
 Permissions module.
 """
 
+import hashlib
 import json
 from collections import defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 from django.apps import apps
 from django.contrib.auth.models import Group
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.db.models.base import ModelBase
 from django.http import Http404
@@ -113,6 +114,26 @@ def _get_direct_perms(user_or_group, obj):
     return set(guardian_shortcuts.get_user_perms(user_or_group, obj))
 
 
+@contextmanager
+def _perm_change(user_or_group):
+    """Run the user's or group's permission changes one transaction at a time.
+
+    The lock is per user or group, not per object, so that a transaction that
+    changes many objects holds one lock and cannot fill the lock table.
+    """
+    with _read_from_primary(), transaction.atomic():
+        if connection.vendor == "postgresql":
+            kind = "group" if isinstance(user_or_group, Group) else "user"
+            name = f"onadata-role:{kind}:{user_or_group.pk}"
+            digest = hashlib.blake2b(name.encode(), digest_size=8).digest()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(%s)",
+                    [int.from_bytes(digest, "big", signed=True)],
+                )
+        yield
+
+
 class Role:
     """
     Base Role class.
@@ -123,8 +144,9 @@ class Role:
 
     @classmethod
     def _remove_obj_permissions(cls, user, obj):
-        for perm in get_perms(user, obj):
-            remove_perm(perm, user, obj)
+        with _perm_change(user):
+            for perm in get_perms(user, obj):
+                remove_perm(perm, user, obj)
 
     @classmethod
     def remove_obj_permissions(cls, user, obj):
@@ -142,11 +164,13 @@ class Role:
         not lose access while the role is applied again. Permissions that
         come from a group are left alone. Current permissions are read from
         the primary database, since a replica can lag behind a recent change.
-        Guardian reports no permissions for inactive users, so their extra
-        permissions are not removed.
+        Changes for the same user or group run one at a time, so each one
+        reads the permissions the last one wrote. Guardian reports no
+        permissions for inactive users, so their extra permissions are not
+        removed.
         """
         role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
-        with _read_from_primary(), transaction.atomic():
+        with _perm_change(user):
             current_perms = _get_direct_perms(user, obj)
             for codename in sorted(role_perms - current_perms):
                 assign_perm(codename, user, obj)

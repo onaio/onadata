@@ -1,0 +1,188 @@
+# -*- coding: utf-8 -*-
+"""Concurrency tests for role changes on one user.
+
+TestBase is a TransactionTestCase: each thread has its own connection, and
+the fixture must be committed for the other connections to see it.
+
+The first change stops right after it reads the user's current permissions,
+and the second change runs while it is held. Without the lock, the second
+change finishes within SECOND_CHANGE_GRACE and the first one then writes from
+a stale read. With the lock, the result does not depend on timing.
+"""
+
+import threading
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+
+from guardian.shortcuts import get_user_perms
+
+from onadata.apps.logger.models.project import Project
+from onadata.apps.logger.models.xform import XForm
+from onadata.apps.main.tests.test_base import TestBase
+from onadata.libs import permissions
+from onadata.libs.models.share_project import ShareProject
+from onadata.libs.permissions import (
+    DataEntryOnlyRole,
+    DataEntryRole,
+    ReadOnlyRole,
+    Role,
+)
+
+User = get_user_model()
+
+WAIT = 10
+# How long the second change gets to finish while the first one is held.
+# Unserialized, it needs a few queries; serialized, it waits all of this.
+SECOND_CHANGE_GRACE = 2
+
+
+def _form_perms(role):
+    return set(role.class_to_permissions[XForm])
+
+
+def _project_perms(role):
+    return set(role.class_to_permissions[Project])
+
+
+class TestRoleChangeConcurrency(TestBase):
+    """Two changes to one user's role do not mix."""
+
+    def setUp(self):
+        super().setUp()
+        self._publish_transportation_form()
+        self.alice = self._create_user("alice", "alice")
+
+    def _direct_perms(self, obj=None):
+        return set(
+            get_user_perms(User.objects.get(pk=self.alice.pk), obj or self.xform)
+        )
+
+    def _on_form(self, change):
+        """Run change on objects loaded by the calling thread."""
+        return lambda: change(
+            User.objects.get(pk=self.alice.pk), XForm.objects.get(pk=self.xform.pk)
+        )
+
+    def _race(self, first_change, second_change):
+        """Hold first_change after its read of the current perms, run
+        second_change, then let first_change write. Return the errors."""
+        # pylint: disable-next=protected-access
+        real_get_direct_perms = permissions._get_direct_perms
+        first_read = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        # Only the first change reads before first_read is set: the second
+        # one starts after it.
+        def hold_first_read(user_or_group, obj):
+            perms = real_get_direct_perms(user_or_group, obj)
+            if not first_read.is_set():
+                first_read.set()
+                release.wait(timeout=WAIT)
+            return perms
+
+        def run(change):
+            try:
+                change()
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                errors.append(error)
+            finally:
+                connection.close()
+
+        first = threading.Thread(target=run, args=(first_change,))
+        second = threading.Thread(target=run, args=(second_change,))
+        with patch(
+            "onadata.libs.permissions._get_direct_perms", side_effect=hold_first_read
+        ):
+            try:
+                first.start()
+                self.assertTrue(
+                    first_read.wait(timeout=WAIT), "the first change never read"
+                )
+                second.start()
+                second.join(timeout=SECOND_CHANGE_GRACE)
+            finally:
+                release.set()
+                first.join(timeout=WAIT)
+                if second.ident is not None:
+                    second.join(timeout=WAIT)
+
+        self.assertFalse(first.is_alive(), "the first change did not finish")
+        self.assertFalse(second.is_alive(), "the second change did not finish")
+        return errors
+
+    def test_two_role_changes_leave_one_complete_role(self):
+        """
+        DataEntryOnlyRole drops export and data access; ReadOnlyRole drops
+        submission access. Each must see the other's result, or the user is
+        left with view access alone, which is no role.
+        """
+        DataEntryRole.add(self.alice, self.xform)
+        self.assertEqual(self._direct_perms(), _form_perms(DataEntryRole))
+
+        errors = self._race(
+            self._on_form(ReadOnlyRole.add), self._on_form(DataEntryOnlyRole.add)
+        )
+
+        self.assertEqual(errors, [])
+        self.assertIn(
+            self._direct_perms(),
+            [_form_perms(ReadOnlyRole), _form_perms(DataEntryOnlyRole)],
+        )
+
+    def test_role_change_and_removal_leave_no_partial_role(self):
+        """
+        A removal that runs while a role change is held must not leave the
+        change to add only the perms it thought were missing.
+        """
+        ReadOnlyRole.add(self.alice, self.xform)
+        self.assertEqual(self._direct_perms(), _form_perms(ReadOnlyRole))
+        self.assertTrue(_form_perms(ReadOnlyRole) < _form_perms(DataEntryRole))
+
+        errors = self._race(
+            self._on_form(DataEntryRole.add),
+            self._on_form(Role.remove_obj_permissions),
+        )
+
+        self.assertEqual(errors, [])
+        self.assertIn(self._direct_perms(), [set(), _form_perms(DataEntryRole)])
+
+    @patch(
+        "onadata.libs.models.share_project.propagate_project_permissions_async"
+        ".apply_async"
+    )
+    def test_project_share_and_removal_leave_one_state(self, _mock_propagate):
+        """
+        A share and a removal of one project for the same user leave the role
+        on the project and its form, or no role on either.
+        """
+        DataEntryRole.add(self.alice, self.project)
+        DataEntryRole.add(self.alice, self.xform)
+        self.assertEqual(list(self.project.xform_set.all()), [self.xform])
+        self.assertEqual(
+            self._direct_perms(self.project), _project_perms(DataEntryRole)
+        )
+        self.assertEqual(self._direct_perms(), _form_perms(DataEntryRole))
+
+        def share(remove):
+            return lambda: ShareProject(
+                Project.objects.get(pk=self.project.pk),
+                self.alice.username,
+                ReadOnlyRole.name,
+                remove,
+            ).save()
+
+        # The share's first read is its project read, made under the user's
+        # lock and before it touches the form.
+        errors = self._race(share(False), share(True))
+
+        self.assertEqual(errors, [])
+        self.assertIn(
+            (self._direct_perms(self.project), self._direct_perms()),
+            [
+                (set(), set()),
+                (_project_perms(ReadOnlyRole), _form_perms(ReadOnlyRole)),
+            ],
+        )
