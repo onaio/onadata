@@ -89,7 +89,7 @@ LIFECYCLE_AUDIENCES = frozenset(
 def _grant_key(user, audience: str, grant: str) -> str:
     """Cache clients and their tracing record keys, so a key holds a digest."""
     digest = hashlib.sha256(grant.encode()).hexdigest()
-    return f"totp-step-up:{user.pk}:{audience}:{digest}"
+    return f"totp-step-up-grant:{user.pk}:{audience}:{digest}"
 
 
 def _issue_grant(user, audience: str) -> str:
