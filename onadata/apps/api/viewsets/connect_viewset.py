@@ -6,6 +6,7 @@ User authentication API support to access API tokens.
 """
 
 from django.core.exceptions import MultipleObjectsReturned
+from django.db import router
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -144,20 +145,22 @@ class ConnectViewSet(
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(methods=["GET"], detail=False)
-    @sensitive_variables("token", "new_token")
+    @sensitive_variables()
     def regenerate_auth_token(self, request, *args, **kwargs):
         """
         Implements the /regenerate_auth_token endpoint
 
         Allows a user to expire and create a new API Token.
         """
-        try:
-            token = Token.objects.get(user=request.user)
-        except Token.DoesNotExist as exc:
-            raise ParseError(_(" Token not found!")) from exc
-
+        # On the primary: a replica could still show a token that a rotation
+        # has replaced, and the create below would then fail after the spend.
+        tokens = Token.objects.using(router.db_for_write(Token)).filter(
+            user=request.user
+        )
+        if not tokens.exists():
+            raise ParseError(_(" Token not found!"))
         self.spend_step_up(request)
-        token.delete()
+        tokens.delete()
         new_token = Token.objects.create(user=request.user)
 
         return Response(data=new_token.key, status=status.HTTP_201_CREATED)

@@ -17,6 +17,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, transaction
+from django.db.models.deletion import Collector
 from django.test import (
     Client,
     SimpleTestCase,
@@ -414,8 +415,9 @@ class TestStepUpGate(TestAbstractViewSet):
         self.assertIn(key, meta)
         self.assertNotEqual(meta[key], "secret-grant")
 
-    def _report_frames(self, view, request):
-        """The error-report frames of a request that fails in the grant cache.
+    def _report_frames(self, view, request, error=ConnectionError):
+        """The error-report frames of a request that fails with ``error``,
+        by default in the grant cache.
 
         Frames from this file are left out: they hold the grant as a test
         local, and no deployed request runs them. An entry with no frame (a
@@ -423,10 +425,10 @@ class TestStepUpGate(TestAbstractViewSet):
         # Not assertRaises: it drops the traceback.
         try:
             view(request)
-        except ConnectionError as error:
-            exc = error
+        except error as raised:
+            exc = raised
         else:
-            self.fail("the cache failure did not reach the caller")
+            self.fail(f"the {error.__name__} did not reach the caller")
         frames = ExceptionReporter(
             None, type(exc), exc, exc.__traceback__
         ).get_traceback_frames()
@@ -473,6 +475,26 @@ class TestStepUpGate(TestAbstractViewSet):
                         self.assertNotIn(
                             secret, str(frame["vars"]), f"{frame['function']} shows it"
                         )
+
+    def test_error_reports_hide_the_api_key_when_the_rotation_fails(self):
+        """A database failure while the old key is deleted shows the key in no
+        frame variable, Django's own deletion frames included."""
+        self.assertFalse(settings.DEBUG)
+        api_key = Token.objects.get(user=self.user).key
+        grant = _issue_grant(self.user, "regenerate-api-key")
+        request = APIRequestFactory().get("/", HTTP_X_STEP_UP_TOKEN=grant)
+        force_authenticate(request, user=self.user)
+        regenerate = ConnectViewSet.as_view({"get": "regenerate_auth_token"})
+        with patch.object(Collector, "delete", side_effect=DatabaseError("down")):
+            frames = self._report_frames(regenerate, request, DatabaseError)
+
+        names = [frame["function"] for frame in frames]
+        self.assertIn("regenerate_auth_token", names)
+        self.assertIn("delete", names)
+        for frame in frames:
+            self.assertNotIn(
+                api_key, str(frame["vars"]), f"{frame['function']} shows it"
+            )
 
     def test_error_reports_hide_a_grant_being_issued(self):
         """A cache failure while a grant is stored shows it in no frame variable."""
@@ -649,3 +671,58 @@ class TestStepUpGateWithReplica(TransactionTestCase):
         self.assertEqual(response.status_code, 401)
         self.assertIn(f'audience="{row.audience}"', response["WWW-Authenticate"])
         self.assertEqual(_api_token(user), token.key)
+
+    def test_a_rotation_the_replica_has_not_seen_rotates_again(self):
+        """A rotation reads the token on the primary, so a second rotation
+        inside the replica's lag replaces the current key."""
+        user = get_user_model().objects.create_user("bob", password="bobbobbob")
+        EncryptedTOTPDevice.objects.create(
+            user=user, name=TOTP_DEVICE_NAME, confirmed=True
+        )
+        first, _created = Token.objects.get_or_create(user=user)
+        view = ConnectViewSet.as_view({"get": "regenerate_auth_token"})
+
+        with lagging_replica():
+            Token.objects.filter(user=user).delete()
+            second = Token.objects.create(user=user)
+            self.assertEqual(
+                Token.objects.get(user=user).key,
+                first.key,
+                "the replica must still see the first token",
+            )
+            grant = _issue_grant(user, "regenerate-api-key")
+            request = APIRequestFactory().get("/", HTTP_X_STEP_UP_TOKEN=grant)
+            force_authenticate(request, user=user)
+            response = view(request)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Token.objects.filter(user=user).count(), 1)
+        self.assertEqual(response.data, _api_token(user))
+        self.assertNotIn(_api_token(user), (first.key, second.key))
+        self.assertFalse(grant_is_live(user, "regenerate-api-key", grant))
+
+    def test_a_token_the_replica_has_not_seen_is_rotated(self):
+        """The token check reads the primary, so a token created inside the
+        replica's lag is found and rotated."""
+        user = get_user_model().objects.create_user("bob", password="bobbobbob")
+        EncryptedTOTPDevice.objects.create(
+            user=user, name=TOTP_DEVICE_NAME, confirmed=True
+        )
+        Token.objects.filter(user=user).delete()
+        view = ConnectViewSet.as_view({"get": "regenerate_auth_token"})
+
+        with lagging_replica():
+            first = Token.objects.create(user=user)
+            self.assertFalse(
+                Token.objects.filter(user=user).exists(),
+                "the replica must not see the token yet",
+            )
+            grant = _issue_grant(user, "regenerate-api-key")
+            request = APIRequestFactory().get("/", HTTP_X_STEP_UP_TOKEN=grant)
+            force_authenticate(request, user=user)
+            response = view(request)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Token.objects.filter(user=user).count(), 1)
+        self.assertNotEqual(_api_token(user), first.key)
+        self.assertFalse(grant_is_live(user, "regenerate-api-key", grant))
