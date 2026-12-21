@@ -281,10 +281,14 @@ class TestStepUpGate(TestAbstractViewSet):
 
     def test_a_refusal_is_not_a_failed_code(self):
         """Refusals never count toward the sign-in lockout or alert the
-        owner, or a link from another site could lock the user out."""
+        owner, or a link from another site could lock the user out. Such a
+        link sends the session cookie and no grant."""
         for row, name, _cls in self.routes:
             for _attempt in range(settings.MAX_LOGIN_ATTEMPTS + 1):
-                self._call(name, grant="x" * 43)
+                for grant in (None, "x" * 43):
+                    self.assert_challenged(
+                        self._call(name, grant=grant, client=self.client), row
+                    )
             with next_totp_window():
                 verified = Client().post(
                     reverse("totp-verify"),
