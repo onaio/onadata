@@ -317,11 +317,14 @@ Other settings for a gate:
 
 - ``CORS_ALLOW_HEADERS`` includes ``x-step-up-token``. A deployment that sets
   its own list must add it.
-- Add ``x-step-up-token`` and ``grant`` to the Sentry scrubber denylist.
-  Django error reports hide this header, because its name contains
-  ``TOKEN``. They also hide the grant in the local variables of the
-  functions that issue, check or spend it, and the API key in the token
-  rotation action. The Sentry denylist matches exact keys only.
+- Add ``x-step-up-token``, ``grant``, ``func_args`` and ``func_kwargs`` to
+  the Sentry scrubber denylist. Django error reports hide this header,
+  because its name contains ``TOKEN``. They also hide the grant in the local
+  variables of the functions that issue, check or spend it, and the API key
+  in the token rotation action. Sentry does not: it sends the local variables
+  of every frame, and its denylist matches exact keys only. Django's
+  ``sensitive_variables`` wrapper keeps the grant in ``func_args`` and
+  ``func_kwargs``.
 - Keep the session cookie ``SameSite=Lax`` or ``Strict``.
 
 Making CORS - Cross-Origin Resource Sharing - requests to the Ona API
