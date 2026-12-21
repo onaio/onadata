@@ -680,7 +680,10 @@ class TOTPViewSet(ViewSet):
             # device class named "default". Deleting only the classes this
             # module creates would report two-factor off while leaving one
             # standing that nothing here can verify, so never removable.
-            for device in devices_for_user(request.user, confirmed=None):
+            # for_verify locks, so the read is on the primary that decided.
+            for device in devices_for_user(
+                request.user, confirmed=None, for_verify=True
+            ):
                 device.delete()
         audit_log(
             Actions.TWO_FACTOR_DISABLED,

@@ -726,3 +726,29 @@ class TestStepUpGateWithReplica(TransactionTestCase):
         self.assertEqual(Token.objects.filter(user=user).count(), 1)
         self.assertNotEqual(_api_token(user), first.key)
         self.assertFalse(grant_is_live(user, "regenerate-api-key", grant))
+
+    def test_disable_removes_a_device_the_replica_has_not_seen(self):
+        """disable deletes on the primary the device it decided on there."""
+        user = get_user_model().objects.create_user(
+            "bob", password="bobbobbob", email="bob@example.com"
+        )
+        view = TOTPViewSet.as_view({"post": "disable"})
+
+        with lagging_replica():
+            device = EncryptedTOTPDevice.objects.create(
+                user=user, name=TOTP_DEVICE_NAME, confirmed=True
+            )
+            self.assertFalse(
+                EncryptedTOTPDevice.objects.filter(user=user).exists(),
+                "the replica must not see the new device yet",
+            )
+            request = APIRequestFactory().post(
+                "/", {"code": current_code(device.key)}, format="json"
+            )
+            force_authenticate(request, user=user)
+            response = view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"enrolled": False})
+        self.assertFalse(EncryptedTOTPDevice.objects.filter(user=user).exists())
+        self.assertEqual(len(mail.outbox), 1)
