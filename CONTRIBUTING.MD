@@ -64,7 +64,8 @@ python -m pip install --upgrade "pip>=26.2.2"
 python -m pip install -r requirements/dev.pip
 ```
 
-Install the pre-commit hooks by running:
+Install both the code and commit message hooks. If you already installed
+the code hooks, run this command again to enable the message check.
 
 ```sh
 pre-commit install
@@ -174,7 +175,45 @@ With the above points in mind feel free to comment on one of our [beginner-frien
 
 ### Git commit messages
 
-Git commits help communicate what has changed within the project. Making it easier to track down changes or implementation within the codebase. Before contributing please read the following article by [Chris Beams](https://chris.beams.io) on [How to Write a Git Commit Message](https://chris.beams.io/posts/git-commit/).
+Ona's commit standards draw on Chris Beams' [How to Write a Git Commit
+Message](https://chris.beams.io/posts/git-commit/) and Tim Pope's
+[A Note About Git Commit Messages](https://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html).
+
+- Keep the subject to 50 characters or fewer. Start with a capitalized
+  imperative verb and omit the trailing period.
+- Add a body when the change needs context. Leave a blank line after the
+  subject and explain what changed and why.
+- Wrap body lines at 72 characters using actual line breaks. Separate
+  paragraphs with a blank line. Start bullets with `- ` and indent
+  continuation lines beneath the text.
+- If the commit resolves an issue, include `Closes #345` in the body
+  with the relevant issue number.
+- Credit anyone who helped write the change. Leave a blank line after
+  the body, then add one `Co-authored-by:` line per contributor. Use an
+  email address linked to their GitHub account and keep each attribution
+  on one line, even if it exceeds 72 characters. See the
+  [co-author credits in this Onadata commit](https://github.com/onaio/onadata/commit/8220b60815d77a8e9ca5a7ceff95c024bd2516f9).
+
+```text
+Handle empty submission responses
+
+Some clients return an empty response when a submission fails.
+Decoding it hides the original error.
+
+Preserve the original error so clients can decide whether to retry.
+
+Closes #345
+
+Co-authored-by: Alex Kim <alex@example.org>
+```
+
+If gitlint rejects a message, edit it and retry `git commit`. If the PR
+check flags the latest commit, use `git commit --amend` to correct it.
+Review the wording and capitalization manually.
+
+When squashing a PR, review the final message in GitHub before merging.
+Count the PR number toward the 50-character limit and rewrap the body.
+The PR check only sees the commits submitted for review.
 
 ### Python styleguide
 
