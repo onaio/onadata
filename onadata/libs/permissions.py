@@ -889,16 +889,12 @@ def filter_queryset_xform_meta_perms_sql(xform, user, query):
     raise NoRecordsPermission()
 
 
-def set_project_perms_to_object(
-    obj: Any, project: Project, project_users: list[dict] | None = None
-) -> None:
+def set_project_perms_to_object(obj: Any, project: Project) -> None:
     """Apply project permissions to an object
 
     Args:
         obj: Object to set permissions for
         project: Project under which the object belongs to
-        project_users: The project's get_object_users_with_permissions result,
-            with group users; read from the project when None
     """
     owners = project.organization.team_set.filter(
         name=f"{project.organization.username}#{OWNER_TEAM_NAME}",
@@ -908,12 +904,7 @@ def set_project_perms_to_object(
     if owners:
         OwnerRole.add(owners[0], obj)
 
-    if project_users is None:
-        project_users = get_object_users_with_permissions(
-            project, with_group_users=True
-        )
-
-    for perm in project_users:
+    for perm in get_object_users_with_permissions(project, with_group_users=True):
         user = perm["user"]
         role_name = perm["role"]
         role = ROLES.get(role_name)

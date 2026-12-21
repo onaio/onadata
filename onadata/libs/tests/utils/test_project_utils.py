@@ -12,9 +12,10 @@ from kombu.exceptions import OperationalError
 from requests import Response
 
 from onadata.apps.api.models import Team
-from onadata.apps.logger.models import Project
+from onadata.apps.logger.models import Project, XForm
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
+from onadata.libs.models.share_project import ShareProject
 from onadata.libs.permissions import (
     CAN_VIEW_PROJECT,
     CAN_VIEW_XFORM,
@@ -205,35 +206,73 @@ class TestProjectUtils(TestBase):
         self.assertEqual(list(get_user_perms(alice, self.xform)), [])
         self.assertEqual(list(get_user_perms(carol, self.xform)), [])
 
-    def test_set_project_perms_to_xform_reads_project_users_once(self):
+    def _change_project_after_its_read(self, change):
+        """Run change once, right after set_project_perms_to_xform reads the
+        project's users, and return whether it ran."""
+        ran = []
+
+        def read_then_change(obj, *args, **kwargs):
+            users = get_object_users_with_permissions(obj, *args, **kwargs)
+            if obj == self.project and not ran:
+                ran.append(True)
+                change()
+            return users
+
+        with patch(
+            "onadata.libs.utils.xform_utils.get_object_users_with_permissions",
+            side_effect=read_then_change,
+        ):
+            set_project_perms_to_xform(self.xform, self.project)
+        return bool(ran)
+
+    @patch(
+        "onadata.libs.models.share_project.propagate_project_permissions_async"
+        ".apply_async"
+    )
+    def test_set_project_perms_to_xform_keeps_share_made_during_task(self, _mock):
         """
-        set_project_perms_to_xform reads the project's users once, in either
-        module, and applies the roles from that read.
+        A project share that commits after the task reads the project's users
+        still leaves the user with the role on the form.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        ReadOnlyRole.add(alice, self.xform)
+        self.assertEqual(get_perms(alice, self.project), [])
+
+        def share():
+            ShareProject(self.project, "alice", DataEntryRole.name).save()
+            self.assertTrue(DataEntryRole.user_has_role(alice, self.xform))
+
+        self.assertTrue(self._change_project_after_its_read(share))
+
+        self.assertTrue(DataEntryRole.user_has_role(alice, self.project))
+        self.assertEqual(
+            set(get_user_perms(alice, self.xform)),
+            set(DataEntryRole.class_to_permissions[XForm]),
+        )
+
+    @patch(
+        "onadata.libs.models.share_project.propagate_project_permissions_async"
+        ".apply_async"
+    )
+    def test_set_project_perms_to_xform_keeps_removal_made_during_task(self, _mock):
+        """
+        A removal from the project that commits after the task reads the
+        project's users leaves the user with no role on the form.
         """
         self._publish_transportation_form()
         alice = self._create_user("alice", "alice", create_profile=True)
         DataEntryRole.add(alice, self.project)
+        DataEntryRole.add(alice, self.xform)
 
-        with (
-            patch(
-                "onadata.libs.utils.xform_utils.get_object_users_with_permissions",
-                wraps=get_object_users_with_permissions,
-            ) as xform_utils_read,
-            patch(
-                "onadata.libs.permissions.get_object_users_with_permissions",
-                wraps=get_object_users_with_permissions,
-            ) as permissions_read,
-        ):
-            set_project_perms_to_xform(self.xform, self.project)
+        def remove():
+            ShareProject(self.project, "alice", DataEntryRole.name, True).save()
+            self.assertEqual(list(get_user_perms(alice, self.xform)), [])
 
-        project_reads = [
-            read
-            for read in xform_utils_read.call_args_list
-            + permissions_read.call_args_list
-            if read.args[0] == self.project
-        ]
-        self.assertEqual(len(project_reads), 1)
-        self.assertTrue(DataEntryRole.user_has_role(alice, self.xform))
+        self.assertTrue(self._change_project_after_its_read(remove))
+
+        self.assertEqual(list(get_user_perms(alice, self.project)), [])
+        self.assertEqual(list(get_user_perms(alice, self.xform)), [])
 
     def test_set_project_perms_to_xform_reads_form_users_first(self):
         """
