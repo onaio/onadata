@@ -16,6 +16,8 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from rest_framework.exceptions import ValidationError
+
 from onadata.apps.logger.models import (
     Entity,
     EntityHistory,
@@ -1424,6 +1426,44 @@ class CreateUpdateEntityTestCase(TestBase):
         self.assertEqual(first_entity.version, 2)
         self.assertEqual(second_entity.version, 3)
         self.assertEqual(second_entity.json["species"], "mora")
+
+    def test_submission_and_api_create_of_its_second_entity(self):
+        """An API create of a submission's second Entity waits for the submission"""
+        first_id, second_id = [str(uuid.uuid4()) for _ in range(2)]
+        trees = EntityList.objects.get(name="trees", project=self.project)
+        instance = self._create_registration_instance([first_id, second_id])
+
+        def api_create():
+            serializer = EntitySerializer(
+                data={
+                    "uuid": second_id,
+                    "label": "mora",
+                    "data": {"species": "mora"},
+                },
+                context={
+                    "request": SimpleNamespace(user=self.user),
+                    "entity_list": trees,
+                },
+            )
+            serializer.is_valid(raise_exception=True)
+
+            with self.assertRaises(ValidationError) as error:
+                serializer.save()
+
+            self.assertEqual(
+                str(error.exception.detail["uuid"][0]),
+                "An Entity with that uuid already exists.",
+            )
+
+        self._run_second_after_first_entity_save(
+            lambda: create_or_update_entity_from_instance(instance),
+            api_create,
+        )
+
+        self.assertEqual(Entity.objects.count(), 2)
+        self.assertEqual(
+            Entity.objects.get(uuid=second_id).history.get().instance, instance
+        )
 
     def test_entity_update_opens_no_savepoint(self):
         """Updating Entities from a submission opens no savepoint per Entity"""

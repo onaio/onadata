@@ -7,6 +7,7 @@ from django.db import transaction
 from django.http import Http404
 from django.utils.translation import gettext as _
 
+from multidb.pinning import use_master
 from pyxform.constants import ENTITIES_RESERVED_PREFIX, LABEL, NAME
 from rest_framework import serializers
 from rest_framework.reverse import reverse
@@ -25,7 +26,7 @@ from onadata.apps.logger.models import (
 from onadata.apps.logger.tasks import delete_entities_bulk_async
 from onadata.libs.permissions import CAN_VIEW_PROJECT
 from onadata.libs.utils.cache_tools import ELIST_NUM_ENTITIES, safe_cache_get
-from onadata.libs.utils.entities_utils import update_entity
+from onadata.libs.utils.entities_utils import lock_entity_ids, update_entity
 
 
 class EntityListSerializer(serializers.ModelSerializer):
@@ -286,11 +287,25 @@ class EntitySerializer(serializers.ModelSerializer):
         """Override `create`"""
         data = {key: val for key, val in validated_data.pop("data").items() if val}
         label = validated_data.pop("label")
+        entity_list = self.context["entity_list"]
+        entity_uuid = validated_data.get("uuid")
+
+        if entity_uuid is not None:
+            # A submission creating the same Entity holds these locks, so wait
+            # for it instead of deadlocking on the insert
+            lock_entity_ids({(entity_list.pk, str(entity_uuid))})
+
+            with use_master:
+                try:
+                    self.validate_uuid(entity_uuid)
+                except serializers.ValidationError as exc:
+                    raise serializers.ValidationError({"uuid": exc.detail}) from exc
+
         entity = super().create(
             {
                 **validated_data,
                 "json": {"label": label, **data},
-                "entity_list": self.context["entity_list"],
+                "entity_list": entity_list,
             }
         )
         entity.history.create(

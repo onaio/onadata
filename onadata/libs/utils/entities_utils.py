@@ -262,7 +262,7 @@ def _get_mutated_entity_ids(mutations, mutation_success_checks) -> set:
     return entity_ids
 
 
-def _lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
+def lock_entity_ids(entity_ids: set[tuple[int, str]]) -> None:
     """Lock Entities by list and uuid until the transaction ends
 
     Unlike a row lock, this also covers Entities that don't exist yet, so two
@@ -381,7 +381,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         _get_entity_mutations(entity_nodes, registration_form_qs),
         key=lambda mutation: mutation[2].entity_list_id,
     )
-    _lock_entity_ids(_get_mutated_entity_ids(mutations, mutation_success_checks))
+    lock_entity_ids(_get_mutated_entity_ids(mutations, mutation_success_checks))
 
     for entity_node, entity_uuid, registration_form in mutations:
         try:
