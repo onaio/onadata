@@ -1280,6 +1280,7 @@ class GenerateExportTestCase(TestAbstractViewSet):
                 "label": "300cm purpleheart",
             },
             uuid="dbee4c32-a922-451c-9df7-42f40bf78f48",
+            version=3,
         )
         Entity.objects.create(
             entity_list=self.entity_list,
@@ -1306,25 +1307,25 @@ class GenerateExportTestCase(TestAbstractViewSet):
         with open(export.full_filepath, "r") as csv_file:
             csv_reader = csv.reader(csv_file)
             header = next(csv_reader)
-            expected_header = [
-                "name",
-                "label",
-                "geometry",
-                "species",
-                "circumference_cm",
-            ]
-            self.assertCountEqual(header, expected_header)
-            # Read all rows into a list
-            rows = list(csv_reader)
-            self.assertEqual(len(rows), 1)
-            expected_row = [
-                "dbee4c32-a922-451c-9df7-42f40bf78f48",
-                "300cm purpleheart",
-                "-1.286905 36.772845 0 0",
-                "purpleheart",
-                "300",
-            ]
-            self.assertCountEqual(rows[0], expected_row)
+            self.assertEqual(header[:3], ["name", "label", "__version"])
+            self.assertCountEqual(
+                header[3:], ["geometry", "species", "circumference_cm"]
+            )
+            rows = [dict(zip(header, row)) for row in csv_reader]
+
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "name": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+                    "label": "300cm purpleheart",
+                    "__version": "3",
+                    "geometry": "-1.286905 36.772845 0 0",
+                    "species": "purpleheart",
+                    "circumference_cm": "300",
+                }
+            ],
+        )
 
     def test_get_columns_with_hxl_w_entity_forms(self):
         """Test that get_columns_with_hxl() function on a form with entities."""

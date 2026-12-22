@@ -263,6 +263,18 @@ This endpoints are used to download the dataset in CSV format.
 
 Status: ``200 OK``
 
+.. code-block:: csv
+
+      name,label,__version,species,circumference_cm
+      dbee4c32-a922-451c-9df7-42f40bf78f48,300cm purpleheart,1,purpleheart,300
+      517185b4-bc06-450c-a6ce-44605dec5480,200cm mora,3,mora,200
+
+- ``name`` - The entity's UUID
+- ``label`` - The entity's label
+- ``__version`` - The entity's version. It starts at 1 and rises by 1 with each update
+
+The remaining columns are the EntityList's properties.
+
 Delete EntityList
 -----------------
 .. raw:: html

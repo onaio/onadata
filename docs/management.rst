@@ -50,6 +50,24 @@ by the ID of a registration form (XForm) that creates entities in it.
     python manage.py restore_entity_list --contributor xform_id
 
 
+Refresh EntityList exports
+--------------------------
+
+Marks every EntityList as updated now. The CSV of each EntityList is generated
+again the next time it is downloaded, and devices download it again.
+
+Run it once after a release that changes the columns of the EntityList CSV, when
+all servers are on the new version. A server still on the previous version could
+otherwise store a CSV with the old columns.
+
+Form manifests are cached for up to 10 minutes, so devices may take that long to
+see the change.
+
+.. code-block:: bash
+
+    python manage.py refresh_entity_list_exports
+
+
 Recover deleted attachments
 ---------------------------
 
