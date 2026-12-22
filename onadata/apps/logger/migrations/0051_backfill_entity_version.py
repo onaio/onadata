@@ -44,8 +44,9 @@ def backfill_entity_version(apps, schema_editor):
                 entry.version = version
 
             EntityHistory.objects.using(alias).bulk_update(history, ["version"])
+            # Deleting a RegistrationForm may have deleted the history meanwhile
             Entity.objects.using(alias).filter(pk=entity_pk).update(
-                version=len(history)
+                version=max(1, len(history))
             )
 
         updated_count += 1
