@@ -158,6 +158,8 @@ def _update_entity_from_instance(
     )
 
 
+# A submission can update many Entities in one transaction, and Postgres slows
+# down once a transaction has more than 64 savepoints that wrote or locked rows
 @transaction.atomic(savepoint=False)
 def update_entity(
     entity: Entity,
