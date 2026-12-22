@@ -543,6 +543,26 @@ class TestStepUpGate(TestAbstractViewSet):
         passed = self.client.get(url, HTTP_X_STEP_UP_TOKEN=grant)
         self.assertEqual(passed.status_code, 201)
 
+    def test_a_rotation_whose_new_key_fails_keeps_the_old_key(self):
+        """The delete and the create are one transaction, so a database error
+        while the new key is made leaves the old key in place."""
+        old_key = _api_token(self.user)
+        self.assertIsNotNone(old_key)
+        grant = _issue_grant(self.user, "regenerate-api-key")
+        request = APIRequestFactory().get("/", HTTP_X_STEP_UP_TOKEN=grant)
+        force_authenticate(request, user=self.user)
+        regenerate = ConnectViewSet.as_view({"get": "regenerate_auth_token"})
+
+        with (
+            patch.object(
+                Token.objects, "get_or_create", side_effect=DatabaseError("down")
+            ),
+            self.assertRaises(DatabaseError),
+        ):
+            regenerate(request)
+
+        self.assertEqual(_api_token(self.user), old_key)
+
     def test_a_lost_event_does_not_change_the_answer(self):
         """An event is a record. A failed write is logged, and the gate still
         challenges, passes or spends as it would. Each test runs inside a

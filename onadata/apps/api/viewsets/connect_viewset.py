@@ -6,7 +6,7 @@ User authentication API support to access API tokens.
 """
 
 from django.core.exceptions import MultipleObjectsReturned
-from django.db import router
+from django.db import router, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -160,8 +160,9 @@ class ConnectViewSet(
         if not tokens.exists():
             raise ParseError(_(" Token not found!"))
         self.spend_step_up(request)
-        tokens.delete()
-        new_token, _created = Token.objects.get_or_create(user=request.user)
+        with transaction.atomic(using=tokens.db):
+            tokens.delete()
+            new_token, _created = Token.objects.get_or_create(user=request.user)
 
         return Response(data=new_token.key, status=status.HTTP_201_CREATED)
 
