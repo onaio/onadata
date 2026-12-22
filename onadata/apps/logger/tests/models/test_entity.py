@@ -17,6 +17,7 @@ from onadata.apps.logger.models import (
     SurveyType,
 )
 from onadata.apps.main.tests.test_base import TestBase
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.user_auth import get_user_default_project
 
 
@@ -98,6 +99,18 @@ class EntityTestCase(TestBase):
         entity.refresh_from_db()
         self.assertEqual(entity.deleted_at, deleted_at)
         self.assertEqual(entity.deleted_by, self.user)
+
+    def test_soft_delete_stale_copy_with_lagging_replica(self):
+        """Soft deleting an outdated copy updates it despite a lagging replica"""
+        entity = Entity.objects.create(entity_list=self.entity_list)
+        stale_entity = Entity.objects.get(pk=entity.pk)
+
+        with lagging_replica():
+            entity.soft_delete(self.user)
+            stale_entity.soft_delete()
+
+        self.assertEqual(stale_entity.deleted_at, entity.deleted_at)
+        self.assertEqual(stale_entity.deleted_by, self.user)
 
     def test_soft_delete_deleted_by_optional(self):
         """deleted_by is optional when soft deleting"""

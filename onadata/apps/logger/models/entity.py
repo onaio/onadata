@@ -46,7 +46,8 @@ class Entity(BaseModel):
         )
 
         if stored.deleted_at is not None:
-            self.refresh_from_db(fields=["deleted_at", "deleted_by"])
+            self.deleted_at = stored.deleted_at
+            self.deleted_by_id = stored.deleted_by_id
             return
 
         self.deleted_at = timezone.now()
