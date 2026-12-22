@@ -1,12 +1,25 @@
 # -*- coding: utf-8 -*-
 """System checks for the API app."""
 
+from collections.abc import Collection
+
 from django.conf import settings
-from django.core.checks import Error, Tags, register
+from django.core.cache import DEFAULT_CACHE_ALIAS, caches
+from django.core.cache.backends.dummy import DummyCache
+from django.core.cache.backends.filebased import FileBasedCache
+from django.core.cache.backends.locmem import LocMemCache
+from django.core.checks import (  # pylint: disable=redefined-builtin
+    Error,
+    Tags,
+    Warning,
+    register,
+)
 
 from cryptography.fernet import Fernet
 from oauth2_provider.settings import oauth2_settings
 from oauthlib.openid.connect.core.request_validator import RequestValidator
+
+from onadata.apps.api.step_up_routes import ROUTE_AUDIENCES
 
 
 @register(Tags.security)
@@ -128,3 +141,83 @@ def oidc_prompt_none_check(app_configs, **kwargs):
             id="api.E005",
         )
     ]
+
+
+def _grant_cache_messages():
+    """Grants live in the default cache, so every worker must share it."""
+    grant_cache = caches[DEFAULT_CACHE_ALIAS]
+    hint = "Use a cache that all workers share, such as Redis."
+    if isinstance(grant_cache, DummyCache):
+        return [
+            Error(
+                "TWO_FACTOR_STEP_UP_ENFORCED is set but the default cache is "
+                "DummyCache, so no step-up grant can be spent.",
+                hint=hint,
+                id="api.E007",
+            )
+        ]
+    if isinstance(grant_cache, (LocMemCache, FileBasedCache)):
+        return [
+            Warning(
+                "TWO_FACTOR_STEP_UP_ENFORCED is set but the default cache is "
+                "local to one process or one host, so a grant from one worker "
+                "can fail on another.",
+                hint=hint,
+                id="api.W001",
+            )
+        ]
+    return []
+
+
+def _is_audience_collection(value) -> bool:
+    """A str is a collection too, and would become a set of its letters. An
+    iterator is refused, because the first read in a worker would use it up."""
+    return (
+        isinstance(value, Collection)
+        and not isinstance(value, str)
+        and all(isinstance(item, str) for item in value)
+    )
+
+
+@register(Tags.security)
+# pylint: disable=unused-argument
+def step_up_enforced_check(app_configs, **kwargs):
+    """Report a ``TWO_FACTOR_STEP_UP_ENFORCED`` list that cannot work.
+
+    An Error stops ``migrate``, so a release job that migrates fails on it.
+    """
+    value = getattr(settings, "TWO_FACTOR_STEP_UP_ENFORCED", ())
+    if not _is_audience_collection(value):
+        return [
+            Error(
+                "TWO_FACTOR_STEP_UP_ENFORCED must be a collection of audience "
+                f"names, not {value!r}.",
+                hint='Use a frozenset, such as frozenset({"regenerate-api-key"}).',
+                id="api.E008",
+            )
+        ]
+    enforced = frozenset(value)
+    if not enforced:
+        return []
+    messages = []
+    unknown = sorted(enforced - ROUTE_AUDIENCES)
+    if unknown:
+        messages.append(
+            Error(
+                f"TWO_FACTOR_STEP_UP_ENFORCED lists {', '.join(map(repr, unknown))}, "
+                "which no step-up route uses.",
+                hint="List only audiences from onadata.apps.api.step_up_routes.",
+                id="api.E006",
+            )
+        )
+    messages.extend(_grant_cache_messages())
+    if not getattr(settings, "ENABLE_TWO_FACTOR", False):
+        messages.append(
+            Warning(
+                "TWO_FACTOR_STEP_UP_ENFORCED is set but ENABLE_TWO_FACTOR is "
+                "off, so no route is gated.",
+                hint="Turn on ENABLE_TWO_FACTOR, or empty the list.",
+                id="api.W002",
+            )
+        )
+    return messages

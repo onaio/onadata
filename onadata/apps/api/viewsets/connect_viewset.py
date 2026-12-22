@@ -6,9 +6,11 @@ User authentication API support to access API tokens.
 """
 
 from django.core.exceptions import MultipleObjectsReturned
+from django.db import router, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.views.decorators.debug import sensitive_variables
 
 from guardian.shortcuts import get_objects_for_user
 from multidb.pinning import use_master
@@ -21,6 +23,7 @@ from rest_framework.response import Response
 from onadata.apps.api.models.odk_token import ODKToken
 from onadata.apps.api.models.temp_token import TempToken
 from onadata.apps.api.permissions import ConnectViewsetPermissions
+from onadata.apps.api.step_up import StepUpMixin
 from onadata.apps.api.viewsets.user_profile_viewset import serializer_from_settings
 from onadata.apps.main.models.user_profile import UserProfile
 from onadata.libs.mixins.authenticate_header_mixin import AuthenticateHeaderMixin
@@ -71,6 +74,7 @@ def user_profile_w_token_response(request, status_code):
 
 # pylint: disable=too-many-ancestors
 class ConnectViewSet(
+    StepUpMixin,
     mixins.CreateModelMixin,
     AuthenticateHeaderMixin,
     CacheControlMixin,
@@ -141,18 +145,27 @@ class ConnectViewSet(
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(methods=["GET"], detail=False)
+    @sensitive_variables()
     def regenerate_auth_token(self, request, *args, **kwargs):
         """
         Implements the /regenerate_auth_token endpoint
 
         Allows a user to expire and create a new API Token.
         """
-        try:
-            Token.objects.get(user=request.user).delete()
-        except Token.DoesNotExist as exc:
-            raise ParseError(_(" Token not found!")) from exc
-
-        new_token = Token.objects.create(user=request.user)
+        # On the primary, so a token that the replica has not replayed yet is
+        # still found.
+        tokens = Token.objects.using(router.db_for_write(Token)).filter(
+            user=request.user
+        )
+        original_key = tokens.values_list("pk", flat=True).first()
+        if original_key is None:
+            raise ParseError(_(" Token not found!"))
+        self.spend_step_up(request)
+        # Only the token read here, so a rotation that commits first keeps the
+        # key it returned, and this one returns that key too.
+        with transaction.atomic(using=tokens.db):
+            tokens.filter(pk=original_key).delete()
+            new_token, _created = Token.objects.get_or_create(user=request.user)
 
         return Response(data=new_token.key, status=status.HTTP_201_CREATED)
 

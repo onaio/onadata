@@ -13,7 +13,7 @@ import hashlib
 import io
 import re
 import secrets
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -25,6 +25,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 import qrcode
 from django_otp import devices_for_user
+from multidb.pinning import this_thread_is_pinned, use_master
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
@@ -42,6 +43,7 @@ from onadata.apps.api.models.encrypted_recovery_device import (
     generate_recovery_code,
 )
 from onadata.apps.api.models.encrypted_totp_device import EncryptedTOTPDevice
+from onadata.apps.api.step_up_routes import ROUTE_AUDIENCES
 from onadata.libs.authentication import (
     SSOHeaderAuthentication,
     add_login_attempt,
@@ -86,12 +88,14 @@ LIFECYCLE_AUDIENCES = frozenset(
 )
 
 
+@sensitive_variables()
 def _grant_key(user, audience: str, grant: str) -> str:
     """Cache clients and their tracing record keys, so a key holds a digest."""
     digest = hashlib.sha256(grant.encode()).hexdigest()
     return f"totp-step-up-grant:{user.pk}:{audience}:{digest}"
 
 
+@sensitive_variables()
 def _issue_grant(user, audience: str) -> str:
     """Proof that this user showed a second factor a moment ago.
 
@@ -108,6 +112,7 @@ def _issue_grant(user, audience: str) -> str:
     return grant
 
 
+@sensitive_variables()
 def _spend_grant(user, audience: str, grant: str) -> bool:
     """Redeem a grant, once. False if it is malformed, expired, already spent,
     or minted for another user or operation.
@@ -119,10 +124,17 @@ def _spend_grant(user, audience: str, grant: str) -> bool:
     ``cache.delete`` reports whether it removed anything, so two requests
     racing on one grant cannot both be told yes.
     """
-    if not _GRANT_SHAPE.fullmatch(grant):
-        return False
-    key = _grant_key(user, audience, grant)
-    return cache.get(key) is not None and bool(cache.delete(key))
+    return grant_is_live(user, audience, grant) and bool(
+        cache.delete(_grant_key(user, audience, grant))
+    )
+
+
+@sensitive_variables()
+def grant_is_live(user, audience: str, grant: str) -> bool:
+    """Whether ``_spend_grant`` would redeem this grant now. Spends nothing."""
+    return bool(_GRANT_SHAPE.fullmatch(grant)) and (
+        cache.get(_grant_key(user, audience, grant)) is not None
+    )
 
 
 def _known_audiences() -> frozenset[str]:
@@ -131,8 +143,10 @@ def _known_audiences() -> frozenset[str]:
     Read per call rather than at import so a deployment's override -- and a
     test's -- takes effect.
     """
-    return LIFECYCLE_AUDIENCES | frozenset(
-        getattr(settings, "TWO_FACTOR_STEP_UP_AUDIENCES", ())
+    return (
+        LIFECYCLE_AUDIENCES
+        | ROUTE_AUDIENCES
+        | frozenset(getattr(settings, "TWO_FACTOR_STEP_UP_AUDIENCES", ()))
     )
 
 
@@ -217,8 +231,12 @@ def _has_second_factor(user) -> bool:
     on any confirmed device named ``"default"`` whatever its class.
     ``_verify_code`` understands only TOTP and recovery codes -- teach it any
     new device type in the same change.
+
+    Read on the primary, so a device confirmed a moment ago counts before a
+    replica replays it. A nested ``use_master`` would leave the thread pinned.
     """
-    return default_device(user) is not None
+    with nullcontext() if this_thread_is_pinned() else use_master:
+        return default_device(user) is not None
 
 
 def _verify_totp(user, code: str) -> bool:
@@ -662,7 +680,11 @@ class TOTPViewSet(ViewSet):
             # device class named "default". Deleting only the classes this
             # module creates would report two-factor off while leaving one
             # standing that nothing here can verify, so never removable.
-            for device in devices_for_user(request.user, confirmed=None):
+            # for_verify locks the rows, so this reads the primary, as the
+            # enrolment check above did.
+            for device in devices_for_user(
+                request.user, confirmed=None, for_verify=True
+            ):
                 device.delete()
         audit_log(
             Actions.TWO_FACTOR_DISABLED,

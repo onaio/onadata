@@ -717,6 +717,19 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(mistyped.status_code, 400)
         self.assertEqual(still_good.status_code, 200)
 
+    @override_settings(TWO_FACTOR_STEP_UP_AUDIENCES=frozenset())
+    def test_verify_knows_every_gated_route_audience(self):
+        """A gated route's audience needs no setting. Without it, verify would
+        answer 400 and the route could never be passed."""
+        device = self._enroll()
+        with next_totp_window():
+            response = self._verify(
+                {"code": current_code(device.key), "audience": "regenerate-api-key"}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("grant", response.data)
+
     def test_the_audience_refusal_does_not_echo_the_audience_back(self):
         """The message is static: this is unbounded caller input."""
         device = self._enroll()
@@ -826,6 +839,21 @@ class TestTOTPViewSet(TestAbstractViewSet):
         # The first spend has to succeed, or the second refusal proves nothing.
         self.assertEqual(first.status_code, 201)
         self.assertEqual(second.status_code, 403)
+
+    def test_a_grant_that_loses_the_spend_is_refused(self):
+        """Two requests can both read one grant. Only the one whose delete
+        removes it may spend it."""
+        self._enroll()
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache:
+            grant_cache.get.return_value = True
+            grant_cache.delete.return_value = False
+            response = self._post_with_api_key(
+                "disable", {"grant": secrets.token_urlsafe(32)}
+            )
+
+        grant_cache.delete.assert_called_once()
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())
 
     def test_a_forged_grant_is_refused(self):
         self._enroll()
