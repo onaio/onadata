@@ -305,9 +305,9 @@ replicas does not work. These system checks report a list that cannot work:
 does not migrate must run ``manage.py check``.
 
 Roll out in two steps. First deploy with the list empty. Then set the list.
-Set the list only when the clients in use can answer the ``401``: get a grant
-from ``/api/v1/totp/verify`` and send the request again with
-``X-Step-Up-Token``.
+Set the list only when the clients in use can answer the ``401``. Such a
+client gets a grant from ``/api/v1/totp/verify`` and sends the request again
+with ``X-Step-Up-Token``.
 
 During a rolling deploy, an older server refuses to mint a grant for a new
 audience. To roll back, empty the list. Do not turn off ``ENABLE_TWO_FACTOR``
