@@ -3,8 +3,11 @@
 Entities serializer module.
 """
 
+from django.db import transaction
+from django.http import Http404
 from django.utils.translation import gettext as _
 
+from multidb.pinning import pin_this_thread, this_thread_is_pinned, unpin_this_thread
 from pyxform.constants import ENTITIES_RESERVED_PREFIX, LABEL, NAME
 from rest_framework import serializers
 from rest_framework.reverse import reverse
@@ -23,6 +26,7 @@ from onadata.apps.logger.models import (
 from onadata.apps.logger.tasks import delete_entities_bulk_async
 from onadata.libs.permissions import CAN_VIEW_PROJECT
 from onadata.libs.utils.cache_tools import ELIST_NUM_ENTITIES, safe_cache_get
+from onadata.libs.utils.entities_utils import lock_entity_ids, update_entity
 
 
 class EntityListSerializer(serializers.ModelSerializer):
@@ -278,52 +282,90 @@ class EntitySerializer(serializers.ModelSerializer):
 
         return super().validate(attrs)
 
+    def _lock_uuid(self, entity_uuid):
+        """Lock `entity_uuid` in the Entity List and check that it is still free
+
+        A submission creating the same Entity holds these locks, so the caller
+        waits for it instead of deadlocking on the unique uuid.
+        """
+        lock_entity_ids({(self.context["entity_list"].pk, str(entity_uuid))})
+        # use_master keeps one entry state per thread, which nested calls overwrite
+        was_pinned = this_thread_is_pinned()
+        pin_this_thread()
+
+        try:
+            self.validate_uuid(entity_uuid)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"uuid": exc.detail}) from exc
+        finally:
+            if not was_pinned:
+                unpin_this_thread()
+
+    @transaction.atomic()
     def create(self, validated_data):
         """Override `create`"""
         data = {key: val for key, val in validated_data.pop("data").items() if val}
         label = validated_data.pop("label")
+        entity_list = self.context["entity_list"]
+        entity_uuid = validated_data.get("uuid")
+
+        if entity_uuid is not None:
+            self._lock_uuid(entity_uuid)
+
         entity = super().create(
             {
                 **validated_data,
                 "json": {"label": label, **data},
-                "entity_list": self.context["entity_list"],
+                "entity_list": entity_list,
             }
         )
         entity.history.create(
             json=entity.json,
             created_by=self.context["request"].user,
             mutation_type=EntityHistory.MutationType.CREATE,
+            version=entity.version,
         )
 
         return entity
 
+    @transaction.atomic()
     def update(self, instance, validated_data):
         """Override `update`"""
         data = validated_data.pop("data", {})
         label = validated_data.pop("label", None)
+        entity_uuid = validated_data.get("uuid")
 
-        if label:
-            instance.json["label"] = label
+        # The stored uuid may have changed since `instance` was loaded, so lock
+        # the uuid even if it matches
+        if entity_uuid is not None:
+            self._lock_uuid(entity_uuid)
 
-        if data:
-            updated_data = {**instance.json, **data}
+        def merge(entity_json):
+            updated_json = {**entity_json}
+
+            if label:
+                updated_json["label"] = label
 
             for key, value in data.items():
-                if not value:
+                if value:
+                    updated_json[key] = value
+                else:
                     # Unset property
-                    del updated_data[key]
+                    updated_json.pop(key, None)
 
-            instance.json = updated_data
+            return updated_json
 
-        instance.uuid = validated_data.get("uuid", instance.uuid)
-        instance.save()
-        instance.history.create(
-            json=instance.json,
+        entity = update_entity(
+            instance,
+            merge,
+            uuid=validated_data.get("uuid"),
             created_by=self.context["request"].user,
-            mutation_type=EntityHistory.MutationType.UPDATE,
         )
 
-        return instance
+        if entity is None:
+            raise Http404(_("Entity not found."))
+
+        return entity
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

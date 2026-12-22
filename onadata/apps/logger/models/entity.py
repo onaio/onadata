@@ -31,6 +31,7 @@ class Entity(BaseModel):
     uuid = models.UUIDField(default=uuid.uuid4, db_index=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
     deleted_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    version = models.IntegerField(default=1, db_default=1)
 
     def __str__(self) -> str:
         return f"{self.pk}|{self.entity_list}"
@@ -38,11 +39,21 @@ class Entity(BaseModel):
     @transaction.atomic()
     def soft_delete(self, deleted_by=None):
         """Soft delete Entity"""
-        if self.deleted_at is None:
-            deletion_time = timezone.now()
-            self.deleted_at = deletion_time
-            self.deleted_by = deleted_by
-            self.save(update_fields=["deleted_at", "deleted_by", "date_modified"])
+        stored = (
+            Entity.objects.select_for_update()
+            .only("deleted_at", "deleted_by")
+            .get(pk=self.pk)
+        )
+
+        if stored.deleted_at is not None:
+            self.deleted_at = stored.deleted_at
+            # pylint: disable=attribute-defined-outside-init
+            self.deleted_by_id = stored.deleted_by_id
+            return
+
+        self.deleted_at = timezone.now()
+        self.deleted_by = deleted_by
+        self.save(update_fields=["deleted_at", "deleted_by", "date_modified"])
 
     class Meta(BaseModel.Meta):
         app_label = "logger"
@@ -108,6 +119,7 @@ class EntityHistory(BaseModel):
         choices=MutationType.choices,
         default=MutationType.CREATE,
     )
+    version = models.IntegerField(default=1, db_default=1)
 
 
 # pylint: disable=unused-argument
