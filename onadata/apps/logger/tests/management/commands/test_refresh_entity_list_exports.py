@@ -1,8 +1,11 @@
 """Tests for refresh_entity_list_exports management command"""
 
+import re
 from io import StringIO
 
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from onadata.apps.logger.models import Entity, EntityList
 from onadata.apps.main.models import MetaData
@@ -59,3 +62,30 @@ class RefreshEntityListExportsTestCase(TestBase):
         call_command("refresh_entity_list_exports", stdout=StringIO())
 
         self.assertNotEqual(XFormManifestSerializer().get_hash(metadata), old_hash)
+
+    def test_soft_deleted_included(self):
+        """Stored exports of a soft-deleted EntityList become outdated"""
+        self.entity_list.soft_delete(self.user)
+        generate_entity_list_export(self.entity_list)
+        self.assertFalse(GenericExport.exports_outdated(self.entity_list, "csv"))
+
+        call_command("refresh_entity_list_exports", stdout=StringIO())
+
+        self.entity_list.refresh_from_db()
+        self.assertTrue(GenericExport.exports_outdated(self.entity_list, "csv"))
+
+    def test_updates_in_pk_order(self):
+        """EntityLists are updated one at a time in the order submissions use"""
+        other_list = EntityList.objects.create(name="huts", project=self.project)
+        # Move the first list's row to the end of the table
+        EntityList.objects.filter(pk=self.entity_list.pk).update(num_entities=5)
+
+        with CaptureQueriesContext(connection) as queries:
+            call_command("refresh_entity_list_exports", stdout=StringIO())
+
+        updated_pks = [
+            [int(pk) for pk in re.findall(r'"id" = (\d+)', query["sql"])]
+            for query in queries
+            if query["sql"].startswith("UPDATE")
+        ]
+        self.assertEqual(updated_pks, [[self.entity_list.pk], [other_list.pk]])
