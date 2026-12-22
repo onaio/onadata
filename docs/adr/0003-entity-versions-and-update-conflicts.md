@@ -3,8 +3,8 @@
 - Status: Accepted
 - Recorded date: 2026-12-16
 - Built so far: decisions 1 to 3 and 6. Decisions 4 and 5 are planned. Until
-  they ship, the API still lets an update change an entity's id, and no API
-  response shows the version.
+  they ship, the API still lets an update change an entity's id, and no JSON
+  API response shows the version.
 
 ## Context
 

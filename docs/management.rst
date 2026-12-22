@@ -57,11 +57,14 @@ Marks every EntityList as updated now. The server generates a new CSV for each
 EntityList at its next download, and devices download the new CSV.
 
 Run the command once after a release that changes the columns of the EntityList
-CSV. Wait until all servers are on the new version, because a server on the
-previous version can still store a CSV with the old columns.
+CSV. Wait until all web servers and Celery workers are on the new version,
+because one on the previous version can still store a CSV with the old columns.
 
-The server caches form manifests for up to 10 minutes, so devices may take that
-long to see the change.
+Run it when traffic is low, because every device downloads all of its
+EntityLists again.
+
+The server caches form manifests for up to 10 minutes. After that, a device gets
+the new CSV the next time it updates its forms.
 
 .. code-block:: bash
 
