@@ -141,8 +141,10 @@ def lock_role_changes(*changes):
 
     Each change is a (user or group, object) pair. The key is the user or
     group and the object's project. Forms, merged datasets and entity lists
-    use the project they have when the call runs, also while a form is moved
-    to another project. Profiles and other objects use the object itself.
+    use the project they have when the call runs. While a form moves to
+    another project, a change keyed to the old project and a change keyed to
+    the new project do not wait for each other. Profiles and other objects use
+    the object itself.
 
     A role change for the same user or group in the same project waits until
     the transaction that holds the lock ends. A share of a project holds the

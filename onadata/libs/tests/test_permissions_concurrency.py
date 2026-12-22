@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Concurrency tests for role changes on one user.
+"""Concurrency tests for role changes.
 
 TestBase is a TransactionTestCase: each thread has its own connection, and
 the fixture must be committed for the other connections to see it.
@@ -285,8 +285,8 @@ class TestRoleChangeConcurrency(TestBase):
                 try:
                     barrier.wait(timeout=2)
                 except threading.BrokenBarrierError:
-                    # Expected with the lock: the other handler waits on it
-                    # before its first read, so the barrier times out.
+                    # The other handler waits on the role lock before its
+                    # first read, so the barrier times out.
                     pass
             return perms
 
