@@ -259,3 +259,8 @@ to fetch the latest revision.
 
 By default, ``make test-setup`` uses ``.venv``. To prepare a separate
 environment, run ``make test-setup VENV=/path/to/.venv``.
+
+For a temporary PostgreSQL cluster, run ``sh script/install/test-service DIR``
+with the absolute path to an empty private directory. The command prints
+a JSON line with the socket and connection settings. Keep standard input
+open while running tests. Closing it stops PostgreSQL and removes its data.

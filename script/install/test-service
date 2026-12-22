@@ -1,0 +1,84 @@
+#!/bin/sh
+# Run from a trusted checkout. The supervisor owns the parent directory and stdin.
+set -eu
+umask 077
+if [ "$#" -ne 1 ]; then
+    echo "Usage: sh script/install/test-service /path/to/private-directory" >&2
+    exit 1
+fi
+root=$1
+case "$root" in
+    /*) ;;
+    *) echo "Expected an absolute service directory" >&2; exit 1 ;;
+esac
+case "$root" in
+    *[!a-zA-Z0-9_./-]*) echo "Unsupported socket directory" >&2; exit 1 ;;
+esac
+
+unset PGHOSTADDR PGSERVICE PGPASSWORD PGOPTIONS
+export DB_HOST="$root" PGHOST="$root" PGPORT=55473 PGCONNECT_TIMEOUT=4
+data="$root/data"
+socket="$root/.s.PGSQL.$PGPORT"
+
+# Never adopt an existing cluster or publish a socket in a shared directory.
+python3 -I -c '
+import os, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+info = root.lstat()
+if (not root.is_dir() or root.is_symlink() or info.st_uid != os.getuid()
+        or info.st_mode & 0o077 or any(root.iterdir())):
+    sys.exit("Expected an empty private service directory")
+' "$root"
+mkdir "$data"
+
+stop() {
+    pg_ctl -D "$data" -m fast -w -t 15 stop >&2
+}
+
+cleanup() {
+    trap - EXIT
+    trap '' HUP INT TERM
+    if [ -n "${monitor:-}" ]; then
+        kill "$monitor" 2>/dev/null || :
+        wait "$monitor" 2>/dev/null || :
+    fi
+    if [ -f "$data/postmaster.pid" ]; then
+        stop || exit 1
+    fi
+    rm -rf "$data"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+start() {
+    pg_ctl -D "$data" -o "-k $root -p $PGPORT -c listen_addresses='' -c unix_socket_permissions=0700" \
+        -l "$data/server.log" -w -t 15 start >&2
+}
+
+# Do not let a bootstrap command consume the supervisor's input.
+{
+    initdb -D "$data" -U service_admin --auth-local=trust --auth-host=reject \
+        --locale=C -E UTF8 >&2
+    start
+    PGUSER=service_admin make test-db-setup >&2
+    stop
+    printf '%s\n' 'local postgres,onadata,test_onadata onadata trust' \
+        'local all all reject' > "$data/pg_hba.conf"
+    start
+    point=$(psql -XwAt -v ON_ERROR_STOP=1 -U onadata -d onadata \
+        -c 'SELECT ST_AsText(ST_Point(1,2))')
+    test "$point" = 'POINT(1 2)'
+} </dev/null
+
+# A lost postmaster must end the service even if the worker is still alive.
+(
+    while [ -S "$socket" ] && pg_ctl -D "$data" status >/dev/null; do
+        sleep 2
+    done
+    kill -TERM "$$"
+) </dev/null >/dev/null 2>&1 &
+monitor=$!
+
+printf '{"socket": "%s", "env": {"DB_HOST": "%s", "PGPORT": "%s"}}\n' \
+    "${socket##*/}" "$root" "$PGPORT"
+while IFS= read -r line; do :; done
