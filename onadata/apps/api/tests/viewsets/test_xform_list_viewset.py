@@ -1513,9 +1513,8 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
             [i.decode("utf-8").strip() for i in response.streaming_content]
         )
         self.assertIn("<filename>transportation.csv</filename>", content)
-        expected_hash = md5(
-            self.xform.last_submission_time.isoformat().encode("utf-8")
-        ).hexdigest()
+        last_modified = self.xform.time_of_last_submission_update().isoformat()
+        expected_hash = md5(f"v2-{last_modified}".encode("utf-8")).hexdigest()
         self.assertIn(f"<hash>md5:{expected_hash}</hash>", content)
 
     def test_retrieve_xform_media_linked_xform(self):
@@ -1536,9 +1535,8 @@ class TestXFormListViewSet(TestAbstractViewSet, TransactionTestCase):
 
         manifest_xml = """<?xml version="1.0" encoding="utf-8"?><manifest xmlns="http://openrosa.org/xforms/xformsManifest"><mediaFile><filename>{}</filename><hash>{}</hash><downloadUrl>{}</downloadUrl></mediaFile></manifest>"""  # noqa
         expected_downloadUrl = f"http://testserver/bob/xformsMedia/{self.xform.pk}/{self.metadata.pk}.csv?group_delimiter=.&amp;repeat_index_tags=_,_"  # noqa
-        expected_hash = md5(
-            self.xform.last_submission_time.isoformat().encode("utf-8")
-        ).hexdigest()
+        last_modified = self.xform.time_of_last_submission_update().isoformat()
+        expected_hash = md5(f"v2-{last_modified}".encode("utf-8")).hexdigest()
         expected_content = manifest_xml.format(
             "transportation.csv", f"md5:{expected_hash}", expected_downloadUrl
         )

@@ -2,6 +2,7 @@
 """
 Test onadata.libs.serializers.xform_serializer
 """
+
 from unittest.mock import MagicMock
 
 from django.core.cache import cache
@@ -9,7 +10,7 @@ from django.db.models import F
 from django.test import TestCase
 from django.utils import timezone
 
-from onadata.apps.logger.models import EntityList
+from onadata.apps.logger.models import DataView, EntityList
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.serializers.xform_serializer import (
     XFormManifestSerializer,
@@ -111,6 +112,56 @@ class TestXFormManifestSerializer(TestCase, TestBase):
         obj.data_value = "an image upload.png"
         obj.data_file = "data file"
         self.assertEqual(serializer.get_hash(obj), obj.file_hash)
+
+    def _linked_dataset_hashes(self):
+        """Return the hashes of a linked form and of a linked filtered dataset."""
+        data_view, _ = DataView.objects.get_or_create(
+            name="transport",
+            xform=self.xform,
+            project=self.xform.project,
+            defaults={"columns": ["_id"], "query": []},
+        )
+        serializer = XFormManifestSerializer()
+        return [
+            serializer.get_hash(
+                MagicMock(data_value=data_value, data_file="", file_hash="")
+            )
+            for data_value in (
+                f"xform {self.xform.pk} transport",
+                f"dataview {data_view.pk} transport",
+            )
+        ]
+
+    def _assert_linked_dataset_hashes_change(self, change):
+        """Assert ``change`` alters stable hashes but not the last submission time."""
+        self._create_user_and_login()
+        self._publish_transportation_form()
+        self._make_submissions()
+        self.xform.refresh_from_db()
+        last_submission_time = self.xform.last_submission_time
+        old_hashes = self._linked_dataset_hashes()
+        self.assertEqual(self._linked_dataset_hashes(), old_hashes)
+
+        change()
+
+        self.xform.refresh_from_db()
+        self.assertEqual(self.xform.last_submission_time, last_submission_time)
+        for old_hash, new_hash in zip(
+            old_hashes, self._linked_dataset_hashes(), strict=True
+        ):
+            self.assertNotEqual(old_hash, new_hash)
+
+    def test_linked_dataset_hash_changes_on_edit(self):
+        """Hash changes when a submission of the linked form is edited."""
+        self._assert_linked_dataset_hashes_change(
+            lambda: self.xform.instances.first().save()
+        )
+
+    def test_linked_dataset_hash_changes_on_delete(self):
+        """Hash changes when a submission of the linked form is deleted."""
+        self._assert_linked_dataset_hashes_change(
+            lambda: self.xform.instances.first().set_deleted(timezone.now(), self.user)
+        )
 
     def test_entity_list_last_update_time_hash(self):
         """Hash changes when EntityList last_entity_update_time changes"""

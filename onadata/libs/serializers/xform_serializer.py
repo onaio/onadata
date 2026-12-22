@@ -59,6 +59,8 @@ from onadata.libs.utils.common_tags import GROUP_DELIMETER_TAG, REPEAT_INDEX_TAG
 from onadata.libs.utils.decorators import check_obj
 from onadata.libs.utils.viewer_tools import get_enketo_urls, get_form_url
 
+# Change this to make clients download every linked form dataset again.
+LINKED_DATASET_HASH_VERSION = "v2"
 SUBMISSION_RETRIEVAL_THRESHOLD = getattr(
     settings, "SUBMISSION_RETRIEVAL_THRESHOLD", 10000
 )
@@ -768,7 +770,8 @@ class XFormManifestSerializer(serializers.Serializer):
     @check_obj
     def get_hash(self, obj):
         """
-        Returns MD5 hash based on last_submission_time for a media linked form.
+        Returns the media file's MD5 hash, or for a linked form or dataset one
+        that changes when its submissions are added, edited or deleted.
         """
         filename = obj.data_value
         hsh = obj.file_hash
@@ -781,7 +784,7 @@ class XFormManifestSerializer(serializers.Serializer):
             pk = parts[1]
             xform = None
             if dataset_type == "xform":
-                xform = XForm.objects.filter(pk=pk).only("last_submission_time").first()
+                xform = XForm.objects.filter(pk=pk).only("pk").first()
 
             elif dataset_type == "entity_list":
                 entity_list = EntityList.objects.filter(pk=pk).first()
@@ -793,17 +796,16 @@ class XFormManifestSerializer(serializers.Serializer):
                         f"{update_time_str}-{num_entities}".encode("utf-8")
                     )
             else:
-                data_view = (
-                    DataView.objects.filter(pk=pk)
-                    .only("xform__last_submission_time")
-                    .first()
-                )
+                data_view = DataView.objects.filter(pk=pk).only("xform").first()
                 if data_view:
                     xform = data_view.xform
 
-            if xform and xform.last_submission_time:
+            last_modified = xform and xform.time_of_last_submission_update()
+            if last_modified:
                 hsh = self._generate_hash(
-                    xform.last_submission_time.isoformat().encode("utf-8")
+                    f"{LINKED_DATASET_HASH_VERSION}-{last_modified.isoformat()}".encode(
+                        "utf-8"
+                    )
                 )
 
         return f"{hsh or 'md5:'}"
