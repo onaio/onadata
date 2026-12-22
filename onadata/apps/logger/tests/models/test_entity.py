@@ -5,6 +5,7 @@ from datetime import datetime
 from datetime import timezone as tz
 from unittest.mock import patch
 
+from django.db import connection
 from django.db.utils import IntegrityError
 from django.utils import timezone
 
@@ -16,6 +17,7 @@ from onadata.apps.logger.models import (
     SurveyType,
 )
 from onadata.apps.main.tests.test_base import TestBase
+from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.user_auth import get_user_default_project
 
 
@@ -57,6 +59,7 @@ class EntityTestCase(TestBase):
         self.assertIsNone(entity.deleted_by)
         self.assertEqual(entity.json, {})
         self.assertIsInstance(entity.uuid, uuid.UUID)
+        self.assertEqual(entity.version, 1)
 
     @patch("django.utils.timezone.now")
     def test_soft_delete(self, mock_now):
@@ -83,6 +86,31 @@ class EntityTestCase(TestBase):
         entity.refresh_from_db()
         # deleted_at should remain unchanged
         self.assertEqual(entity.deleted_at, deleted_at)
+
+    def test_soft_delete_stale_copy_keeps_first_delete(self):
+        """Soft deleting an outdated copy keeps the delete already stored"""
+        entity = Entity.objects.create(entity_list=self.entity_list)
+        stale_entity = Entity.objects.get(pk=entity.pk)
+        entity.soft_delete(self.user)
+        deleted_at = Entity.objects.get(pk=entity.pk).deleted_at
+
+        stale_entity.soft_delete()
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.deleted_at, deleted_at)
+        self.assertEqual(entity.deleted_by, self.user)
+
+    def test_soft_delete_stale_copy_with_lagging_replica(self):
+        """Soft deleting an outdated copy updates it despite a lagging replica"""
+        entity = Entity.objects.create(entity_list=self.entity_list)
+        stale_entity = Entity.objects.get(pk=entity.pk)
+
+        with lagging_replica():
+            entity.soft_delete(self.user)
+            stale_entity.soft_delete()
+
+        self.assertEqual(stale_entity.deleted_at, entity.deleted_at)
+        self.assertEqual(stale_entity.deleted_by, self.user)
 
     def test_soft_delete_deleted_by_optional(self):
         """deleted_by is optional when soft deleting"""
@@ -140,6 +168,27 @@ class EntityTestCase(TestBase):
         entity.delete()
 
         mock_adjust.assert_called_once_with(self.entity_list.pk, delta=-1)
+
+    def test_version_set_by_database_when_omitted(self):
+        """Inserts that leave out the version, as older code does, get version 1"""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO logger_entity"
+                " (entity_list_id, json, uuid, date_created, date_modified)"
+                " VALUES (%s, '{}', %s, now(), now()) RETURNING id",
+                [self.entity_list.pk, str(uuid.uuid4())],
+            )
+            entity_pk = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO logger_entityhistory"
+                " (entity_id, json, mutation_type, date_created, date_modified)"
+                " VALUES (%s, '{}', 'create', now(), now()) RETURNING id",
+                [entity_pk],
+            )
+            history_pk = cursor.fetchone()[0]
+
+        self.assertEqual(Entity.objects.get(pk=entity_pk).version, 1)
+        self.assertEqual(EntityHistory.objects.get(pk=history_pk).version, 1)
 
     def test_entity_list_uuid_unique(self):
         """`entity_list` and `uuid` are unique together"""
@@ -229,3 +278,4 @@ class EntityHistoryTestCase(TestBase):
         self.assertIsNone(history.form_version)
         self.assertIsNone(history.created_by)
         self.assertEqual(history.mutation_type, "create")
+        self.assertEqual(history.version, 1)
