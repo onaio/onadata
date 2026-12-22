@@ -15,7 +15,7 @@ test-db-setup:
 test-setup:
 	sh script/install/test-setup
 
-TEST_PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python)
+TEST_PYTHON ?= $(if $(VENV),$(VENV)/bin/python,$(if $(wildcard .venv/bin/python),.venv/bin/python,python))
 ifeq ($(shell uname -s),Darwin)
 BREW_PREFIX := $(shell brew --prefix 2>/dev/null)
 ifneq ($(BREW_PREFIX),)
@@ -24,7 +24,7 @@ endif
 endif
 
 test:
-	$(TEST_ENV) $(TEST_PYTHON) manage.py test $(TEST_LABELS) --settings=$(TEST_SETTINGS) --noinput
+	$(TEST_ENV) "$(TEST_PYTHON)" manage.py test $(TEST_LABELS) --settings=$(TEST_SETTINGS) --noinput
 
 test-keepdb:
-	$(TEST_ENV) $(TEST_PYTHON) manage.py test $(TEST_LABELS) --settings=$(TEST_SETTINGS) --noinput --keepdb
+	$(TEST_ENV) "$(TEST_PYTHON)" manage.py test $(TEST_LABELS) --settings=$(TEST_SETTINGS) --noinput --keepdb

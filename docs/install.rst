@@ -247,20 +247,23 @@ administrator. Set PGPORT if the server uses a different port.
 The database setup creates the onadata login and database if missing.
 It enables PostGIS in onadata and template1, so future databases created
 from template1 inherit PostGIS. It leaves passwords unchanged. If your
-server requires a password, configure the login to match the test settings.
+local test server requires a password, set the role’s password to
+``onadata`` to match the test settings.
 
 Run one test suite at a time. Django can replace an existing
 ``test_onadata`` database without asking.
 
 Rerun ``make test-setup`` after changing requirements. Use
-``UV_OFFLINE=1 make test-setup`` with a warm cache. If a Git branch moves
-without a change to its requirement, run ``REFRESH_GIT=1 make test-setup``
-to fetch the latest revision.
+``UV_OFFLINE=1 make test-setup`` with a warm cache.
 
 By default, ``make test-setup`` uses ``.venv``. To prepare a separate
-environment, run ``make test-setup VENV=/path/to/.venv``.
+environment, run ``make test-setup VENV=/path/to/.venv`` and pass the same
+``VENV`` to ``make test``.
 
-For a temporary PostgreSQL cluster, run ``sh script/install/test-service DIR``
+For a temporary cluster, put the PostgreSQL server’s ``bin`` directory first
+on ``PATH``. From the repository root, run ``script/install/test-service DIR``
 with the absolute path to an empty private directory. The command prints
-a JSON line with the socket and connection settings. Keep standard input
-open while running tests. Closing it stops PostgreSQL and removes its data.
+a JSON line with the socket and connection settings. Export both
+``DB_HOST`` and ``PGPORT`` from its ``env`` object before running tests.
+Keep standard input open during tests. Closing it stops PostgreSQL and
+removes its data.

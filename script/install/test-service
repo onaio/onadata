@@ -52,7 +52,10 @@ trap 'exit 1' HUP INT TERM
 
 start() {
     pg_ctl -D "$data" -o "-k $root -p $PGPORT -c listen_addresses='' -c unix_socket_permissions=0700" \
-        -l "$data/server.log" -w -t 15 start >&2
+        -l "$data/server.log" -w -t 15 start >&2 || {
+        if [ -f "$data/server.log" ]; then cat "$data/server.log" >&2; fi
+        return 1
+    }
 }
 
 # Do not let a bootstrap command consume the supervisor's input.
@@ -62,7 +65,7 @@ start() {
     start
     PGUSER=service_admin make test-db-setup >&2
     stop
-    printf '%s\n' 'local postgres,onadata,test_onadata onadata trust' \
+    printf '%s\n' 'local all onadata trust' \
         'local all all reject' > "$data/pg_hba.conf"
     start
     point=$(psql -XwAt -v ON_ERROR_STOP=1 -U onadata -d onadata \
@@ -73,6 +76,10 @@ start() {
 # A lost postmaster must end the service even if the worker is still alive.
 (
     while [ -S "$socket" ] && pg_ctl -D "$data" status >/dev/null; do
+        if ! kill -0 "$$" 2>/dev/null; then
+            stop && rm -rf "$data"
+            exit
+        fi
         sleep 2
     done
     kill -TERM "$$"
