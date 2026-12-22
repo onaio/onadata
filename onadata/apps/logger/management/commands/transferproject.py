@@ -100,19 +100,9 @@ class Command(BaseCommand):
             form.save()
             set_project_perms_to_xform(form, project)
 
-    def _role_changes(self, projects, to_user):
-        """Return a (user or group, project) pair for every user or group
-        whose role the transfer of each project can change."""
-        owner_team_ids = set(
-            Team.objects.filter(organization=to_user).values_list("pk", flat=True)
-        )
-        return [
-            change
-            for project in projects
-            for change in self._project_role_changes(project, to_user, owner_team_ids)
-        ]
-
     def _project_role_changes(self, project, to_user, owner_team_ids):
+        """Return a (user or group, project) pair for every user or group
+        whose role the transfer of the project can change."""
         group_ids = {
             *owner_team_ids,
             *ProjectGroupObjectPermission.objects.filter(
@@ -172,7 +162,6 @@ class Command(BaseCommand):
         for prefix in project_cache_prefixes:
             safe_cache_delete(f"{prefix}{project.pk}")
 
-    @transaction.atomic()
     def handle(self, *args, **options):
         """Transfer projects from one user to another."""
         from_user = self.get_user(options["current_owner"])
@@ -195,9 +184,16 @@ class Command(BaseCommand):
         else:
             projects = Project.objects.filter(id=project_id, organization=from_user)
 
-        projects = list(projects)
-        with lock_role_changes(*self._role_changes(projects, to_user)):
-            for project in projects:
-                self.transfer_project(project, to_user)
+        owner_team_ids = set(
+            Team.objects.filter(organization=to_user).values_list("pk", flat=True)
+        )
+        # One transaction for each project, because PostgreSQL holds each role
+        # lock until the transaction ends. A failed run leaves the projects
+        # moved before it, and running it again moves the rest.
+        for project in projects:
+            with transaction.atomic():
+                changes = self._project_role_changes(project, to_user, owner_team_ids)
+                with lock_role_changes(*changes):
+                    self.transfer_project(project, to_user)
 
         self.stdout.write("Projects transferred successfully")
