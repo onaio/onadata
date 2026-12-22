@@ -1,5 +1,5 @@
 """
-Mark every EntityList as updated so that stored exports are regenerated.
+Mark every EntityList as updated so that the server regenerates its export.
 """
 
 from django.core.management.base import BaseCommand
@@ -10,20 +10,20 @@ from onadata.apps.logger.models import EntityList
 
 class Command(BaseCommand):
     """
-    Management command to make stored EntityList exports outdated.
+    Management command to mark stored EntityList exports as outdated.
 
     Usage:
     python manage.py refresh_entity_list_exports
     """
 
     help = (
-        "Marks every EntityList as updated now, so that its CSV is generated "
-        "again and devices download it again. Run after a release that changes "
-        "the CSV columns is fully rolled out."
+        "Marks every EntityList as updated now, so that the server generates a "
+        "new CSV and devices download it. Run it after a release that changes "
+        "the CSV columns, once all servers are on the new version."
     )
 
     def handle(self, *args, **options):
-        # Includes soft-deleted EntityLists, since they can be restored
+        # Include soft-deleted EntityLists because they can be restored
         count = EntityList.objects.update(last_entity_update_time=timezone.now())
 
         self.stdout.write(

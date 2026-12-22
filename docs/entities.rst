@@ -271,7 +271,7 @@ Status: ``200 OK``
 
 - ``name`` - The entity's UUID
 - ``label`` - The entity's label
-- ``__version`` - The entity's version. It starts at 1 and rises by 1 with each update
+- ``__version`` - The entity's version. It starts at 1, and each update adds 1
 
 The remaining columns are the EntityList's properties.
 

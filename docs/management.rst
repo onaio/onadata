@@ -53,15 +53,15 @@ by the ID of a registration form (XForm) that creates entities in it.
 Refresh EntityList exports
 --------------------------
 
-Marks every EntityList as updated now. The CSV of each EntityList is generated
-again the next time it is downloaded, and devices download it again.
+Marks every EntityList as updated now. The server generates a new CSV for each
+EntityList at its next download, and devices download the new CSV.
 
-Run it once after a release that changes the columns of the EntityList CSV, when
-all servers are on the new version. A server still on the previous version could
-otherwise store a CSV with the old columns.
+Run the command once after a release that changes the columns of the EntityList
+CSV. Wait until all servers are on the new version, because a server on the
+previous version can still store a CSV with the old columns.
 
-Form manifests are cached for up to 10 minutes, so devices may take that long to
-see the change.
+The server caches form manifests for up to 10 minutes, so devices may take that
+long to see the change.
 
 .. code-block:: bash
 
