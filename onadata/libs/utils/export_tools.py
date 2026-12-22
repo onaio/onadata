@@ -51,6 +51,7 @@ from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.viewer.models.export import (
     Export,
     GenericExport,
+    filter_exports_by_options,
     get_export_options_query_kwargs,
 )
 from onadata.apps.viewer.models.parsed_instance import (
@@ -461,12 +462,9 @@ def newest_export_for(xform, export_type, options):
         index_tag: ('[', ']') or ('_', '_')
     """
 
-    export_options_kwargs = get_export_options_query_kwargs(options)
-    export_query = Export.objects.filter(
-        xform=xform, export_type=export_type, **export_options_kwargs
-    )
-
-    return export_query.latest("created_on")
+    return filter_exports_by_options(
+        Export.objects.filter(xform=xform, export_type=export_type), options
+    ).latest("created_on")
 
 
 def increment_index_in_filename(filename):
