@@ -417,6 +417,24 @@ class TestStepUpGate(TestAbstractViewSet):
                 for header in ("authorization", "x-csrftoken", "x-step-up-token"):
                     self.assertIn(header, allowed)
 
+    @override_settings(
+        CORS_ALLOW_ALL_ORIGINS=False,
+        CORS_ALLOWED_ORIGINS=["https://client.example"],
+    )
+    def test_a_browser_on_another_origin_may_read_the_challenge(self):
+        """A HEAD challenge has no body, so the client reads the audience from
+        ``WWW-Authenticate``."""
+        for row, name, _cls in self.routes:
+            method = ROUTE_CALLS[name].method
+            method = "head" if method == "get" else method
+            with self.subTest(route=name, method=method):
+                response = getattr(Client(), method)(
+                    reverse(name), HTTP_ORIGIN="https://client.example", **self.extra
+                )
+                self.assert_challenged(response, row)
+                exposed = response.get("access-control-expose-headers", "")
+                self.assertIn("www-authenticate", exposed.lower())
+
     def test_error_reports_hide_the_step_up_header(self):
         """Django's report filter cleanses the header by its name alone."""
         key = "HTTP_" + GRANT_HEADER.upper().replace("-", "_")

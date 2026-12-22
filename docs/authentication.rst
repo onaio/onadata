@@ -315,8 +315,10 @@ for this, because that also stops enrolment.
 
 Other settings for a gate:
 
-- ``CORS_ALLOW_HEADERS`` includes ``x-step-up-token``. A deployment that sets
-  its own list must add it.
+- ``CORS_ALLOW_HEADERS`` includes ``x-step-up-token``, and
+  ``CORS_EXPOSE_HEADERS`` includes ``WWW-Authenticate``, so that a client on
+  another origin can read a HEAD challenge. A deployment that sets its own
+  lists must add them.
 - Add ``x-step-up-token``, ``grant``, ``func_args``, ``func_kwargs``,
   ``tokens`` and ``new_token`` to the Sentry scrubber denylist. Django error
   reports hide this header, because its name contains ``TOKEN``. They also
