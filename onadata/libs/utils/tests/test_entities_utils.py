@@ -39,6 +39,7 @@ from onadata.libs.utils.entities_utils import (
     commit_cached_elist_num_entities,
     create_or_update_entity_from_instance,
     import_entities_from_csv,
+    lock_entity_ids,
 )
 
 
@@ -1331,6 +1332,22 @@ class CreateUpdateEntityTestCase(TestBase):
             create_or_update_entity_from_instance(instance)
 
         prefix = "SELECT pg_advisory_xact_lock("
+        lock_keys = [
+            int(query["sql"][len(prefix) : -1])
+            for query in context.captured_queries
+            if query["sql"].startswith(prefix)
+        ]
+        self.assertEqual(len(lock_keys), MAX_ENTITY_LOCKS)
+        self.assertEqual(lock_keys, sorted(lock_keys))
+
+    def test_entity_list_locks_taken_in_key_order(self):
+        """Entity List locks are taken in ascending key order"""
+        entity_ids = {(pk, str(uuid.uuid4())) for pk in range(1, MAX_ENTITY_LOCKS + 1)}
+
+        with transaction.atomic(), CaptureQueriesContext(connection) as context:
+            lock_entity_ids(entity_ids)
+
+        prefix = "SELECT pg_advisory_xact_lock_shared("
         lock_keys = [
             int(query["sql"][len(prefix) : -1])
             for query in context.captured_queries
