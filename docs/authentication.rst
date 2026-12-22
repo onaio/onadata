@@ -330,7 +330,11 @@ Other settings for a gate:
   ``func_kwargs``. The rotation action keeps the API key in ``tokens``,
   ``original_key`` and ``new_token``. Add these names to Sentry's default
   list, for example ``EventScrubber(denylist=DEFAULT_DENYLIST + [...])``,
-  because a list given alone replaces the defaults.
+  because a list given alone replaces the defaults. The list does not cover
+  Django's own frames: a failed delete can still show the API key in a local
+  variable of ``QuerySet.delete``. To keep the key out of Sentry, set
+  ``include_local_variables=False``, or drop local variables in
+  ``before_send``.
 - Keep the session cookie ``SameSite=Lax`` or ``Strict``.
 
 Making CORS - Cross-Origin Resource Sharing - requests to the Ona API
