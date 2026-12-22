@@ -1557,6 +1557,7 @@ class CreateUpdateEntityTestCase(TestBase):
             },
         )
         serializer.is_valid(raise_exception=True)
+        self.assertEqual(serializer.validated_data["uuid"], serializer.instance.uuid)
         Entity.objects.filter(pk=entity.pk).update(uuid=new_uuid)
         instance = self._create_registration_instance([first_id, second_id])
 
