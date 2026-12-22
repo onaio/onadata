@@ -335,7 +335,9 @@ class EntitySerializer(serializers.ModelSerializer):
         label = validated_data.pop("label", None)
         entity_uuid = validated_data.get("uuid")
 
-        if entity_uuid is not None and entity_uuid != instance.uuid:
+        # The stored uuid may have changed since `instance` was loaded, so lock
+        # the uuid even if it matches
+        if entity_uuid is not None:
             self._lock_uuid(entity_uuid)
 
         def merge(entity_json):

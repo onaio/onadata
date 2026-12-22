@@ -1523,6 +1523,47 @@ class CreateUpdateEntityTestCase(TestBase):
             Entity.objects.get(uuid=second_id).history.get().instance, instance
         )
 
+    def test_submission_and_outdated_api_update_with_its_second_entity_uuid(self):
+        """An update that sends a uuid freed after it loaded waits for a submission"""
+        first_id, second_id = [str(uuid.uuid4()) for _ in range(2)]
+        new_uuid = uuid.uuid4()
+        trees = EntityList.objects.get(name="trees", project=self.project)
+        entity = Entity.objects.create(
+            entity_list=trees, uuid=second_id, json={"label": "old"}
+        )
+        serializer = EntitySerializer(
+            Entity.objects.get(pk=entity.pk),
+            data={"uuid": second_id, "label": "mora"},
+            context={
+                "request": SimpleNamespace(user=self.user),
+                "entity_list": trees,
+            },
+        )
+        serializer.is_valid(raise_exception=True)
+        Entity.objects.filter(pk=entity.pk).update(uuid=new_uuid)
+        instance = self._create_registration_instance([first_id, second_id])
+
+        def api_update():
+            with self.assertRaises(ValidationError) as error:
+                serializer.save()
+
+            self.assertEqual(
+                str(error.exception.detail["uuid"][0]),
+                "An Entity with that uuid already exists.",
+            )
+
+        self._run_second_after_first_entity_save(
+            lambda: create_or_update_entity_from_instance(instance),
+            api_update,
+        )
+
+        entity.refresh_from_db()
+        self.assertEqual(entity.uuid, new_uuid)
+        self.assertEqual(entity.version, 1)
+        self.assertEqual(
+            Entity.objects.get(uuid=second_id).history.get().instance, instance
+        )
+
     def test_entity_update_opens_no_savepoint(self):
         """Updating Entities from a submission opens no savepoint per Entity"""
         update_xform = self._publish_entity_update_form(self.user, self.project)
