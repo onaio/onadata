@@ -5,6 +5,7 @@ import sys
 from unittest.mock import call, patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.management import call_command
 from django.db import connection
 
@@ -225,9 +226,9 @@ class TestMoveProjectToAnewOwner(TestBase):  # pylint: disable=C0111
         mock_safe_cache_delete.assert_has_calls(expected_calls)
 
     def test_a_transfer_holds_one_projects_role_locks_at_a_time(self):
-        """Each project moves in its own transaction. So a transfer of many
-        projects holds the role locks of one project at a time, and PostgreSQL
-        does not run out of lock memory for a large account."""
+        """Each project moves in its own transaction, so a transfer of many
+        projects holds the role locks of one project at a time. The locks
+        include the users and groups with a role in that project."""
         # pylint: disable-next=import-outside-toplevel
         from onadata.apps.logger.management.commands.transferproject import Command
 
@@ -237,8 +238,13 @@ class TestMoveProjectToAnewOwner(TestBase):  # pylint: disable=C0111
             Project.objects.create(name=f"p{i}", organization=owner, created_by=owner)
             for i in range(3)
         ]
+        alice = self._create_user("alice", "test_pass")
+        group = Group.objects.create(name="viewers")
+        ReadOnlyRole.add(alice, projects[0])
+        ReadOnlyRole.add(group, projects[0])
         real_transfer = Command.transfer_project
         held = {}
+        shared_held = {}
 
         def record_held_locks(command, project, to_user):
             locks = _held_advisory_locks()
@@ -246,6 +252,10 @@ class TestMoveProjectToAnewOwner(TestBase):  # pylint: disable=C0111
                 other.pk
                 for other in projects
                 if _role_lock_key(to_user, other) in locks
+            }
+            shared_held[project.pk] = {
+                _role_lock_key(alice, projects[0]) in locks,
+                _role_lock_key(group, projects[0]) in locks,
             }
             return real_transfer(command, project, to_user)
 
@@ -259,6 +269,14 @@ class TestMoveProjectToAnewOwner(TestBase):  # pylint: disable=C0111
             )
 
         self.assertEqual(held, {project.pk: {project.pk} for project in projects})
+        self.assertEqual(
+            shared_held,
+            {
+                projects[0].pk: {True},
+                projects[1].pk: {False},
+                projects[2].pk: {False},
+            },
+        )
 
 
 def _held_advisory_locks():
