@@ -188,8 +188,9 @@ class Command(BaseCommand):
             Team.objects.filter(organization=to_user).values_list("pk", flat=True)
         )
         # One transaction for each project, because PostgreSQL holds each role
-        # lock until the transaction ends. A failed run leaves the projects
-        # moved before it, and running it again moves the rest.
+        # lock until the transaction ends. A failed run keeps the projects that
+        # moved before the failure. Fix the cause, then run it again to move
+        # the projects that are left.
         for project in projects:
             with transaction.atomic():
                 changes = self._project_role_changes(project, to_user, owner_team_ids)
