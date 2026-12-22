@@ -4,6 +4,7 @@ Tests for the two-factor management endpoints.
 
 import hashlib
 import hmac
+import json
 import secrets
 import struct
 import time
@@ -38,6 +39,7 @@ from onadata.apps.api.viewsets.totp_viewset import (
     TOTP_DEVICE_NAME,
     TOTPViewSet,
     _grant_key,
+    _issue_grant,
     _verify_recovery,
 )
 from onadata.libs.test_utils.sso import sso_token
@@ -715,6 +717,19 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(mistyped.status_code, 400)
         self.assertEqual(still_good.status_code, 200)
 
+    @override_settings(TWO_FACTOR_STEP_UP_AUDIENCES=frozenset())
+    def test_verify_knows_every_gated_route_audience(self):
+        """A gated route's audience needs no setting. Without it, verify would
+        answer 400 and the route could never be passed."""
+        device = self._enroll()
+        with next_totp_window():
+            response = self._verify(
+                {"code": current_code(device.key), "audience": "regenerate-api-key"}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("grant", response.data)
+
     def test_the_audience_refusal_does_not_echo_the_audience_back(self):
         """The message is static: this is unbounded caller input."""
         device = self._enroll()
@@ -825,11 +840,51 @@ class TestTOTPViewSet(TestAbstractViewSet):
         self.assertEqual(first.status_code, 201)
         self.assertEqual(second.status_code, 403)
 
+    def test_a_grant_that_loses_the_spend_is_refused(self):
+        """Two requests can both read one grant. Only the one whose delete
+        removes it may spend it."""
+        self._enroll()
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache:
+            grant_cache.get.return_value = True
+            grant_cache.delete.return_value = False
+            response = self._post_with_api_key(
+                "disable", {"grant": secrets.token_urlsafe(32)}
+            )
+
+        grant_cache.delete.assert_called_once()
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())
+
     def test_a_forged_grant_is_refused(self):
         self._enroll()
         forged = secrets.token_urlsafe(32)
         response = self._post_with_api_key("disable", {"grant": forged})
         self.assertEqual(response.status_code, 403)
+
+    def test_the_cache_key_never_holds_the_grant(self):
+        """The cache key holds a digest of the grant, never the grant, and is
+        outside the old ``totp-step-up:`` namespace."""
+        with patch("onadata.apps.api.viewsets.totp_viewset.cache.set") as grant_set:
+            grant = _issue_grant(self.user, "recovery-generate")
+
+        grant_set.assert_called_once()
+        key = grant_set.call_args.args[0]
+        self.assertEqual(key, _grant_key(self.user, "recovery-generate", grant))
+        self.assertFalse(key.startswith("totp-step-up:"))
+        self.assertNotIn(grant, key)
+        self.assertIn(hashlib.sha256(grant.encode()).hexdigest(), key)
+
+    def test_the_digest_finds_no_grant_under_the_old_key_prefix(self):
+        """Older releases key a grant as ``totp-step-up:<pk>:<aud>:<grant>``.
+        Releases before v5.31.10 build that key from any value a client sends.
+        Sent the digest during a rollout or a rollback, they must not find a
+        grant."""
+        grant = _issue_grant(self.user, "recovery-generate")
+        digest = hashlib.sha256(grant.encode()).hexdigest()
+
+        old_format_key = f"totp-step-up:{self.user.pk}:recovery-generate:{digest}"
+        self.assertIsNone(cache.get(old_format_key))
+        self.assertTrue(cache.get(_grant_key(self.user, "recovery-generate", grant)))
 
     def test_an_expired_grant_is_refused(self):
         """The local-memory, database and file caches drop an expired entry
@@ -862,8 +917,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
             cache.clear()
 
     def test_a_malformed_grant_never_reaches_the_cache(self):
-        """Some cache backends, memcached among them, raise on a key with a
-        space or over 250 characters."""
+        """A malformed grant is refused before the hash and the cache call."""
         self._enroll()
         malformed = (
             "a" * 21 + " " + "a" * 21,
@@ -873,14 +927,27 @@ class TestTOTPViewSet(TestAbstractViewSet):
             "a" * 44,
             "a" * 42 + "+",
             "a" * 42 + "\u00e9",
+            "\ud800" * 43,
         )
+        view = TOTPViewSet.as_view({"post": "disable"})
+
+        def post_json(grant):
+            # A JSON escape is the only way to send a lone surrogate.
+            body = json.dumps({"grant": grant})
+            return view(
+                self.factory.post(
+                    "/", body, content_type="application/json", **self.extra
+                )
+            )
+
         for grant in malformed:
             with self.subTest(grant=grant), patch(
                 "onadata.apps.api.viewsets.totp_viewset.cache"
             ) as grant_cache:
-                response = self._post_with_api_key("disable", {"grant": grant})
+                response = post_json(grant)
 
                 self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.data["reason"], "code_required")
                 grant_cache.get.assert_not_called()
                 grant_cache.delete.assert_not_called()
         self.assertTrue(EncryptedTOTPDevice.objects.filter(user=self.user).exists())
@@ -889,9 +956,7 @@ class TestTOTPViewSet(TestAbstractViewSet):
         # above pass without the shape check.
         with patch("onadata.apps.api.viewsets.totp_viewset.cache") as grant_cache:
             grant_cache.get.return_value = None
-            response = self._post_with_api_key(
-                "disable", {"grant": secrets.token_urlsafe(32)}
-            )
+            response = post_json(secrets.token_urlsafe(32))
         self.assertEqual(response.status_code, 403)
         grant_cache.get.assert_called_once()
 

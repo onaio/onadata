@@ -26,6 +26,10 @@ Events have the following target and action fields:
   - ``entitylist_imported``
   - ``entitylist_deleted``
   - ``profile_updated``
+  - ``step_up_required``
+  - ``step_up_refused``
+  - ``step_up_spent``
+  - ``step_up_skipped``
 
 .. _messaging-access:
 
@@ -86,6 +90,24 @@ server caches list responses, including grouped counts, for up to ten minutes.
 Lists may omit new events or retain internally deleted events for that long.
 The API still checks permissions and target availability on every request.
 The server does not cache event detail or messaging stats responses.
+
+Step-up events
+--------------
+
+A route that asks for a step-up (see :doc:`authentication`) records one event
+on the user's feed for each outcome:
+
+* ``step_up_required`` - The request had no grant.
+* ``step_up_refused`` - The request had a grant that the server did not
+  accept.
+* ``step_up_spent`` - The request spent a grant.
+* ``step_up_skipped`` - The user has no confirmed authenticator, so the request
+  passed with no grant.
+
+The description holds the ``audience``, the ``route`` name and the HTTP
+``method``. It never holds the grant, a code or a token. If the server cannot
+record an event or send its notification, it logs the failure. The event is
+then lost, and the answer to the request does not change.
 
 GET All event messages that have been sent for a form
 ------------------------------------------------------
