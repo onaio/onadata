@@ -285,6 +285,8 @@ class TestRoleChangeConcurrency(TestBase):
                 try:
                     barrier.wait(timeout=2)
                 except threading.BrokenBarrierError:
+                    # Expected with the lock: the other handler waits on it
+                    # before its first read, so the barrier times out.
                     pass
             return perms
 
