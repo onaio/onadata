@@ -47,6 +47,7 @@ class Entity(BaseModel):
 
         if stored.deleted_at is not None:
             self.deleted_at = stored.deleted_at
+            # pylint: disable=attribute-defined-outside-init
             self.deleted_by_id = stored.deleted_by_id
             return
 
