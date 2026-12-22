@@ -1,0 +1,26 @@
+#!/bin/sh
+# Run from a trusted checkout.
+set -eu
+workflow=.github/workflows/ci.yml
+python_version=$(sed -n 's/^[[:space:]]*python-version: "\([0-9]*\.[0-9]*\)"$/\1/p' "$workflow" | sort -u)
+django_version=$(sed -n 's/^django==//p' requirements/base.pip)
+if [ -z "$python_version" ] || [ "$(echo "$python_version" | wc -l)" -ne 1 ] || [ -z "$django_version" ]; then
+    echo "Check the Python matrix and Django pin manually." >&2
+    exit 1
+fi
+echo "Python $python_version, Django $django_version"
+if [ "${1:-}" = --versions ]; then exit 0; fi
+
+venv=${VENV:-.venv}
+if [ ! -e "$venv/bin/python" ]; then
+    uv venv --python "$python_version" "$venv"
+fi
+python="$venv/bin/python"
+if [ "$("$python" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')" != "$python_version" ]; then
+    echo "Use a fresh environment for Python $python_version." >&2
+    exit 1
+fi
+
+"$python" -I script/install/resolve-git.py "$venv" requirements/base.pip requirements/dev.pip requirements/azure.pip
+uv pip install --link-mode copy --python "$python" -r "$venv/base.pip" -r "$venv/dev.pip" -r "$venv/azure.pip"
+uv pip check --python "$python"
