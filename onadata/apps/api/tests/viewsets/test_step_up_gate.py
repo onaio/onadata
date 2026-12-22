@@ -649,6 +649,31 @@ class TestStepUpGate(TestAbstractViewSet):
         self.assertIsNotNone(before)
         self.assertEqual(_api_token(self.user), before)
 
+    def test_a_rotation_that_another_finishes_first_keeps_its_key(self):
+        """Two rotations can both find the old token. When the other one
+        commits first, this one deletes only the token it found, so the key
+        that the other caller got stays valid, and both get it."""
+        old_key = _api_token(self.user)
+        self.assertIsNotNone(old_key)
+        grant = _issue_grant(self.user, "regenerate-api-key")
+        request = APIRequestFactory().get("/", HTTP_X_STEP_UP_TOKEN=grant)
+        force_authenticate(request, user=self.user)
+        real_spend = StepUpMixin.spend_step_up
+        other = {}
+
+        def spend_then_other_rotation(view, spend_request):
+            real_spend(view, spend_request)
+            Token.objects.filter(user=self.user).delete()
+            other["key"] = Token.objects.create(user=self.user).key
+
+        with patch.object(StepUpMixin, "spend_step_up", spend_then_other_rotation):
+            response = ConnectViewSet.as_view({"get": "regenerate_auth_token"})(request)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertNotEqual(other["key"], old_key)
+        self.assertEqual(response.data, other["key"])
+        self.assertEqual(_api_token(self.user), other["key"])
+
     def test_a_rotation_that_races_another_answers_with_the_current_key(self):
         """Another rotation can insert a token between this one's delete and
         its create. The request must not fail after it spends its grant."""
@@ -766,8 +791,8 @@ class TestStepUpGateWithReplica(TransactionTestCase):
         self.assertEqual(_api_token(user), token.key)
 
     def test_a_rotation_the_replica_has_not_seen_rotates_again(self):
-        """A rotation finds and deletes the token by user on the primary. So a
-        second rotation inside the replica's lag replaces the current key."""
+        """A rotation reads the token on the primary. So a second rotation
+        inside the replica's lag replaces the current key."""
         user = get_user_model().objects.create_user("bob", password="bobbobbob")
         EncryptedTOTPDevice.objects.create(
             user=user, name=TOTP_DEVICE_NAME, confirmed=True

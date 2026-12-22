@@ -157,11 +157,14 @@ class ConnectViewSet(
         tokens = Token.objects.using(router.db_for_write(Token)).filter(
             user=request.user
         )
-        if not tokens.exists():
+        original_key = tokens.values_list("pk", flat=True).first()
+        if original_key is None:
             raise ParseError(_(" Token not found!"))
         self.spend_step_up(request)
+        # Only the token read here, so a rotation that commits first keeps the
+        # key it returned, and this one returns that key too.
         with transaction.atomic(using=tokens.db):
-            tokens.delete()
+            tokens.filter(pk=original_key).delete()
             new_token, _created = Token.objects.get_or_create(user=request.user)
 
         return Response(data=new_token.key, status=status.HTTP_201_CREATED)

@@ -320,17 +320,17 @@ Other settings for a gate:
   another origin can read a HEAD challenge. A deployment that sets its own
   lists must add them.
 - Add ``x-step-up-token``, ``grant``, ``func_args``, ``func_kwargs``,
-  ``tokens`` and ``new_token`` to the Sentry scrubber denylist. Django error
-  reports hide this header, because its name contains ``TOKEN``. They also
-  hide the grant in the local variables of the functions that issue, check or
-  spend it, and the API key in the token rotation action. Sentry does not
-  read these rules. It sends the local variables of every frame, and its
-  denylist matches exact keys only. Django's ``sensitive_variables`` wrapper
-  keeps the grant in ``func_args`` and ``func_kwargs``. The rotation action
-  keeps the API key in ``tokens`` and ``new_token``. Add these names to
-  Sentry's default list, for example
-  ``EventScrubber(denylist=DEFAULT_DENYLIST + [...])``, because a list given
-  alone replaces the defaults.
+  ``tokens``, ``original_key`` and ``new_token`` to the Sentry scrubber
+  denylist. Django error reports hide this header, because its name contains
+  ``TOKEN``. They also hide the grant in the local variables of the functions
+  that issue, check or spend it, and the API key in the token rotation
+  action. Sentry does not read these rules. It sends the local variables of
+  every frame, and its denylist matches exact keys only. Django's
+  ``sensitive_variables`` wrapper keeps the grant in ``func_args`` and
+  ``func_kwargs``. The rotation action keeps the API key in ``tokens``,
+  ``original_key`` and ``new_token``. Add these names to Sentry's default
+  list, for example ``EventScrubber(denylist=DEFAULT_DENYLIST + [...])``,
+  because a list given alone replaces the defaults.
 - Keep the session cookie ``SameSite=Lax`` or ``Strict``.
 
 Making CORS - Cross-Origin Resource Sharing - requests to the Ona API
