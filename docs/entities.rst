@@ -595,6 +595,8 @@ You only need to include the properties you wish to update. To unset the value o
 
 An Entity can also be updated by a form submission. A field that saves to a property and is left blank in the submission unsets that property. A field that is not in the submission leaves the property's saved value unchanged. A blank label leaves the label unchanged.
 
+On a form with submission review turned on, a submission creates Entities only once it is approved. It updates existing Entities as soon as it is received, whatever its review status. Rejecting the submission later does not undo the update.
+
 A property must exist in the EntityList dataset.
 
 The label must be a non-empty string.
