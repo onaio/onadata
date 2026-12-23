@@ -11,6 +11,8 @@ from unittest.mock import Mock, call, patch
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.base import File
+from django.db import DatabaseError
+from django.db.models.signals import post_save
 from django.template.loader import render_to_string
 from django.test import override_settings
 from django.utils import timezone
@@ -1587,8 +1589,20 @@ class DecryptInstanceTestCase(TestBase):
             self.instance.json.get("_decryption_error"), "INVALID_SUBMISSION"
         )
 
-    def test_decrypted_submission_invalid_entity_id(self):
-        """Decryption fails if an entity update has an invalid ID."""
+    def _get_stored_files(self):
+        """Return the name and content of each file in the attachments folder"""
+        media_file = self.instance.attachments.first().media_file
+        folder = os.path.dirname(media_file.name)
+        stored_files = {}
+
+        for name in media_file.storage.listdir(folder)[1]:
+            with media_file.storage.open(os.path.join(folder, name), "rb") as file:
+                stored_files[name] = file.read()
+
+        return stored_files
+
+    def _add_invalid_entity_id(self):
+        """Make the encrypted submission update an entity with an invalid ID"""
         entity_list = EntityList.objects.create(
             name="trees", project=self.xform.project
         )
@@ -1603,7 +1617,12 @@ class DecryptInstanceTestCase(TestBase):
             ).encode("utf-8"),
         )
         attachment.media_file.save("submission.xml.enc", File(enc_file), save=True)
+
+    def test_decrypted_submission_invalid_entity_id(self):
+        """Decryption fails if an entity update has an invalid ID."""
+        self._add_invalid_entity_id()
         old_xml = self.instance.xml
+        old_files = self._get_stored_files()
 
         for review in ("false", "true"):
             with self.subTest(review=review):
@@ -1628,6 +1647,48 @@ class DecryptInstanceTestCase(TestBase):
                 self.assertEqual(
                     instance.attachments.filter(deleted_at__isnull=True).count(), 3
                 )
+                # Decrypted media is deleted and encrypted files are unchanged
+                self.assertEqual(self._get_stored_files(), old_files)
+
+    def test_attachment_error_deletes_decrypted_media(self):
+        """Decrypted media is deleted if saving its attachment fails."""
+        old_files = self._get_stored_files()
+
+        def fail(instance, **kwargs):
+            if instance.name == "forest.mp4":
+                raise DatabaseError("Attachment not saved")
+
+        post_save.connect(fail, sender=Attachment)
+        self.addCleanup(post_save.disconnect, fail, sender=Attachment)
+
+        with self.assertRaises(DatabaseError):
+            decrypt_instance(self.instance)
+
+        self.assertEqual(self._get_stored_files(), old_files)
+        self.instance.refresh_from_db()
+        self.assertEqual(
+            self.instance.decryption_status, Instance.DecryptionStatus.PENDING
+        )
+
+    def test_decrypted_media_not_deleted(self):
+        """A storage error during cleanup does not hide the decryption failure."""
+        self._add_invalid_entity_id()
+
+        with patch(
+            "django.core.files.storage.FileSystemStorage.delete",
+            side_effect=OSError("Storage unavailable"),
+        ) as mock_delete:
+            with self.assertRaises(DecryptionError):
+                decrypt_instance(self.instance)
+
+        self.assertEqual(mock_delete.call_count, 2)
+        self.instance.refresh_from_db()
+        self.assertEqual(
+            self.instance.decryption_status, Instance.DecryptionStatus.FAILED
+        )
+        self.assertEqual(
+            self.instance.json.get("_decryption_error"), "INVALID_SUBMISSION"
+        )
 
     def test_encryption_unmanaged(self):
         """Decryption fails if encryption is not using managed keys."""
