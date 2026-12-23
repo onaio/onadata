@@ -569,8 +569,8 @@ class TestEntityApproval(TestBase):
     def _pending_entities(self):
         """Store submissions without processing their entities.
 
-        Updates received before review stopped holding them back are still
-        waiting for approval.
+        This recreates updates received when review still held them back. They
+        are waiting for approval.
         """
         return patch(
             "onadata.libs.utils.entities_utils.create_or_update_entity_from_instance"

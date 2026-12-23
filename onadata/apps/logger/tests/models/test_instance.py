@@ -1271,7 +1271,7 @@ class TestInstance(TestBase):
         self.assertEqual(self.entity.history.count(), 1)
 
     def test_submission_review_enabled_entity_upsert(self):
-        """Submission review holds back only the create of a create or update"""
+        """With review on, an upsert updates an Entity but waits to create one"""
         xform = self._publish_entity_update_form(self.user)
         MetaData.submission_review(xform, "true")
         xml = (
@@ -1310,7 +1310,7 @@ class TestInstance(TestBase):
         self.assertEqual(self.entity.history.count(), 1)
 
     def test_submission_review_enabled_invalid_entity_id(self):
-        """Submission review does not hold back rejecting an invalid update"""
+        """With review on, the server still refuses an update with an invalid ID"""
         xform = self._publish_entity_update_form(self.user)
         MetaData.submission_review(xform, "true")
         xml = (
