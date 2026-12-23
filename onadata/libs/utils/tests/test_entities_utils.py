@@ -3039,6 +3039,13 @@ class ImportEntitiesFromCSVTestCase(TestBase):
 
         self.assertEqual(str(exc_info.exception), "CSV must include a 'label' column.")
 
+    def test_no_header_row(self):
+        """A CSV without a header row is reported as missing the label column"""
+        with self.assertRaises(CSVImportError) as exc_info:
+            list(import_entities_from_csv(self.entity_list, self._create_csv_file("")))
+
+        self.assertEqual(str(exc_info.exception), "CSV must include a 'label' column.")
+
     def test_custom_label_column(self):
         """Custom label column is used if provided"""
         csv_content = (

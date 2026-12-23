@@ -604,7 +604,7 @@ def import_entities_from_csv(
 
     reader = csv.DictReader(csv_file)
     # Normalize headers: strip whitespace
-    headers = [h.strip() for h in reader.fieldnames]
+    headers = [h.strip() for h in reader.fieldnames or []]
 
     # Check if the specified label column exists
     if label_column.lower() not in [h.lower() for h in headers]:
