@@ -603,6 +603,8 @@ You cannot change the uuid. A request may include the Entity's own ``uuid``. The
 
 To avoid overwriting changes you have not seen, set ``baseVersion`` to the ``version`` you last read. If the Entity is now at a different version, the server `rejects the update <#entity-version-conflict>`_. Without ``baseVersion``, the server does not check the version.
 
+Send ``baseVersion`` in the JSON request body. The server ignores it anywhere else, including in the query string, and does not use ``version`` for this check.
+
 Editing a submission does not change an Entity that the submission has already created or updated. Use this endpoint to correct such an Entity. An edit can still create or update Entities that the submission has not changed before.
 
 **Example**
