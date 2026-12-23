@@ -38,6 +38,15 @@ class ServiceUnavailable(APIException):
     default_detail = "Service temporarily unavailable, try again later."
 
 
+class ApprovalTargetChanged(APIException):
+    """An approval uses a registration and list the batch did not record
+    for this form and dataset at the start.
+    """
+
+    status_code = 409
+    default_detail = _("Entity registrations changed. Please retry the whole batch.")
+
+
 class InavlidDateFormat(ParseError):
     """Raise when request query has invalid date."""
 

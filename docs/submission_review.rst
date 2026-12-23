@@ -193,6 +193,29 @@ Response
         }
     ]
 
+Bulk approval errors
+^^^^^^^^^^^^^^^^^^^^
+
+The API saves all reviews in a batch or none. When you approve a submission
+that asks to create or update an entity, the API checks the ID if the form
+has an active registration for that list. If a nonempty ID is not a valid
+UUID, the API returns HTTP 400::
+
+    ["Entity ID must be a valid UUID."]
+
+Correct the submission that has the malformed ID, then send the whole
+batch again.
+
+For batches of two or more reviews, the API records which registrations and
+entity lists match each form and dataset before saving any reviews. A form
+change or list rename may cause an approval to use a registration and list
+missing from that record. If so, the API returns HTTP 409::
+
+    {"detail": "Entity registrations changed. Please retry the whole batch."}
+
+Send the whole batch again. For either error, the API saves no reviews
+and sends no review notification.
+
 Filtering by Instance
 ---------------------
 
