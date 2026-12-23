@@ -665,8 +665,8 @@ def _decrypt_instance(instance: Instance) -> None:
         ) from exc
 
     except entities_utils.InvalidEntityID as exc:
-        # The rollback leaves the decrypted values on the Instance, and the
-        # error is saved only if they match the stored row
+        # The rollback leaves the decrypted checksum and status on the Instance.
+        # save_decryption_error matches on both, so set them back first.
         instance.checksum = history.checksum
         instance.decryption_status = Instance.DecryptionStatus.IN_PROGRESS
         save_decryption_error(instance, DECRYPTION_FAILURE_INVALID_SUBMISSION)
