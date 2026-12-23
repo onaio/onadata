@@ -174,7 +174,7 @@ def update_entity(
 
     :param entity: Entity to update, looked up again by its primary key
     :param merge: Takes the stored json and returns the new json
-    :param base_version: Version the update is based on, if it must still match
+    :param base_version: If given, the version the Entity must still be at
     :param history_fields: Extra fields for the EntityHistory record
     :return: updated Entity, or None if it has been deleted
     :raises EntityVersionConflictError: If the Entity is not at `base_version`

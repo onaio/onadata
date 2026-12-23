@@ -1267,7 +1267,7 @@ class CreateUpdateEntityTestCase(TestBase):
         )
 
     def test_submission_updates_entity_before_api_update_based_on_it(self):
-        """An API update is refused if a submission changes its base version first"""
+        """An API update fails if a submission updates the Entity first"""
         update_xform = self._publish_entity_update_form(self.user, self.project)
         self._simulate_existing_entity()
         update_instance = self._create_entity_update_instance(
@@ -3103,7 +3103,7 @@ class ImportEntitiesFromCSVTestCase(TestBase):
         self.assertEqual(self.entity.version, 2)
 
     def test_invalid_uuid(self):
-        """A row whose uuid is invalid fails and the other rows are imported"""
+        """A row with an invalid uuid fails, and the other rows still import"""
         for entity_uuid, error in (
             ("abc", "Must be a valid UUID."),
             ("886313e1-3b8a-5372-9b90-0c9aee199e5d", "Must be a version 4 UUID."),

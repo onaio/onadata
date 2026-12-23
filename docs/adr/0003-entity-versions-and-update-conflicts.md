@@ -65,9 +65,9 @@ Until conflict detection exists, a submission based on an older version still
 overwrites newer values. Detection will only record the conflict. It won't
 change which values the server applies.
 
-API clients that change entity ids, or create entities with ids that are not
-version 4 UUIDs, get an error.
-Collect can't use an entity offline if its id is not a version 4 UUID.
+API clients get an error if they change an entity's id, or create an entity
+whose id is not a version 4 UUID. Collect can't use an entity offline if its id
+is not a version 4 UUID.
 
 A migration sets the versions of existing entities from their history. An
 entity updated by a server still on older code during the deploy, or after a

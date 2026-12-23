@@ -499,11 +499,11 @@ The data is passed as JSON in the request body. The following keys are available
 
 - ``label`` - A user-friendly label for forms that use Entities.
 - ``data`` - An object with values for user-defined Dataset properties. (Not all properties need to have values.). A property must exist in the EntityList dataset.
-- ``uuid`` (optional) - A unique ID. It must be a version 4 UUID. If not provided, one will be generated for the Entity upon creation. The uuid is unique per Entity List and cannot be changed later.
+- ``uuid`` (optional) - A version 4 UUID, unique per Entity List. If you leave it out, the server generates one. You cannot change it later.
 
 All property values are of type string.
 
-The ``version`` in the response starts at 1, and each update adds 1.
+The Entity's ``version`` starts at 1, and each update adds 1.
 
 **Example**
 
@@ -599,9 +599,9 @@ A property must exist in the EntityList dataset.
 
 The label must be a non-empty string.
 
-The uuid cannot be changed. A request may include the Entity's own ``uuid``, but a different one is rejected with ``400 Bad Request``.
+You cannot change the uuid. A request may include the Entity's own ``uuid``. The server rejects a different one with ``400 Bad Request``.
 
-To avoid overwriting changes you have not seen, send ``baseVersion`` with the ``version`` of the Entity that your update is based on. If the Entity is at a different version, the update is `rejected <#entity-version-conflict>`_. Without ``baseVersion``, the update is always applied.
+To avoid overwriting changes you have not seen, set ``baseVersion`` to the ``version`` you last read. If the Entity is now at a different version, the server `rejects the update <#entity-version-conflict>`_. Without ``baseVersion``, the server does not check the version.
 
 Editing a submission does not change an Entity that the submission has already created or updated. Use this endpoint to correct such an Entity. An edit can still create or update Entities that the submission has not changed before.
 
@@ -650,7 +650,7 @@ Body:
 Version conflict
 ~~~~~~~~~~~~~~~~
 
-When ``baseVersion`` does not match the Entity's version, nothing is changed and the response contains the Entity as it is now.
+If ``baseVersion`` does not match the Entity's version, the server changes nothing and returns the current Entity.
 
 Status: ``409 Conflict``
 
@@ -726,7 +726,8 @@ The CSV file must contain columns that match the properties defined in the Entit
 - Must be a valid CSV file with `.csv` extension
 - First row should contain column headers
 - UUID column values must be unique within the EntityList
-- The UUID of a new Entity must be a version 4 UUID. A row with the UUID of an existing Entity updates that Entity
+- A new Entity's UUID must be version 4
+- A row with an existing Entity's UUID updates that Entity
 - Label column values must be non-empty strings
 
 .. note::

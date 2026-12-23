@@ -1421,7 +1421,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
         self.assertDictEqual(response.data, expected_data)
 
     def test_patch_uuid(self):
-        """An Entity's uuid can be sent but not changed"""
+        """An update can include the Entity's uuid but not change it"""
         data = {"uuid": str(self.entity.uuid)}
         request = self.factory.patch("/", data=data, format="json", **self.extra)
         response = self.view(request, pk=self.entity_list.pk, entity_pk=self.entity.pk)
@@ -1438,7 +1438,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
         self.assertEqual(str(self.entity.uuid), "dbee4c32-a922-451c-9df7-42f40bf78f48")
 
     def test_patch_uuid_not_v4(self):
-        """An Entity whose uuid is not version 4 can be updated with that uuid"""
+        """An update can include an existing uuid that is not version 4"""
         entity = Entity.objects.create(
             entity_list=self.entity_list,
             uuid="886313e1-3b8a-5372-9b90-0c9aee199e5d",
@@ -1562,7 +1562,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
                 self.assertEqual(response.status_code, 200)
 
     def test_base_version_mismatch(self):
-        """An update based on a different version is refused with the current Entity"""
+        """An update based on another version gets a 409 and the current Entity"""
         Entity.objects.filter(pk=self.entity.pk).update(version=3)
         self.entity.refresh_from_db()
         expected_entity = {
@@ -1605,7 +1605,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
         self.assertEqual(self.entity.history.count(), 0)
 
     def test_base_version_matches(self):
-        """An update based on the current version is applied"""
+        """An update based on the current version succeeds"""
         Entity.objects.filter(pk=self.entity.pk).update(version=3)
         data = {"label": "30cm mora", "baseVersion": 3}
         request = self.factory.patch("/", data=data, format="json", **self.extra)
