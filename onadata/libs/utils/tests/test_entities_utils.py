@@ -3229,6 +3229,26 @@ class ImportEntitiesFromCSVTestCase(TestBase):
                     "At least 1 property is required to create Entity",
                 )
 
+    def test_delimiters(self):
+        """Semicolon, tab and pipe delimited files are imported"""
+        for delimiter in (";", "\t", "|"):
+            with self.subTest(delimiter=delimiter):
+                self.entity_list.entities.all().delete()
+                rows = (("label", "species"), ("Oak, old", "oak"))
+                content = "\n".join(delimiter.join(row) for row in rows)
+
+                results = list(
+                    import_entities_from_csv(
+                        self.entity_list, self._create_csv_file(content)
+                    )
+                )
+
+                self.assertEqual([result.status for result in results], ["created"])
+                self.assertEqual(
+                    self.entity_list.entities.get().json,
+                    {"label": "Oak, old", "species": "oak"},
+                )
+
     def test_empty_extra_cells_ignored(self):
         """Empty cells beyond the header are ignored"""
         csv_file = self._create_csv_file("label,species\na,oak\nb,elm,, \nc,fir\n")

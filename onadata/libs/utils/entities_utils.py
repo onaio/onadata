@@ -44,6 +44,7 @@ from onadata.libs.utils.cache_tools import (
     ELIST_NUM_ENTITIES_IDS,
     ELIST_NUM_ENTITIES_LOCK,
 )
+from onadata.libs.utils.csv_import import get_csv_delimiter
 from onadata.libs.utils.model_tools import (
     adjust_counter,
     commit_cached_counters,
@@ -602,7 +603,7 @@ def import_entities_from_csv(
     if not entity_list.properties:
         raise CSVImportError("EntityList has no properties defined.")
 
-    reader = csv.DictReader(csv_file)
+    reader = csv.DictReader(csv_file, delimiter=get_csv_delimiter(csv_file))
     # Normalize headers: strip whitespace
     headers = [h.strip() for h in reader.fieldnames or []]
 

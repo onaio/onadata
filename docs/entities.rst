@@ -727,6 +727,7 @@ The CSV file must contain columns that match the properties defined in the Entit
 
 - Must be a valid CSV file with `.csv` extension
 - First row should contain column headers
+- Columns can be separated by commas, semicolons, tabs or pipes
 - UUID column values must be unique within the EntityList
 - A new Entity's UUID must be version 4
 - A row with an existing Entity's UUID updates that Entity
