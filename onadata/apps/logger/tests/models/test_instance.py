@@ -1327,7 +1327,7 @@ class TestInstance(TestBase):
             Instance.objects.create(xml=xml, user=self.user, xform=xform)
 
     def test_submission_review_enabled_create_invalid_entity_id(self):
-        """With review on, a create with an invalid ID is not checked on receipt"""
+        """With review on, the server accepts a create with an invalid ID on receipt"""
         xform = self._publish_registration_form(self.user)
         MetaData.submission_review(xform, "true")
         xml = (
