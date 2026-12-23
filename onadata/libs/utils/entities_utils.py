@@ -28,7 +28,7 @@ from onadata.apps.logger.xform_instance_parser import (
     get_entity_label_from_node,
     get_entity_nodes_from_xml,
 )
-from onadata.libs.exceptions import CSVImportError
+from onadata.libs.exceptions import CSVImportError, EntityVersionConflictError
 from onadata.libs.utils.cache_tools import (
     ELIST_FAILOVER_REPORT_SENT,
     ELIST_NUM_ENTITIES,
@@ -164,7 +164,7 @@ def _update_entity_from_instance(
 def update_entity(
     entity: Entity,
     merge: Callable[[dict], dict],
-    uuid: str | None = None,
+    base_version: int | None = None,
     **history_fields,
 ) -> Entity | None:
     """Apply an update to the stored Entity and raise its version
@@ -174,9 +174,10 @@ def update_entity(
 
     :param entity: Entity to update, looked up again by its primary key
     :param merge: Takes the stored json and returns the new json
-    :param uuid: New uuid for the Entity, if it changes
+    :param base_version: Version the update is based on, if it must still match
     :param history_fields: Extra fields for the EntityHistory record
     :return: updated Entity, or None if it has been deleted
+    :raises EntityVersionConflictError: If the Entity is not at `base_version`
     """
     try:
         entity = Entity.objects.select_for_update().get(
@@ -185,15 +186,12 @@ def update_entity(
     except Entity.DoesNotExist:
         return None
 
+    if base_version is not None and entity.version != base_version:
+        raise EntityVersionConflictError(entity, base_version)
+
     entity.json = merge(entity.json)
     entity.version += 1
-    update_fields = ["json", "version", "date_modified"]
-
-    if uuid is not None:
-        entity.uuid = uuid
-        update_fields.append("uuid")
-
-    entity.save(update_fields=update_fields)
+    entity.save(update_fields=["json", "version", "date_modified"])
     entity.history.create(
         json=entity.json,
         mutation_type=EntityHistory.MutationType.UPDATE,
@@ -545,7 +543,8 @@ def import_entities_from_csv(
                     uuid=uuid_value,
                     deleted_at__isnull=True,
                 )
-            except Entity.DoesNotExist:
+            except (Entity.DoesNotExist, ValidationError):
+                # The serializer reports an invalid uuid
                 pass
 
         if not existing_entity and not properties:

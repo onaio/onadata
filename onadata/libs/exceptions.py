@@ -58,3 +58,14 @@ class NotAllMediaReceivedError(DecryptionError):
 
 class CSVImportError(Exception):
     """Raised when importing entities fails."""
+
+
+class EntityVersionConflictError(Exception):
+    """Raised when an update is based on a different version of an Entity."""
+
+    def __init__(self, entity, base_version):
+        self.entity = entity
+        super().__init__(
+            _("The Entity is at version %(version)s, not version %(base_version)s.")
+            % {"version": entity.version, "base_version": base_version}
+        )

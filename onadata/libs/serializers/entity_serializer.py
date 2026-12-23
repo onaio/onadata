@@ -202,6 +202,10 @@ class EntitySerializer(serializers.ModelSerializer):
 
     label = serializers.CharField(write_only=True, required=False)
     data = serializers.JSONField(write_only=True, required=False)
+    # pylint: disable-next=invalid-name
+    baseVersion = serializers.IntegerField(  # noqa: N815
+        source="base_version", write_only=True, required=False
+    )
 
     def validate_data(self, value):
         """Validate and cast `data` field values to strings"""
@@ -244,14 +248,20 @@ class EntitySerializer(serializers.ModelSerializer):
 
     def validate_uuid(self, value):
         """Validate `uuid` field"""
-        entity_qs = Entity.objects.filter(
-            entity_list=self.context["entity_list"], uuid=value
-        )
-
         if self.instance is not None:
-            entity_qs = entity_qs.exclude(pk=self.instance.pk)
+            if value != self.instance.uuid:
+                raise serializers.ValidationError(
+                    _("An Entity's uuid can't be changed.")
+                )
 
-        if entity_qs.exists():
+            return value
+
+        if value.version != 4:
+            raise serializers.ValidationError(_("Must be a version 4 UUID."))
+
+        if Entity.objects.filter(
+            entity_list=self.context["entity_list"], uuid=value
+        ).exists():
             raise serializers.ValidationError(
                 _("An Entity with that uuid already exists.")
             )
@@ -306,6 +316,7 @@ class EntitySerializer(serializers.ModelSerializer):
         """Override `create`"""
         data = {key: val for key, val in validated_data.pop("data").items() if val}
         label = validated_data.pop("label")
+        validated_data.pop("base_version", None)
         entity_list = self.context["entity_list"]
         entity_uuid = validated_data.get("uuid")
 
@@ -333,12 +344,6 @@ class EntitySerializer(serializers.ModelSerializer):
         """Override `update`"""
         data = validated_data.pop("data", {})
         label = validated_data.pop("label", None)
-        entity_uuid = validated_data.get("uuid")
-
-        # The stored uuid may have changed since `instance` was loaded, so lock
-        # the uuid even if it matches
-        if entity_uuid is not None:
-            self._lock_uuid(entity_uuid)
 
         def merge(entity_json):
             updated_json = {**entity_json}
@@ -358,7 +363,7 @@ class EntitySerializer(serializers.ModelSerializer):
         entity = update_entity(
             instance,
             merge,
-            uuid=validated_data.get("uuid"),
+            base_version=validated_data.get("base_version"),
             created_by=self.context["request"].user,
         )
 
@@ -378,13 +383,15 @@ class EntitySerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "uuid",
+            "version",
             "date_created",
             "date_modified",
             "json",
             "label",
             "data",
+            "baseVersion",
         )
-        read_only_fields = ("json",)
+        read_only_fields = ("json", "version")
 
 
 class EntityArraySerializer(EntitySerializer):
@@ -412,6 +419,7 @@ class EntityArraySerializer(EntitySerializer):
             "url",
             "id",
             "uuid",
+            "version",
             "date_created",
             "json",
             "label",

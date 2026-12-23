@@ -366,6 +366,7 @@ Body:
             "url":"http://testserver/api/v2/entity-lists/1/entities/3",
             "id":3,
             "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+            "version": 1,
             "date_created": "2024-06-20T07:37:20.416054Z",
             "data": {
                "species":"purpleheart",
@@ -378,6 +379,7 @@ Body:
             "url":"http://testserver/api/v2/entity-lists/1/entities/4",
             "id":4,
             "uuid": "517185b4-bc06-450c-a6ce-44605dec5480",
+            "version": 1,
             "date_created": "2024-06-20T07:38:20.416054Z",
             "data": {
                "species":"wallaba",
@@ -422,6 +424,7 @@ Body:
             "url":"http://testserver/api/v2/entity-lists/1/entities/3",
             "id":3,
             "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+            "version": 1,
             "date_created": "2024-06-20T07:37:20.416054Z",
             "data": {
                "species":"purpleheart",
@@ -463,6 +466,7 @@ Body:
             "url":"http://testserver/api/v2/entity-lists/1/entities/4",
             "id":4,
             "uuid": "517185b4-bc06-450c-a6ce-44605dec5480",
+            "version": 1,
             "date_created": "2024-06-20T07:38:20.416054Z",
             "data": {
                "species":"wallaba",
@@ -495,9 +499,11 @@ The data is passed as JSON in the request body. The following keys are available
 
 - ``label`` - A user-friendly label for forms that use Entities.
 - ``data`` - An object with values for user-defined Dataset properties. (Not all properties need to have values.). A property must exist in the EntityList dataset.
-- ``uuid`` (optional) - A unique ID. If not provided, one will be generated for the Entity upon creation. The uuid is unique per Entity List.
+- ``uuid`` (optional) - A unique ID. It must be a version 4 UUID. If not provided, one will be generated for the Entity upon creation. The uuid is unique per Entity List and cannot be changed later.
 
 All property values are of type string.
+
+The ``version`` in the response starts at 1, and each update adds 1.
 
 **Example**
 
@@ -527,6 +533,7 @@ Body:
       {
          "id": 1,
          "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+         "version": 1,
          "date_created": "2024-06-20T07:37:20.416054Z",
          "date_modified": "2024-06-20T08:37:20.416054Z",
          "data": {
@@ -563,6 +570,7 @@ Body:
       {
          "id":3,
          "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+         "version": 1,
          "date_created": "2024-06-20T07:37:20.416054Z",
          "date_modified": "2024-06-20T07:37:20.416054Z",
          "data": {
@@ -591,7 +599,9 @@ A property must exist in the EntityList dataset.
 
 The label must be a non-empty string.
 
-The uuid is unique per Entity List.
+The uuid cannot be changed. A request may include the Entity's own ``uuid``, but a different one is rejected with ``400 Bad Request``.
+
+To avoid overwriting changes you have not seen, send ``baseVersion`` with the ``version`` of the Entity that your update is based on. If the Entity is at a different version, the update is `rejected <#entity-version-conflict>`_. Without ``baseVersion``, the update is always applied.
 
 Editing a submission does not change an Entity that the submission has already created or updated. Use this endpoint to correct such an Entity. An edit can still create or update Entities that the submission has not changed before.
 
@@ -605,6 +615,7 @@ Editing a submission does not change an Entity that the submission has already c
       -H "Content-Type: application/json" \
       -d '{
             "label": "30cm mora",
+            "baseVersion": 1,
             "data": {
                   "geometry": "-1.286805 36.772845 0 0",
                   "species": "mora",
@@ -623,6 +634,7 @@ Body:
       {
          "id": 1,
          "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+         "version": 2,
          "date_created": "2024-06-20T07:37:20.416054Z",
          "date_modified": "2024-06-20T08:37:20.416054Z",
          "data": {
@@ -630,6 +642,36 @@ Body:
             "species": "mora",
             "circumference_cm": "30",
             "label": "30cm mora",
+         }
+      }
+
+.. _entity-version-conflict:
+
+Version conflict
+~~~~~~~~~~~~~~~~
+
+When ``baseVersion`` does not match the Entity's version, nothing is changed and the response contains the Entity as it is now.
+
+Status: ``409 Conflict``
+
+Body:
+
+.. code-block:: json
+
+      {
+         "error": "The Entity is at version 3, not version 1.",
+         "entity": {
+            "id": 1,
+            "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+            "version": 3,
+            "date_created": "2024-06-20T07:37:20.416054Z",
+            "date_modified": "2024-06-20T09:12:45.120394Z",
+            "data": {
+               "geometry": "-1.286805 36.772845 0 0",
+               "species": "mora",
+               "circumference_cm": "45",
+               "label": "45cm mora"
+            }
          }
       }
 
@@ -684,6 +726,7 @@ The CSV file must contain columns that match the properties defined in the Entit
 - Must be a valid CSV file with `.csv` extension
 - First row should contain column headers
 - UUID column values must be unique within the EntityList
+- The UUID of a new Entity must be a version 4 UUID. A row with the UUID of an existing Entity updates that Entity
 - Label column values must be non-empty strings
 
 .. note::
