@@ -1326,6 +1326,27 @@ class TestInstance(TestBase):
         with self.assertRaises(InstanceFormatError):
             Instance.objects.create(xml=xml, user=self.user, xform=xform)
 
+    def test_submission_review_enabled_create_invalid_entity_id(self):
+        """With review on, a create with an invalid ID is not checked on receipt"""
+        xform = self._publish_registration_form(self.user)
+        MetaData.submission_review(xform, "true")
+        xml = (
+            '<data id="trees_registration" version="2022110901">'
+            "<species>purpleheart</species>"
+            "<meta>"
+            "<instanceID>uuid:9d3f042e-cfec-4d2a-8b5b-212e3b04802b</instanceID>"
+            '<entity create="1" dataset="trees" id="12345">'
+            "<label>300cm purpleheart</label>"
+            "</entity>"
+            "</meta>"
+            "</data>"
+        )
+
+        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
+        self.assertTrue(Instance.objects.filter(pk=instance.pk).exists())
+        self.assertEqual(Entity.objects.count(), 0)
+
     def test_parse_numbers(self):
         """Integers and decimals are parsed correctly"""
         md = """
