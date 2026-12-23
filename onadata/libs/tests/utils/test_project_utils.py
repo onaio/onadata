@@ -7,18 +7,24 @@ from unittest.mock import MagicMock, call, patch
 
 from django.test.utils import override_settings
 
-from guardian.shortcuts import get_perms
+from guardian.shortcuts import assign_perm, get_perms, get_user_perms, remove_perm
 from kombu.exceptions import OperationalError
 from requests import Response
 
 from onadata.apps.api.models import Team
-from onadata.apps.logger.models import Project
+from onadata.apps.logger.models import Project, XForm
 from onadata.apps.main.models import MetaData
 from onadata.apps.main.tests.test_base import TestBase
+from onadata.libs.models.share_project import ShareProject
 from onadata.libs.permissions import (
+    CAN_VIEW_PROJECT,
+    CAN_VIEW_XFORM,
     DataEntryRole,
     ManagerRole,
     OwnerRole,
+    ReadOnlyRole,
+    get_object_users_with_permissions,
+    get_role,
     set_project_perms_to_object,
 )
 from onadata.libs.utils.project_utils import (
@@ -72,6 +78,217 @@ class TestProjectUtils(TestBase):
 
         # Alice should have no data entry role to transfered form
         self.assertFalse(DataEntryRole.user_has_role(alice, self.xform))
+
+    def test_set_project_perms_to_xform_creator_keeps_access(self):
+        """
+        A form's creator who is a manager, not the project owner, keeps view
+        access at every step while the project's permissions are applied.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        ManagerRole.add(alice, self.project)
+        self.xform.created_by = alice
+        self.xform.save()
+        ReadOnlyRole.add(alice, self.xform)
+        self.assertNotEqual(alice, self.project.user)
+        self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+
+        trace = self._trace_view_access(alice)
+
+        self.assertTrue(trace)
+        self.assertNotIn(False, trace)
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+
+    def _trace_view_access(self, user):
+        """
+        Run set_project_perms_to_xform and return whether the user can view
+        the form after each permission write.
+        """
+        trace = []
+
+        def assign_and_check(*args, **kwargs):
+            result = assign_perm(*args, **kwargs)
+            trace.append(user.has_perm(CAN_VIEW_XFORM, self.xform))
+            return result
+
+        def remove_and_check(*args, **kwargs):
+            result = remove_perm(*args, **kwargs)
+            trace.append(user.has_perm(CAN_VIEW_XFORM, self.xform))
+            return result
+
+        with (
+            patch("onadata.libs.permissions.assign_perm", side_effect=assign_and_check),
+            patch("onadata.libs.permissions.remove_perm", side_effect=remove_and_check),
+        ):
+            set_project_perms_to_xform(self.xform, self.project)
+
+        return trace
+
+    def test_set_project_perms_to_xform_member_keeps_access(self):
+        """
+        A project manager who did not create the form keeps view access at
+        every step while the form takes the manager role.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        ManagerRole.add(alice, self.project)
+        ReadOnlyRole.add(alice, self.xform)
+        self.assertNotEqual(alice, self.xform.created_by)
+        self.assertNotIn(alice, (self.project.user, self.project.created_by))
+
+        trace = self._trace_view_access(alice)
+
+        self.assertTrue(trace)
+        self.assertNotIn(False, trace)
+        self.assertTrue(ManagerRole.user_has_role(alice, self.xform))
+
+    def test_set_project_perms_to_xform_creator_without_role_keeps_access(self):
+        """
+        A form's creator whose project permissions match no role keeps view
+        access at every step while the form takes the owner role.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        assign_perm(CAN_VIEW_PROJECT, alice, self.project)
+        self.assertIsNone(get_role(get_perms(alice, self.project), self.project))
+        self.xform.created_by = alice
+        self.xform.save()
+        ReadOnlyRole.add(alice, self.xform)
+        self.assertNotIn(alice, (self.project.user, self.project.created_by))
+
+        trace = self._trace_view_access(alice)
+
+        self.assertTrue(trace)
+        self.assertNotIn(False, trace)
+        self.assertTrue(OwnerRole.user_has_role(alice, self.xform))
+
+    def test_set_project_perms_to_xform_downgrade_keeps_view(self):
+        """
+        A form manager who is read-only on the project ends with exactly the
+        read-only role and keeps view access at every step.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        ReadOnlyRole.add(alice, self.project)
+        ManagerRole.add(alice, self.xform)
+        self.assertNotEqual(alice, self.xform.created_by)
+
+        trace = self._trace_view_access(alice)
+
+        self.assertTrue(trace)
+        self.assertNotIn(False, trace)
+        self.assertEqual(
+            set(get_user_perms(alice, self.xform)),
+            set(ReadOnlyRole.class_to_permissions[type(self.xform)]),
+        )
+
+    def test_set_project_perms_to_xform_clears_users_without_a_project_role(self):
+        """
+        A user with a form role who gets no role from the project loses it,
+        whether or not they created the form.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        carol = self._create_user("carol", "carol", create_profile=True)
+        self.xform.created_by = alice
+        self.xform.save()
+        ManagerRole.add(alice, self.xform)
+        ReadOnlyRole.add(carol, self.xform)
+        assign_perm(CAN_VIEW_PROJECT, carol, self.project)
+        self.assertIsNone(get_role(get_perms(carol, self.project), self.project))
+        self.assertEqual(get_perms(alice, self.project), [])
+        self.assertNotIn(alice, (self.project.user, self.project.created_by))
+        self.assertTrue(alice.has_perm(CAN_VIEW_XFORM, self.xform))
+        self.assertTrue(carol.has_perm(CAN_VIEW_XFORM, self.xform))
+
+        set_project_perms_to_xform(self.xform, self.project)
+
+        self.assertEqual(list(get_user_perms(alice, self.xform)), [])
+        self.assertEqual(list(get_user_perms(carol, self.xform)), [])
+
+    def _change_project_after_its_read(self, change):
+        """Run change once, right after set_project_perms_to_xform reads the
+        project's users, and return whether it ran."""
+        ran = []
+
+        def read_then_change(obj, *args, **kwargs):
+            users = get_object_users_with_permissions(obj, *args, **kwargs)
+            if obj == self.project and not ran:
+                ran.append(True)
+                change()
+            return users
+
+        with patch(
+            "onadata.libs.utils.xform_utils.get_object_users_with_permissions",
+            side_effect=read_then_change,
+        ):
+            set_project_perms_to_xform(self.xform, self.project)
+        return bool(ran)
+
+    @patch(
+        "onadata.libs.models.share_project.propagate_project_permissions_async"
+        ".apply_async"
+    )
+    def test_set_project_perms_to_xform_keeps_share_made_during_task(self, _mock):
+        """
+        A project share that commits after the task reads the project's users
+        still leaves the user with the role on the form.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        ReadOnlyRole.add(alice, self.xform)
+        self.assertEqual(get_perms(alice, self.project), [])
+
+        def share():
+            ShareProject(self.project, "alice", DataEntryRole.name).save()
+            self.assertTrue(DataEntryRole.user_has_role(alice, self.xform))
+
+        self.assertTrue(self._change_project_after_its_read(share))
+
+        self.assertTrue(DataEntryRole.user_has_role(alice, self.project))
+        self.assertEqual(
+            set(get_user_perms(alice, self.xform)),
+            set(DataEntryRole.class_to_permissions[XForm]),
+        )
+
+    @patch(
+        "onadata.libs.models.share_project.propagate_project_permissions_async"
+        ".apply_async"
+    )
+    def test_set_project_perms_to_xform_keeps_removal_made_during_task(self, _mock):
+        """
+        A removal from the project that commits after the task reads the
+        project's users leaves the user with no role on the form.
+        """
+        self._publish_transportation_form()
+        alice = self._create_user("alice", "alice", create_profile=True)
+        DataEntryRole.add(alice, self.project)
+        DataEntryRole.add(alice, self.xform)
+
+        def remove():
+            ShareProject(self.project, "alice", DataEntryRole.name, True).save()
+            self.assertEqual(list(get_user_perms(alice, self.xform)), [])
+
+        self.assertTrue(self._change_project_after_its_read(remove))
+
+        self.assertEqual(list(get_user_perms(alice, self.project)), [])
+        self.assertEqual(list(get_user_perms(alice, self.xform)), [])
+
+    def test_set_project_perms_to_xform_reads_form_users_first(self):
+        """
+        set_project_perms_to_xform reads the form's users before the
+        project's users.
+        """
+        self._publish_transportation_form()
+
+        with patch(
+            "onadata.libs.utils.xform_utils.get_object_users_with_permissions",
+            wraps=get_object_users_with_permissions,
+        ) as read:
+            set_project_perms_to_xform(self.xform, self.project)
+
+        read_objects = [read_call.args[0] for read_call in read.call_args_list]
+        self.assertEqual(read_objects, [self.xform, self.project])
 
     # pylint: disable=invalid-name
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)

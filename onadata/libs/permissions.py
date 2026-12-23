@@ -3,18 +3,25 @@
 Permissions module.
 """
 
+import hashlib
 import json
 from collections import defaultdict
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 from django.apps import apps
+from django.contrib.auth.models import Group
+from django.contrib.contenttypes.models import ContentType
+from django.db import connection, transaction
 from django.db.models import Q
 from django.db.models.base import ModelBase
 from django.http import Http404
 
 import six
+from guardian import shortcuts as guardian_shortcuts
 from guardian.core import ObjectPermissionChecker
 from guardian.shortcuts import assign_perm, get_perms, get_users_with_perms, remove_perm
+from multidb.pinning import this_thread_is_pinned, use_master
 from rest_framework.exceptions import PermissionDenied
 
 from onadata.apps.logger.models.project import (
@@ -95,6 +102,75 @@ UserProfile = apps.get_model("main", "UserProfile")
 EntityList = apps.get_model("logger", "EntityList")
 
 
+def _read_from_primary():
+    # Nested use_master blocks overwrite the saved pin state and leave the
+    # thread pinned after the outer block exits.
+    return nullcontext() if this_thread_is_pinned() else use_master
+
+
+def _get_direct_perms(user_or_group, obj):
+    """Return the permissions given to the user or group itself, not through a group."""
+    if isinstance(user_or_group, Group):
+        return set(guardian_shortcuts.get_group_perms(user_or_group, obj))
+    return set(guardian_shortcuts.get_user_perms(user_or_group, obj))
+
+
+def _lock_scope(obj):
+    """Return the part of the role lock key that the object decides."""
+    if isinstance(obj, Project):
+        return f"project:{obj.pk}"
+    if isinstance(obj, (XForm, EntityList)):
+        return f"project:{obj.project_id}"
+    if isinstance(obj, UserProfile):
+        return f"profile:{obj.pk}"
+    content_type = ContentType.objects.get_for_model(obj)
+    return f"object:{content_type.pk}:{obj.pk}"
+
+
+def _role_lock_key(user_or_group, obj):
+    kind = "group" if isinstance(user_or_group, Group) else "user"
+    name = f"onadata-role:{kind}:{user_or_group.pk}:{_lock_scope(obj)}"
+    digest = hashlib.blake2b(name.encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big", signed=True)
+
+
+@contextmanager
+def lock_role_changes(*changes):
+    """Lock the roles of users or groups in a project until the transaction
+    ends.
+
+    Each change is a (user or group, object) pair. The key is the user or
+    group and the object's project. Forms, merged datasets and entity lists
+    use the project they have when the call runs. While a form moves to
+    another project, a change keyed to the old project and a change keyed to
+    the new project do not wait for each other. Profiles and other objects use
+    the object itself.
+
+    A role change for the same user or group in the same project waits until
+    the transaction that holds the lock ends. A share of a project holds the
+    lock until all of its forms are done, so other role changes for that user
+    in that project wait for the whole share. Changes in other projects do
+    not wait.
+
+    A transaction that changes roles for more than one user or group must
+    lock them all in one call, before the first change. This call takes its
+    locks in one order, so two transactions that do this do not wait for
+    each other's role locks in a cycle.
+    """
+    with _read_from_primary(), transaction.atomic():
+        if connection.vendor == "postgresql":
+            keys = sorted({_role_lock_key(*change) for change in changes})
+            with connection.cursor() as cursor:
+                for key in keys:
+                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
+        yield
+
+
+def _perm_change(user_or_group, obj):
+    """Lock the role of one user or group, see lock_role_changes."""
+    return lock_role_changes((user_or_group, obj))
+
+
 class Role:
     """
     Base Role class.
@@ -105,8 +181,9 @@ class Role:
 
     @classmethod
     def _remove_obj_permissions(cls, user, obj):
-        for perm in get_perms(user, obj):
-            remove_perm(perm, user, obj)
+        with _perm_change(user, obj):
+            for perm in get_perms(user, obj):
+                remove_perm(perm, user, obj)
 
     @classmethod
     def remove_obj_permissions(cls, user, obj):
@@ -118,11 +195,24 @@ class Role:
     @classmethod
     def add(cls, user, obj):
         """
-        Add obj permissions to the a user.
+        Set the user's or group's own permissions on obj to this role's.
+
+        Permissions that the role keeps are never removed, so the user does
+        not lose access while the role is applied again. Permissions that
+        come from a group are left alone. Current permissions are read from
+        the primary database, since a replica can lag behind a recent change.
+        Changes for the same user or group in the same project run one
+        transaction at a time, so each one reads the permissions the last
+        one wrote. Guardian reports no permissions for inactive users, so
+        their extra permissions are not removed.
         """
-        cls._remove_obj_permissions(user, obj)
-        for codename in cls.class_to_permissions.get(obj.__class__, []):
-            assign_perm(codename, user, obj)
+        role_perms = set(cls.class_to_permissions.get(obj.__class__, []))
+        with _perm_change(user, obj):
+            current_perms = _get_direct_perms(user, obj)
+            for codename in role_perms - current_perms:
+                assign_perm(codename, user, obj)
+            for codename in current_perms - role_perms:
+                remove_perm(codename, user, obj)
 
     @classmethod
     def has_role(cls, permissions, obj):

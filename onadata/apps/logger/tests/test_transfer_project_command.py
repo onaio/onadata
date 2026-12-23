@@ -5,14 +5,16 @@ import sys
 from unittest.mock import call, patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.management import call_command
+from django.db import connection
 
 from six import StringIO
 
 from onadata.apps.api.models import Team
 from onadata.apps.logger.models import Project, XForm
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.permissions import OwnerRole, ReadOnlyRole
+from onadata.libs.permissions import OwnerRole, ReadOnlyRole, _role_lock_key
 from onadata.libs.utils.cache_tools import project_cache_prefixes
 
 
@@ -222,6 +224,70 @@ class TestMoveProjectToAnewOwner(TestBase):  # pylint: disable=C0111
             call(f"{prefix}{project.pk}") for prefix in project_cache_prefixes
         ]
         mock_safe_cache_delete.assert_has_calls(expected_calls)
+
+    def test_a_transfer_holds_one_projects_role_locks_at_a_time(self):
+        """Each project moves in its own transaction, so a transfer of many
+        projects holds the role locks of one project at a time. The locks
+        include the users and groups with a role in that project."""
+        # pylint: disable-next=import-outside-toplevel
+        from onadata.apps.logger.management.commands.transferproject import Command
+
+        owner = self._create_user("owner", "test_pass")
+        self._create_user("newowner", "test_pass")
+        projects = [
+            Project.objects.create(name=f"p{i}", organization=owner, created_by=owner)
+            for i in range(3)
+        ]
+        alice = self._create_user("alice", "test_pass")
+        group = Group.objects.create(name="viewers")
+        ReadOnlyRole.add(alice, projects[0])
+        ReadOnlyRole.add(group, projects[0])
+        real_transfer = Command.transfer_project
+        held = {}
+        shared_held = {}
+
+        def record_held_locks(command, project, to_user):
+            locks = _held_advisory_locks()
+            held[project.pk] = {
+                other.pk
+                for other in projects
+                if _role_lock_key(to_user, other) in locks
+            }
+            shared_held[project.pk] = {
+                _role_lock_key(alice, projects[0]) in locks,
+                _role_lock_key(group, projects[0]) in locks,
+            }
+            return real_transfer(command, project, to_user)
+
+        with patch.object(Command, "transfer_project", record_held_locks):
+            call_command(
+                "transferproject",
+                current_owner="owner",
+                new_owner="newowner",
+                all_projects=True,
+                stdout=StringIO(),
+            )
+
+        self.assertEqual(held, {project.pk: {project.pk} for project in projects})
+        self.assertEqual(
+            shared_held,
+            {
+                projects[0].pk: {True},
+                projects[1].pk: {False},
+                projects[2].pk: {False},
+            },
+        )
+
+
+def _held_advisory_locks():
+    """The advisory lock keys that this connection holds."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT (classid::bigint << 32) | objid::bigint FROM pg_locks "
+            "WHERE locktype = 'advisory' AND objsubid = 1 "
+            "AND pid = pg_backend_pid()"
+        )
+        return {row[0] for row in cursor.fetchall()}
 
 
 class TestUserValidation(TestBase):
