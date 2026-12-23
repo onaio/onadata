@@ -31,7 +31,7 @@ from onadata.apps.logger.models import Entity, EntityList
 from onadata.apps.logger.tasks import import_entities_from_csv_async
 from onadata.apps.messaging.constants import ENTITY_LIST, ENTITY_LIST_DELETED
 from onadata.apps.messaging.serializers import send_message
-from onadata.libs.exceptions import CSVImportError
+from onadata.libs.exceptions import CSVImportError, EntityVersionConflictError
 from onadata.libs.filters import AnonUserEntityListFilter, EntityListProjectFilter
 from onadata.libs.mixins.cache_control_mixin import CacheControlMixin
 from onadata.libs.mixins.etags_mixin import ETagsMixin
@@ -167,7 +167,15 @@ class EntityListViewSet(
         """Updates a single entity."""
         serializer = self.get_serializer(entity, data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+
+        try:
+            serializer.save()
+        except EntityVersionConflictError as exc:
+            return Response(
+                {"error": str(exc), "entity": self.get_serializer(exc.entity).data},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         return Response(serializer.data)
 
     def _create_entity(self, entity_list, request):

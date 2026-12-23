@@ -30,7 +30,7 @@ from onadata.apps.logger.models import (
 from onadata.apps.logger.models.instance import create_or_update_entity
 from onadata.apps.logger.xform_instance_parser import InstanceFormatError
 from onadata.apps.main.tests.test_base import TestBase
-from onadata.libs.exceptions import CSVImportError
+from onadata.libs.exceptions import CSVImportError, EntityVersionConflictError
 from onadata.libs.serializers.entity_serializer import EntitySerializer
 from onadata.libs.test_utils.lagging_replica import lagging_replica
 from onadata.libs.utils.entities_utils import (
@@ -1266,6 +1266,42 @@ class CreateUpdateEntityTestCase(TestBase):
             [2, 3],
         )
 
+    def test_submission_updates_entity_before_api_update_based_on_it(self):
+        """An API update fails if a submission updates the Entity first"""
+        update_xform = self._publish_entity_update_form(self.user, self.project)
+        self._simulate_existing_entity()
+        update_instance = self._create_entity_update_instance(
+            update_xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        def api_update():
+            entity = Entity.objects.get(pk=self.entity.pk)
+            self.assertEqual(entity.version, 1)
+            serializer = EntitySerializer(
+                entity,
+                data={"data": {"species": "mora"}, "baseVersion": 1},
+                context={
+                    "request": SimpleNamespace(user=self.user),
+                    "entity_list": self.entity_list,
+                },
+            )
+            serializer.is_valid(raise_exception=True)
+
+            with self.assertRaises(EntityVersionConflictError) as error:
+                serializer.save()
+
+            self.assertEqual(error.exception.entity.version, 2)
+
+        self._run_while_first_is_uncommitted(
+            lambda: create_or_update_entity_from_instance(update_instance),
+            api_update,
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.json["species"], "purpleheart")
+        self.assertEqual(self.entity.version, 2)
+
     def _create_registration_instance(self, entity_ids, flag='create="1" '):
         """Create an Instance whose meta names each of `entity_ids`"""
         return self._create_instance_with_entity_nodes(
@@ -1496,88 +1532,6 @@ class CreateUpdateEntityTestCase(TestBase):
         )
 
         self.assertEqual(Entity.objects.count(), 2)
-        self.assertEqual(
-            Entity.objects.get(uuid=second_id).history.get().instance, instance
-        )
-
-    def test_submission_and_api_uuid_change_to_its_second_entity(self):
-        """An API uuid change to a submission's second Entity waits for it"""
-        first_id, second_id = [str(uuid.uuid4()) for _ in range(2)]
-        trees = EntityList.objects.get(name="trees", project=self.project)
-        entity = Entity.objects.create(entity_list=trees, json={"label": "old"})
-        old_uuid = entity.uuid
-        instance = self._create_registration_instance([first_id, second_id])
-
-        def api_update():
-            serializer = EntitySerializer(
-                Entity.objects.get(pk=entity.pk),
-                data={"uuid": second_id},
-                partial=True,
-                context={
-                    "request": SimpleNamespace(user=self.user),
-                    "entity_list": trees,
-                },
-            )
-            serializer.is_valid(raise_exception=True)
-
-            with self.assertRaises(ValidationError) as error:
-                serializer.save()
-
-            self.assertEqual(
-                str(error.exception.detail["uuid"][0]),
-                "An Entity with that uuid already exists.",
-            )
-
-        self._run_second_after_first_entity_save(
-            lambda: create_or_update_entity_from_instance(instance),
-            api_update,
-        )
-
-        entity.refresh_from_db()
-        self.assertEqual(entity.uuid, old_uuid)
-        self.assertEqual(entity.version, 1)
-        self.assertEqual(
-            Entity.objects.get(uuid=second_id).history.get().instance, instance
-        )
-
-    def test_submission_and_outdated_api_update_with_its_second_entity_uuid(self):
-        """An update that sends a uuid freed after it loaded waits for a submission"""
-        first_id, second_id = [str(uuid.uuid4()) for _ in range(2)]
-        new_uuid = uuid.uuid4()
-        trees = EntityList.objects.get(name="trees", project=self.project)
-        entity = Entity.objects.create(
-            entity_list=trees, uuid=second_id, json={"label": "old"}
-        )
-        serializer = EntitySerializer(
-            Entity.objects.get(pk=entity.pk),
-            data={"uuid": second_id, "label": "mora"},
-            context={
-                "request": SimpleNamespace(user=self.user),
-                "entity_list": trees,
-            },
-        )
-        serializer.is_valid(raise_exception=True)
-        self.assertEqual(serializer.validated_data["uuid"], serializer.instance.uuid)
-        Entity.objects.filter(pk=entity.pk).update(uuid=new_uuid)
-        instance = self._create_registration_instance([first_id, second_id])
-
-        def api_update():
-            with self.assertRaises(ValidationError) as error:
-                serializer.save()
-
-            self.assertEqual(
-                str(error.exception.detail["uuid"][0]),
-                "An Entity with that uuid already exists.",
-            )
-
-        self._run_second_after_first_entity_save(
-            lambda: create_or_update_entity_from_instance(instance),
-            api_update,
-        )
-
-        entity.refresh_from_db()
-        self.assertEqual(entity.uuid, new_uuid)
-        self.assertEqual(entity.version, 1)
         self.assertEqual(
             Entity.objects.get(uuid=second_id).history.get().instance, instance
         )
@@ -3147,6 +3101,44 @@ class ImportEntitiesFromCSVTestCase(TestBase):
         self.assertEqual(self.entity.json.get("species"), "purpleheart")
         self.assertEqual(self.entity.json.get("circumference_cm"), "450")
         self.assertEqual(self.entity.version, 2)
+
+    def test_invalid_uuid(self):
+        """A row with an invalid uuid fails, and the other rows still import"""
+        for entity_uuid, error in (
+            ("abc", "Must be a valid UUID."),
+            ("886313e1-3b8a-5372-9b90-0c9aee199e5d", "Must be a version 4 UUID."),
+        ):
+            with self.subTest(uuid=entity_uuid):
+                Entity.objects.all().delete()
+                csv_file = self._create_csv_file(
+                    "label,species,uuid\n"
+                    f"300cm purpleheart,purpleheart,{entity_uuid}\n"
+                    "200cm mora,mora,dbee4c32-a922-451c-9df7-42f40bf78f48\n"
+                )
+                row_results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+                self.assertEqual(
+                    [(result.index, result.status) for result in row_results],
+                    [(2, "error"), (3, "created")],
+                )
+                self.assertIn(error, row_results[0].error)
+                self.assertEqual(Entity.objects.get().json["label"], "200cm mora")
+
+    def test_existing_entity_uuid_not_v4(self):
+        """A row updates an existing Entity whose uuid is not version 4"""
+        entity = Entity.objects.create(
+            entity_list=self.entity_list,
+            uuid="886313e1-3b8a-5372-9b90-0c9aee199e5d",
+            json={"label": "old"},
+        )
+        csv_file = self._create_csv_file(
+            "label,species,uuid\nnew,mora,886313e1-3b8a-5372-9b90-0c9aee199e5d\n"
+        )
+        row_results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual([result.status for result in row_results], ["updated"])
+        entity.refresh_from_db()
+        self.assertEqual(entity.json["label"], "new")
 
     def test_entity_deleted_during_import(self):
         """A row whose Entity is deleted before it is saved reports why"""

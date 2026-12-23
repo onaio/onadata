@@ -145,7 +145,7 @@ CSV format
 ^^^^^^^^^^
 
 - A required column for the Entity label. By default, this should be named ``label``, but you can specify a different column name using ``--label-column``.
-- An optional column for the Entity UUID. By default, this should be named ``uuid``, but you can specify a different column name using ``--uuid-column``. If provided, it must be unique per Entity within the EntityList. If an Entity with the same uuid already exists, it will be updated instead of creating a new one.
+- An optional column for the Entity UUID. By default, this should be named ``uuid``, but you can specify a different column name using ``--uuid-column``. If provided, it must be unique per Entity within the EntityList, and a new Entity's uuid must be a version 4 UUID. If an Entity with the same uuid already exists, it will be updated instead of creating a new one.
 - All other columns are treated as dataset properties and must be defined by forms that create the EntityList (see ``EntityList.properties``). Unknown property columns are silently ignored.
 - Empty property values are ignored (not saved).
 

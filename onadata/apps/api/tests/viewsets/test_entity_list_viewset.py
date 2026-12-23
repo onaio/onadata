@@ -730,6 +730,7 @@ class GetEntitiesListTestCase(TestAbstractViewSet):
                 "label": "100cm wallaba",
             },
             uuid="517185b4-bc06-450c-a6ce-44605dec5480",
+            version=2,
         )
         entity_qs = Entity.objects.all().order_by("pk")
         pk = self.entity_list.pk
@@ -738,6 +739,7 @@ class GetEntitiesListTestCase(TestAbstractViewSet):
                 "url": f"http://testserver/api/v2/entity-lists/{pk}/entities/{entity_qs[0].pk}",
                 "id": entity_qs[0].pk,
                 "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+                "version": 1,
                 "date_created": entity_qs[0]
                 .date_created.isoformat()
                 .replace("+00:00", "Z"),
@@ -752,6 +754,7 @@ class GetEntitiesListTestCase(TestAbstractViewSet):
                 "url": f"http://testserver/api/v2/entity-lists/{pk}/entities/{entity_qs[1].pk}",
                 "id": entity_qs[1].pk,
                 "uuid": "517185b4-bc06-450c-a6ce-44605dec5480",
+                "version": 2,
                 "date_created": entity_qs[1]
                 .date_created.isoformat()
                 .replace("+00:00", "Z"),
@@ -911,6 +914,7 @@ class GetSingleEntityTestCase(TestAbstractViewSet):
             {
                 "id": self.entity.pk,
                 "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+                "version": 1,
                 "date_created": self.entity.date_created.isoformat().replace(
                     "+00:00", "Z"
                 ),
@@ -1059,6 +1063,7 @@ class CreateEntityTestCase(TestAbstractViewSet):
             {
                 "id": entity.pk,
                 "uuid": "0c5cb7fe-9f5f-4ca5-84ca-127e35a7c65e",
+                "version": 1,
                 "date_created": entity.date_created.isoformat().replace("+00:00", "Z"),
                 "date_modified": entity.date_modified.isoformat().replace(
                     "+00:00", "Z"
@@ -1243,6 +1248,7 @@ class CreateEntityTestCase(TestAbstractViewSet):
             {
                 "id": entity.pk,
                 "uuid": "0c5cb7fe-9f5f-4ca5-84ca-127e35a7c65e",
+                "version": 1,
                 "date_created": entity.date_created.isoformat().replace("+00:00", "Z"),
                 "date_modified": entity.date_modified.isoformat().replace(
                     "+00:00", "Z"
@@ -1281,6 +1287,32 @@ class CreateEntityTestCase(TestAbstractViewSet):
             "An Entity with that uuid already exists",
             str(response.data["uuid"][0]),
         )
+
+    def test_base_version_ignored(self):
+        """`baseVersion` has no effect when creating an Entity"""
+        data = {**self.data, "baseVersion": 5}
+        request = self.factory.post("/", data=data, format="json", **self.extra)
+        response = self.view(request, pk=self.entity_list.pk)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["version"], 1)
+
+    def test_uuid_must_be_v4(self):
+        """A supplied `uuid` must be a version 4 UUID"""
+        for entity_uuid in (
+            "a8098c1a-f86e-11da-bd1a-00112444be1e",  # version 1
+            "886313e1-3b8a-5372-9b90-0c9aee199e5d",  # version 5
+            "0c5cb7fe-9f5f-4ca5-04ca-127e35a7c65e",  # not an RFC 4122 UUID
+        ):
+            with self.subTest(uuid=entity_uuid):
+                data = {**self.data, "uuid": entity_uuid}
+                request = self.factory.post("/", data=data, format="json", **self.extra)
+                response = self.view(request, pk=self.entity_list.pk)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    str(response.data["uuid"][0]), "Must be a version 4 UUID."
+                )
+
+        self.assertEqual(Entity.objects.count(), 0)
 
     def test_entity_list_must_have_properties(self):
         """Entity List must have properties defined"""
@@ -1335,6 +1367,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
             {
                 "id": self.entity.pk,
                 "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+                "version": 2,
                 "date_created": self.entity.date_created.isoformat().replace(
                     "+00:00", "Z"
                 ),
@@ -1375,6 +1408,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
         expected_data = {
             "id": self.entity.pk,
             "uuid": str(self.entity.uuid),
+            "version": 2,
             "date_created": self.entity.date_created.isoformat().replace("+00:00", "Z"),
             "date_modified": self.entity.date_modified.isoformat().replace(
                 "+00:00", "Z"
@@ -1387,34 +1421,34 @@ class UpdateEntityTestCase(TestAbstractViewSet):
         self.assertDictEqual(response.data, expected_data)
 
     def test_patch_uuid(self):
-        """Patch uuid works"""
-        # Patch same uuid
+        """An update can include the Entity's uuid but not change it"""
         data = {"uuid": str(self.entity.uuid)}
         request = self.factory.patch("/", data=data, format="json", **self.extra)
         response = self.view(request, pk=self.entity_list.pk, entity_pk=self.entity.pk)
         self.assertEqual(response.status_code, 200)
 
-        # Patch new uuid
         data = {"uuid": "64631f40-e1d6-4401-860d-18f38ec4c2c5"}
         request = self.factory.patch("/", data=data, format="json", **self.extra)
         response = self.view(request, pk=self.entity_list.pk, entity_pk=self.entity.pk)
-        self.entity.refresh_from_db()
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["uuid"], "64631f40-e1d6-4401-860d-18f38ec4c2c5")
-        self.assertEqual(str(self.entity.uuid), "64631f40-e1d6-4401-860d-18f38ec4c2c5")
-
-        # New uuid should be unique
-        Entity.objects.create(
-            entity_list=self.entity_list, uuid="edca2c69-986d-4415-b05a-96b306faeb44"
-        )
-        data = {"uuid": "edca2c69-986d-4415-b05a-96b306faeb44"}
-        request = self.factory.patch("/", data=data, format="json", **self.extra)
-        response = self.view(request, pk=self.entity_list.pk, entity_pk=self.entity.pk)
         self.assertEqual(response.status_code, 400)
-        self.assertIn(
-            "An Entity with that uuid already exists",
-            str(response.data["uuid"][0]),
+        self.assertEqual(
+            str(response.data["uuid"][0]), "An Entity's uuid can't be changed."
         )
+        self.entity.refresh_from_db()
+        self.assertEqual(str(self.entity.uuid), "dbee4c32-a922-451c-9df7-42f40bf78f48")
+
+    def test_patch_uuid_not_v4(self):
+        """An update can include an existing uuid that is not version 4"""
+        entity = Entity.objects.create(
+            entity_list=self.entity_list,
+            uuid="886313e1-3b8a-5372-9b90-0c9aee199e5d",
+            json={"label": "old"},
+        )
+        data = {"uuid": "886313e1-3b8a-5372-9b90-0c9aee199e5d", "label": "new"}
+        request = self.factory.patch("/", data=data, format="json", **self.extra)
+        response = self.view(request, pk=self.entity_list.pk, entity_pk=entity.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["data"]["label"], "new")
 
     def test_patch_data(self):
         """Patch data only works"""
@@ -1426,6 +1460,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
         expected_data = {
             "id": self.entity.pk,
             "uuid": str(self.entity.uuid),
+            "version": 2,
             "date_created": self.entity.date_created.isoformat().replace("+00:00", "Z"),
             "date_modified": self.entity.date_modified.isoformat().replace(
                 "+00:00", "Z"
@@ -1462,6 +1497,7 @@ class UpdateEntityTestCase(TestAbstractViewSet):
         expected_data = {
             "id": self.entity.pk,
             "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+            "version": 2,
             "date_created": self.entity.date_created.isoformat().replace("+00:00", "Z"),
             "date_modified": self.entity.date_modified.isoformat().replace(
                 "+00:00", "Z"
@@ -1524,6 +1560,79 @@ class UpdateEntityTestCase(TestAbstractViewSet):
 
             else:
                 self.assertEqual(response.status_code, 200)
+
+    def test_base_version_mismatch(self):
+        """An update based on another version gets a 409 and the current Entity"""
+        Entity.objects.filter(pk=self.entity.pk).update(version=3)
+        self.entity.refresh_from_db()
+        expected_entity = {
+            "id": self.entity.pk,
+            "uuid": "dbee4c32-a922-451c-9df7-42f40bf78f48",
+            "version": 3,
+            "date_created": self.entity.date_created.isoformat().replace("+00:00", "Z"),
+            "date_modified": self.entity.date_modified.isoformat().replace(
+                "+00:00", "Z"
+            ),
+            "data": {
+                "geometry": "-1.286905 36.772845 0 0",
+                "species": "purpleheart",
+                "circumference_cm": 300,
+                "label": "300cm purpleheart",
+            },
+        }
+
+        for method in (self.factory.patch, self.factory.put):
+            for base_version in (2, 4):
+                with self.subTest(method=method.__name__, base_version=base_version):
+                    data = {"label": "30cm mora", "baseVersion": base_version}
+                    request = method("/", data=data, format="json", **self.extra)
+                    response = self.view(
+                        request, pk=self.entity_list.pk, entity_pk=self.entity.pk
+                    )
+                    self.assertEqual(response.status_code, 409)
+                    self.assertEqual(
+                        response.data,
+                        {
+                            "error": "The Entity is at version 3, "
+                            f"not version {base_version}.",
+                            "entity": expected_entity,
+                        },
+                    )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["label"], "300cm purpleheart")
+        self.assertEqual(self.entity.version, 3)
+        self.assertEqual(self.entity.history.count(), 0)
+
+    def test_base_version_matches(self):
+        """An update based on the current version succeeds"""
+        Entity.objects.filter(pk=self.entity.pk).update(version=3)
+        data = {"label": "30cm mora", "baseVersion": 3}
+        request = self.factory.patch("/", data=data, format="json", **self.extra)
+        response = self.view(request, pk=self.entity_list.pk, entity_pk=self.entity.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["version"], 4)
+        self.assertEqual(response.data["data"]["label"], "30cm mora")
+
+    def test_base_version_invalid(self):
+        """`baseVersion` must be an integer"""
+        for base_version, error in (
+            (None, "This field may not be null."),
+            ("abc", "A valid integer is required."),
+        ):
+            with self.subTest(base_version=base_version):
+                data = {"label": "30cm mora", "baseVersion": base_version}
+                request = self.factory.patch(
+                    "/", data=data, format="json", **self.extra
+                )
+                response = self.view(
+                    request, pk=self.entity_list.pk, entity_pk=self.entity.pk
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(str(response.data["baseVersion"][0]), error)
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.version, 1)
 
     def _entity_serializer(self, entity, data):
         return EntitySerializer(

@@ -2,9 +2,6 @@
 
 - Status: Accepted
 - Recorded date: 2026-12-16
-- Built so far: decisions 1 to 3 and 6. Decisions 4 and 5 are planned. Until
-  they ship, the API still lets an update change an entity's id, and no JSON
-  API response shows the version.
 
 ## Context
 
@@ -68,8 +65,9 @@ Until conflict detection exists, a submission based on an older version still
 overwrites newer values. Detection will only record the conflict. It won't
 change which values the server applies.
 
-Once decision 5 ships, API clients that change entity ids get an error instead.
-Collect can't use an entity offline if its id is not a version 4 UUID.
+API clients get an error if they change an entity's id, or create an entity
+whose id is not a version 4 UUID. Collect can't use an entity offline if its id
+is not a version 4 UUID.
 
 A migration sets the versions of existing entities from their history. An
 entity updated by a server still on older code during the deploy, or after a
