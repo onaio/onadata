@@ -501,6 +501,7 @@ class ImportEntitiesFromCSVAsyncTestCase(TestBase):
             uuid_column="tree_id",
         )
 
+        mock_open.assert_called_once_with("csv_file.csv", mode="rb")
         self.assertEqual(self.imported_content, self.csv_content)
         self.assertEqual(out["processed"], 3)
         self.assertEqual(out["created"], 1)
