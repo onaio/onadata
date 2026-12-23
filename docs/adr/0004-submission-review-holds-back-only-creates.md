@@ -35,7 +35,9 @@ Reviewers can no longer stop a wrong update before it reaches the entity.
 Someone has to correct the entity through the API.
 
 Updates that were waiting for approval when this took effect still apply if
-their submission is approved. They also apply if the submission is edited.
+their submission is approved, edited or saved again in full. An update applied
+this late can overwrite newer values, the same risk that ruled out applying them
+all at deploy. Here it is limited to submissions that someone acts on.
 
 Record [0002](0002-submission-edits-leave-updated-entities.md) says that with
 review on, edits made before approval are still applied. That now holds only
