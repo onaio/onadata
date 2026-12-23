@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import zipfile
 from datetime import date, datetime, timedelta
+from io import StringIO
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
@@ -22,6 +23,7 @@ from django.test import RequestFactory
 from django.test.utils import override_settings
 from django.utils import timezone
 
+from guardian.shortcuts import assign_perm
 from pyxform.builder import create_survey_from_xls
 from rest_framework import exceptions
 from rest_framework.authtoken.models import Token
@@ -35,9 +37,11 @@ from onadata.apps.main.models import MetaData
 from onadata.apps.main.models.meta_data import generate_linked_dataset
 from onadata.apps.viewer.models.export import Export, GenericExport
 from onadata.apps.viewer.models.parsed_instance import query_fields_data
+from onadata.libs.permissions import CAN_VIEW_XFORM_DATA
 from onadata.libs.serializers.merged_xform_serializer import MergedXFormSerializer
 from onadata.libs.serializers.xform_serializer import XFormSerializer
 from onadata.libs.utils.api_export_tools import custom_response_handler
+from onadata.libs.utils.common_tools import get_response_content
 from onadata.libs.utils.export_builder import (
     ExportBuilder,
     encode_if_str,
@@ -316,6 +320,54 @@ class TestExportTools(TestAbstractViewSet):
         )
 
         self.assertFalse(will_create_new_export)
+
+    def test_full_access_user_does_not_get_export_of_restricted_user(self):
+        """A user who can view all data gets all rows after a restricted user exports."""
+        self._publish_transportation_form()
+        self._make_submissions()
+        self.xform.refresh_from_db()
+        MetaData.xform_meta_permission(
+            self.xform, data_value="editor|dataentry-minor|readonly-no-download"
+        )
+        alice = self._create_user_profile(
+            {"username": "alice", "email": "alice@localhost.com"}
+        ).user
+        assign_perm(CAN_VIEW_XFORM_DATA, alice, self.xform)
+
+        def export_row_count(user):
+            request = self.factory.get(
+                "/", {"group_delimiter": ".", "repeat_index_tags": "_,_"}
+            )
+            request.user = user
+            request.query_params = request.GET
+            response = custom_response_handler(request, self.xform, {}, "csv")
+            self.assertEqual(response.status_code, 200)
+            content = get_response_content(response)
+            return len(list(csv.DictReader(StringIO(content))))
+
+        self.assertEqual(export_row_count(self.user), 4)
+        self.assertEqual(export_row_count(alice), 0)
+        self.assertEqual(
+            Export.objects.filter(
+                xform=self.xform, options__query={"_submitted_by": "alice"}
+            ).count(),
+            1,
+        )
+        self.assertEqual(export_row_count(self.user), 4)
+
+    def test_filtered_export_does_not_make_unfiltered_export_current(self):
+        """A new filtered export does not hide that the unfiltered one is outdated."""
+        self._publish_transportation_form_and_submit_instance()
+        options = {"group_delimiter": "."}
+        self._create_old_export(self.xform, "csv", options)
+        self.assertFalse(should_create_new_export(self.xform, "csv", options))
+
+        self.xform.instances.first().save()
+        self._create_old_export(
+            self.xform, "csv", {**options, "query": {"_submitted_by": "alice"}}
+        )
+
+        self.assertTrue(should_create_new_export(self.xform, "csv", options))
 
     def test_get_query_params_from_metadata_fn(self):
         self._publish_transportation_form_and_submit_instance()

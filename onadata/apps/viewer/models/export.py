@@ -56,6 +56,18 @@ def get_export_options_query_kwargs(options):
     return options_kwargs
 
 
+def filter_exports_by_options(queryset, options):
+    """
+    Return the exports in ``queryset`` that match ``options``.
+
+    Exports limited by a query match only when ``options`` has that query.
+    """
+    queryset = queryset.filter(**get_export_options_query_kwargs(options))
+    if options.get(EXPORT_QUERY_KEY) is None:
+        queryset = queryset.exclude(options__has_key=EXPORT_QUERY_KEY)
+    return queryset
+
+
 class ExportTypeError(Exception):
     """
     ExportTypeError exception class.
@@ -302,12 +314,13 @@ class Export(ExportBaseModel):
             options = {}
         # get newest export for xform
         try:
-            export_options = get_export_options_query_kwargs(options)
-            latest_export = Export.objects.filter(
-                xform=xform,
-                export_type=export_type,
-                internal_status__in=[Export.SUCCESSFUL, Export.PENDING],
-                **export_options,
+            latest_export = filter_exports_by_options(
+                Export.objects.filter(
+                    xform=xform,
+                    export_type=export_type,
+                    internal_status__in=[Export.SUCCESSFUL, Export.PENDING],
+                ),
+                options,
             ).latest("created_on")
         except cls.DoesNotExist:
             return True
