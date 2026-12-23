@@ -230,3 +230,40 @@ already.
 
 Run ``python manage.py celeryd -l debug`` on the root the app directory in a
 different terminal window.
+
+Set up the test environment
+===========================
+
+Install uv, Java and PostGIS for your local PostgreSQL server. Use a
+dedicated test cluster. Run the first command below as a PostgreSQL
+administrator. Set PGPORT if the server uses a different port.
+
+.. code-block:: sh
+
+    DB_HOST=127.0.0.1 make test-db-setup
+    make test-setup
+    DB_HOST=127.0.0.1 make test TEST_LABELS=onadata.apps.api.tests.viewsets.test_entity_list_viewset
+
+The database setup creates the onadata login and database if missing.
+It enables PostGIS in onadata and template1, so future databases created
+from template1 inherit PostGIS. It leaves passwords unchanged. If your
+local test server requires a password, set the role’s password to
+``onadata`` to match the test settings.
+
+Run one test suite at a time. Django can replace an existing
+``test_onadata`` database without asking.
+
+Rerun ``make test-setup`` after changing requirements. Use
+``UV_OFFLINE=1 make test-setup`` with a warm cache.
+
+By default, ``make test-setup`` uses ``.venv``. To prepare a separate
+environment, run ``make test-setup VENV=/path/to/.venv`` and pass the same
+``VENV`` to ``make test``.
+
+For a temporary cluster, put the PostgreSQL server’s ``bin`` directory first
+on ``PATH``. From the repository root, run ``script/install/test-service DIR``
+with the absolute path to an empty private directory. The command prints
+a JSON line with the socket and connection settings. Export both
+``DB_HOST`` and ``PGPORT`` from its ``env`` object before running tests.
+Keep standard input open during tests. Closing it stops PostgreSQL and
+removes its data.

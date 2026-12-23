@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+
+# Use the same endpoint as github_actions_test, never an implicit admin host.
+case "${DB_HOST:-}" in
+    localhost|127.0.0.1|::1|/*) ;;
+    *) echo "Set DB_HOST to a dedicated local test server or socket directory." >&2; exit 1 ;;
+esac
+unset PGHOSTADDR PGSERVICE
+export PGHOST="$DB_HOST" PGPORT="${PGPORT:-5432}"
+
+admin() {
+    psql -X -v ON_ERROR_STOP=1 -d "$1"
+}
+
+admin postgres <<'SQL'
+SELECT current_user, current_setting('port') AS port, version();
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_available_extensions WHERE name = 'postgis') THEN
+        RAISE EXCEPTION 'Install PostGIS for this PostgreSQL server first';
+    END IF;
+    IF EXISTS (SELECT FROM pg_database WHERE datname = 'onadata'
+               AND pg_get_userbyid(datdba) <> 'onadata') THEN
+        RAISE EXCEPTION 'Existing onadata database has a different owner';
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'onadata') THEN
+        CREATE ROLE onadata LOGIN CREATEDB;
+    ELSIF EXISTS (SELECT FROM pg_roles WHERE rolname = 'onadata'
+                  AND (NOT rolcanlogin OR NOT rolcreatedb OR rolsuper)) THEN
+        RAISE EXCEPTION 'Expected onadata to have LOGIN, CREATEDB and no superuser privileges';
+    END IF;
+END $$;
+SELECT 'CREATE DATABASE onadata OWNER onadata'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'onadata')
+\gexec
+SQL
+
+for database in onadata template1; do
+    admin "$database" <<'SQL'
+CREATE EXTENSION IF NOT EXISTS postgis;
+SELECT current_database(), postgis_lib_version();
+SQL
+done
+
+unset PGPASSWORD
+psql -X -v ON_ERROR_STOP=1 -U onadata -d onadata \
+    -c "SELECT current_user, current_database(), ST_AsText(ST_Point(0, 0));"

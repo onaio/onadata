@@ -1,0 +1,60 @@
+#!/bin/sh
+# Run from a trusted checkout.
+set -eu
+workflow=.github/workflows/ci.yml
+python_version=$(sed -n 's/^[[:space:]]*python-version: "\([0-9]*\.[0-9]*\)"$/\1/p' "$workflow" | sort -u)
+django_version=$(sed -n 's/^django==//p' requirements/base.pip)
+if [ -z "$python_version" ] || [ "$(echo "$python_version" | wc -l)" -ne 1 ] || [ -z "$django_version" ]; then
+    echo "Check the Python matrix and Django pin manually." >&2
+    exit 1
+fi
+echo "Python $python_version, Django $django_version"
+if [ "${1:-}" = --versions ]; then exit 0; fi
+
+venv=${VENV:-.venv}
+if [ ! -e "$venv/bin/python" ]; then
+    uv venv --python "$python_version" "$venv"
+fi
+python="$venv/bin/python"
+if [ "$("$python" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')" != "$python_version" ]; then
+    echo "Use a fresh environment for Python $python_version." >&2
+    exit 1
+fi
+
+# uv needs a local directory for editable Git installs. Remove with
+# savreaderwriter when https://github.com/onaio/onadata/issues/3434 lands.
+repo=https://github.com/onaio/savreaderwriter.git
+commit=$(sed -n "s|^-e git+$repo@\([a-f0-9]\{40\}\)#egg=savreaderwriter$|\1|p" requirements/base.pip)
+if [ -z "$commit" ]; then
+    echo "Expected a pinned editable savreaderwriter requirement." >&2
+    exit 1
+fi
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/onadata/savreaderwriter
+archive="$cache/$commit.tar"
+if [ ! -f "$archive" ]; then
+    case ${UV_OFFLINE:-} in
+        1|true|yes)
+            echo "Run make test-setup online to cache savreaderwriter." >&2
+            exit 1 ;;
+    esac
+    mkdir -p "$cache"
+    tmp=$(mktemp -d "$cache/build.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    git init -q --bare "$tmp/repo"
+    git -C "$tmp/repo" fetch -q --depth=1 "$repo" "$commit"
+    git -C "$tmp/repo" archive -o "$tmp/source.tar" "$commit"
+    mv "$tmp/source.tar" "$archive"
+fi
+source_dir="$venv/src/$commit"
+if [ ! -d "$source_dir" ]; then
+    mkdir -p "$venv/src"
+    unpack=$(mktemp -d "$venv/src/unpack.XXXXXX")
+    tar -xf "$archive" -C "$unpack"
+    mv "$unpack" "$source_dir"
+fi
+for file in base dev; do
+    sed "/^-e .*@$commit#egg=savreaderwriter$/d" "requirements/$file.pip" > "$venv/$file.pip"
+done
+uv pip install --link-mode copy --python "$python" -e "$source_dir" \
+    -r "$venv/base.pip" -r "$venv/dev.pip" -r requirements/azure.pip
+uv pip check --python "$python"

@@ -4,7 +4,7 @@
 #
 #    pip-compile --allow-unsafe --output-file=requirements/dev.pip requirements/dev.in
 #
--e git+https://github.com/onaio/savreaderwriter.git@fix-pep-440-issues#egg=savreaderwriter
+-e git+https://github.com/onaio/savreaderwriter.git@47414b093963f2f300077f56c288724f010eaaa6#egg=savreaderwriter
     # via -r requirements/base.in
 amqp==5.4.2
     # via kombu
@@ -566,7 +566,7 @@ urllib3==2.8.0
     #   sentry-sdk
 uwsgi==2.0.31
     # via onadata
-valigetta @ git+https://git@github.com/onaio/valigetta.git@v0.3.1
+valigetta @ git+https://git@github.com/onaio/valigetta.git@7ec8a48a454c2b609c58e68ccb1de862b46c0b48
     # via -r requirements/base.in
 vine==5.1.0
     # via
