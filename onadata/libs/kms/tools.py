@@ -514,6 +514,7 @@ def _decrypt_instance(instance: Instance) -> None:
     """
     # Avoid cyclic dependency errors
     logger_tasks = importlib.import_module("onadata.apps.logger.tasks")
+    entities_utils = importlib.import_module("onadata.libs.utils.entities_utils")
     incr_task = logger_tasks.adjust_xform_num_of_decrypted_submissions_async
 
     def get_encrypted_files(attachment_qs):
@@ -662,6 +663,14 @@ def _decrypt_instance(instance: Instance) -> None:
         raise DecryptionError(
             DECRYPTION_FAILURE_MESSAGES[DECRYPTION_FAILURE_INVALID_SUBMISSION]
         ) from exc
+
+    except entities_utils.InvalidEntityID as exc:
+        # The rollback leaves the decrypted values on the Instance, and the
+        # error is saved only if they match the stored row
+        instance.checksum = history.checksum
+        instance.decryption_status = Instance.DecryptionStatus.IN_PROGRESS
+        save_decryption_error(instance, DECRYPTION_FAILURE_INVALID_SUBMISSION)
+        raise DecryptionError(str(exc)) from exc
 
     if validation_status is ValidationStatus.NOT_VALID:
         logger.warning(

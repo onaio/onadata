@@ -30,13 +30,16 @@ from valigetta.kms import AWSKMSClient as BaseAWSClient
 
 from onadata.apps.logger.models import (
     Attachment,
+    EntityList,
     Instance,
     InstanceHistory,
     KMSKey,
+    RegistrationForm,
     SurveyType,
     XForm,
     XFormKey,
 )
+from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import (
     DecryptionError,
@@ -1583,6 +1586,48 @@ class DecryptInstanceTestCase(TestBase):
         self.assertEqual(
             self.instance.json.get("_decryption_error"), "INVALID_SUBMISSION"
         )
+
+    def test_decrypted_submission_invalid_entity_id(self):
+        """Decryption fails if an entity update has an invalid ID."""
+        entity_list = EntityList.objects.create(
+            name="trees", project=self.xform.project
+        )
+        RegistrationForm.objects.create(entity_list=entity_list, xform=self.xform)
+        attachment = self.instance.attachments.get(name="submission.xml.enc")
+        enc_file = self._encrypt_submission_file(
+            self.dec_aes_key,
+            self.instance_uuid,
+            3,
+            self.dec_submission_xml.replace(
+                "</meta>", '<entity dataset="trees" id="12345" update="1"/></meta>'
+            ).encode("utf-8"),
+        )
+        attachment.media_file.save("submission.xml.enc", File(enc_file), save=True)
+        old_xml = self.instance.xml
+
+        for review in ("false", "true"):
+            with self.subTest(review=review):
+                MetaData.submission_review(self.xform, review)
+                Instance.objects.filter(pk=self.instance.pk).update(
+                    decryption_status=Instance.DecryptionStatus.PENDING, json={}
+                )
+                instance = Instance.objects.get(pk=self.instance.pk)
+
+                with self.assertRaises(DecryptionError):
+                    decrypt_instance(instance)
+
+                instance = Instance.objects.get(pk=self.instance.pk)
+                self.assertEqual(instance.xml, old_xml)
+                self.assertEqual(
+                    instance.decryption_status, Instance.DecryptionStatus.FAILED
+                )
+                self.assertEqual(
+                    instance.json.get("_decryption_error"), "INVALID_SUBMISSION"
+                )
+                self.assertFalse(instance.submission_history.exists())
+                self.assertEqual(
+                    instance.attachments.filter(deleted_at__isnull=True).count(), 3
+                )
 
     def test_encryption_unmanaged(self):
         """Decryption fails if encryption is not using managed keys."""
