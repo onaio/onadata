@@ -1,5 +1,6 @@
 """Asynchronous tasks for the logger app"""
 
+import io
 import logging
 
 from django.contrib.auth import get_user_model
@@ -324,35 +325,44 @@ def import_entities_from_csv_async(
     entity_list = EntityList.objects.get(pk=entity_list_id)
     user = User.objects.get(pk=user_id) if user_id else None
 
-    with default_storage.open(file_path, mode="r") as csv_file:
-        for row_result in import_entities_from_csv(
-            entity_list,
-            csv_file,
-            user=user,
-            label_column=label_column,
-            uuid_column=uuid_column,
-        ):
-            processed += 1
+    # Azure storage returns bytes even in text mode, so decode here
+    with default_storage.open(file_path, mode="rb") as raw_file:
+        csv_file = io.TextIOWrapper(raw_file, encoding="utf-8-sig", newline="")
 
-            if row_result.status == "created":
-                created += 1
+        try:
+            for row_result in import_entities_from_csv(
+                entity_list,
+                csv_file,
+                user=user,
+                label_column=label_column,
+                uuid_column=uuid_column,
+            ):
+                processed += 1
 
-            elif row_result.status == "updated":
-                updated += 1
+                if row_result.status == "created":
+                    created += 1
 
-            else:
-                errors.append((row_result.index, row_result.error or "Unknown error"))
+                elif row_result.status == "updated":
+                    updated += 1
 
-            if processed % 25 == 0:
-                self.update_state(
-                    state="PROGRESS",
-                    meta={
-                        "processed": processed,
-                        "created": created,
-                        "updated": updated,
-                        "errors": errors[-5:],
-                    },
-                )
+                else:
+                    errors.append(
+                        (row_result.index, row_result.error or "Unknown error")
+                    )
+
+                if processed % 25 == 0:
+                    self.update_state(
+                        state="PROGRESS",
+                        meta={
+                            "processed": processed,
+                            "created": created,
+                            "updated": updated,
+                            "errors": errors[-5:],
+                        },
+                    )
+        finally:
+            # Without this, cleaning up the wrapper downloads an Azure file again
+            csv_file.detach()
 
     send_message(
         instance_id=entity_list.pk,

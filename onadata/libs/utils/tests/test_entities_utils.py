@@ -3039,6 +3039,13 @@ class ImportEntitiesFromCSVTestCase(TestBase):
 
         self.assertEqual(str(exc_info.exception), "CSV must include a 'label' column.")
 
+    def test_no_header_row(self):
+        """A CSV without a header row is reported as missing the label column"""
+        with self.assertRaises(CSVImportError) as exc_info:
+            list(import_entities_from_csv(self.entity_list, self._create_csv_file("")))
+
+        self.assertEqual(str(exc_info.exception), "CSV must include a 'label' column.")
+
     def test_custom_label_column(self):
         """Custom label column is used if provided"""
         csv_content = (
@@ -3221,6 +3228,112 @@ class ImportEntitiesFromCSVTestCase(TestBase):
                     row_result.error,
                     "At least 1 property is required to create Entity",
                 )
+
+    def test_delimiters(self):
+        """Semicolon, tab and pipe delimited files are imported"""
+        for delimiter in (";", "\t", "|"):
+            with self.subTest(delimiter=delimiter):
+                self.entity_list.entities.all().delete()
+                rows = (("label", "species"), ("Oak, old", "oak"))
+                content = "\n".join(delimiter.join(row) for row in rows)
+
+                results = list(
+                    import_entities_from_csv(
+                        self.entity_list, self._create_csv_file(content)
+                    )
+                )
+
+                self.assertEqual([result.status for result in results], ["created"])
+                self.assertEqual(
+                    self.entity_list.entities.get().json,
+                    {"label": "Oak, old", "species": "oak"},
+                )
+
+    def test_header_contains_other_delimiter(self):
+        """A file is imported when a header contains another delimiter"""
+        for content in (
+            "label,species,notes;'foo';bar\nOak,oak,x\n",
+            "label;species;height (m, cm)\nOak;oak;3\n",
+            "label\tspecies\theight (m, cm)\nOak\toak\t3\n",
+            "label|species|height (m, cm)\nOak|oak|3\n",
+            "Tree Name;species;height (m, cm)\nOak;oak;3\n",
+        ):
+            with self.subTest(content=content):
+                self.entity_list.entities.all().delete()
+                label_column = "tree name" if "Tree Name" in content else "label"
+
+                results = list(
+                    import_entities_from_csv(
+                        self.entity_list,
+                        self._create_csv_file(content),
+                        label_column=label_column,
+                    )
+                )
+
+                self.assertEqual([result.status for result in results], ["created"])
+                self.assertEqual(
+                    self.entity_list.entities.get().json,
+                    {"label": "Oak", "species": "oak"},
+                )
+
+    def test_empty_extra_cells_ignored(self):
+        """Empty cells beyond the header are ignored"""
+        csv_file = self._create_csv_file("label,species\na,oak\nb,elm,, \nc,fir\n")
+
+        results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(
+            [(result.index, result.status) for result in results],
+            [(2, "created"), (3, "created"), (4, "created")],
+        )
+
+    def test_missing_cells_ignored(self):
+        """Cells missing from the end of a row are treated as empty"""
+        self.entity_list.props.get_or_create(name="species")
+        self.entity_list.props.get_or_create(name="circumference_cm")
+        entity = self.entity_list.entities.create(
+            json={"label": "Old", "species": "pine", "circumference_cm": "10"}
+        )
+        csv_file = self._create_csv_file(
+            "uuid,label,species,circumference_cm\n"
+            f"{entity.uuid},New,oak\n"
+            ",Elm,elm\n"
+        )
+
+        results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(
+            [(result.status, result.error) for result in results],
+            [("updated", None), ("created", None)],
+        )
+        entity.refresh_from_db()
+        self.assertEqual(
+            entity.json, {"label": "New", "species": "oak", "circumference_cm": "10"}
+        )
+        self.assertEqual(
+            self.entity_list.entities.exclude(pk=entity.pk).get().json,
+            {"label": "Elm", "species": "elm"},
+        )
+
+    def test_extra_cells_with_values(self):
+        """A row with values beyond the header fails and the others are imported"""
+        csv_file = self._create_csv_file("label,species\na,oak\nb,elm,x\nc,fir\n")
+
+        results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(
+            [(result.index, result.status) for result in results],
+            [(2, "created"), (3, "error"), (4, "created")],
+        )
+        self.assertEqual(results[1].error, "Row has more values than the header.")
+        self.assertEqual(
+            list(
+                self.entity_list.entities.order_by("pk").values_list(
+                    "json__label", flat=True
+                )
+            ),
+            ["a", "c"],
+        )
 
     def test_dataset_must_have_properties(self):
         """Entity List must have properties defined prior to import."""

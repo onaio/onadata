@@ -10,7 +10,7 @@ import re
 from builtins import open
 from copy import deepcopy
 from datetime import datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 from unittest.mock import patch
 from xml.etree.ElementTree import fromstring
 
@@ -114,6 +114,23 @@ class CSVImportTestCase(TestBase):
 
         self.assertEqual(result.get("additions"), 1)
         self.assertEqual(Instance.objects.count(), 1)
+
+    def test_delimiter_long_header(self):
+        """Only the start of a long header is used to detect the delimiter"""
+        header = "label;" + "é;" * 1000 + "\n"
+        sniff = csv_import.csv.Sniffer().sniff
+
+        # In bytes, the limit falls inside a two-byte character
+        for csv_file in (StringIO(header), BytesIO(header.encode())):
+            with self.subTest(csv_file=csv_file):
+                with patch.object(
+                    csv_import.csv.Sniffer, "sniff", side_effect=sniff
+                ) as mock_sniff:
+                    delimiter = csv_import.get_csv_delimiter(csv_file)
+
+                self.assertEqual(delimiter, ";")
+                self.assertLessEqual(len(mock_sniff.call_args.args[0]), 1024)
+                self.assertEqual(csv_file.tell(), 0)
 
     @patch("onadata.libs.utils.csv_import.safe_create_instance")
     @patch("onadata.libs.utils.csv_import.dict2xmlsubmission")
