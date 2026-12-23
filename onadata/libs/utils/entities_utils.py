@@ -44,7 +44,7 @@ from onadata.libs.utils.cache_tools import (
     ELIST_NUM_ENTITIES_IDS,
     ELIST_NUM_ENTITIES_LOCK,
 )
-from onadata.libs.utils.csv_import import get_csv_delimiter
+from onadata.libs.utils.csv_import import SUPPORTED_CSV_DELIMITERS, get_csv_delimiter
 from onadata.libs.utils.model_tools import (
     adjust_counter,
     commit_cached_counters,
@@ -575,6 +575,25 @@ class RowResult:
     error: str | None = None  # error message if status == "error"
 
 
+def _get_entity_csv_delimiter(csv_file: TextIO, label_column: str) -> str:
+    """Return the delimiter that gives a header with the label column
+
+    :param csv_file: CSV file to import Entities from
+    :param label_column: Column name to use as Entity label
+    :return: The detected delimiter if none gives the label column
+    """
+    detected = get_csv_delimiter(csv_file)
+
+    for delimiter in (detected, *SUPPORTED_CSV_DELIMITERS):
+        headers = next(csv.reader(csv_file, delimiter=delimiter), [])
+        csv_file.seek(0)
+
+        if label_column.lower() in [h.strip().lower() for h in headers]:
+            return delimiter
+
+    return detected
+
+
 # pylint: disable=too-many-locals,too-many-positional-arguments
 # pylint: disable=too-many-arguments,too-many-branches
 def import_entities_from_csv(
@@ -603,7 +622,8 @@ def import_entities_from_csv(
     if not entity_list.properties:
         raise CSVImportError("EntityList has no properties defined.")
 
-    reader = csv.DictReader(csv_file, delimiter=get_csv_delimiter(csv_file))
+    delimiter = _get_entity_csv_delimiter(csv_file, label_column)
+    reader = csv.DictReader(csv_file, delimiter=delimiter)
     # Normalize headers: strip whitespace
     headers = [h.strip() for h in reader.fieldnames or []]
 

@@ -3249,6 +3249,33 @@ class ImportEntitiesFromCSVTestCase(TestBase):
                     {"label": "Oak, old", "species": "oak"},
                 )
 
+    def test_header_contains_other_delimiter(self):
+        """A file is imported when a header contains another delimiter"""
+        for content in (
+            "label,species,notes;'foo';bar\nOak,oak,x\n",
+            "label;species;height (m, cm)\nOak;oak;3\n",
+            "label\tspecies\theight (m, cm)\nOak\toak\t3\n",
+            "label|species|height (m, cm)\nOak|oak|3\n",
+            "Tree Name;species;height (m, cm)\nOak;oak;3\n",
+        ):
+            with self.subTest(content=content):
+                self.entity_list.entities.all().delete()
+                label_column = "tree name" if "Tree Name" in content else "label"
+
+                results = list(
+                    import_entities_from_csv(
+                        self.entity_list,
+                        self._create_csv_file(content),
+                        label_column=label_column,
+                    )
+                )
+
+                self.assertEqual([result.status for result in results], ["created"])
+                self.assertEqual(
+                    self.entity_list.entities.get().json,
+                    {"label": "Oak", "species": "oak"},
+                )
+
     def test_empty_extra_cells_ignored(self):
         """Empty cells beyond the header are ignored"""
         csv_file = self._create_csv_file("label,species\na,oak\nb,elm,, \nc,fir\n")
