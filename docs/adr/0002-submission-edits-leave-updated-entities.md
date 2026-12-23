@@ -51,7 +51,9 @@ entities it already changed.
 
 On forms with submission review, an entity is created or updated when the
 submission is approved, from the version current at that time. Edits made before
-approval are therefore still applied.
+approval are therefore still applied. Record
+[0004](0004-submission-review-holds-back-only-creates.md) later limited this to
+creates, and to updates of entities the submission hasn't changed yet.
 
 ## References
 

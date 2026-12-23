@@ -1133,22 +1133,19 @@ def create_or_update_entity(sender, instance, created=False, **kwargs):
         data_type="submission_review",
         data_value="true",
     ).exists()
-    should_create_or_update = False
+    can_create = not is_review_enabled
 
-    if not is_review_enabled:
-        should_create_or_update = True
+    if is_review_enabled and not created:
+        can_create = SubmissionReview.objects.filter(
+            instance_id=instance.id,
+            status=SubmissionReview.APPROVED,
+            deleted_at__isnull=True,
+        ).exists()
 
-    else:
-        if not created:
-            is_review_approved = SubmissionReview.objects.filter(
-                instance_id=instance.id,
-                status=SubmissionReview.APPROVED,
-                deleted_at__isnull=True,
-            ).exists()
-            should_create_or_update = is_review_approved
-
-    if should_create_or_update:
-        entities_utils.create_or_update_entity_from_instance(instance)
+    # Submission review holds back creates only
+    entities_utils.create_or_update_entity_from_instance(
+        instance, can_create=can_create
+    )
 
 
 post_save.connect(

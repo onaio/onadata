@@ -461,10 +461,13 @@ class InvalidEntityID(InstanceFormatError):
 # Bulk approvals roll back together, so avoid a savepoint per submission.
 @use_master
 @transaction.atomic(savepoint=False)
-def create_or_update_entity_from_instance(instance: Instance) -> None:
+def create_or_update_entity_from_instance(
+    instance: Instance, can_create: bool = True
+) -> None:
     """Create or Update Entity from Instance
 
     :param instance: Instance to create/update Entity from
+    :param can_create: False to only update Entities that already exist
     """
     registration_form_qs = RegistrationForm.objects.filter(
         xform=instance.xform, is_active=True
@@ -486,6 +489,11 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
         return
 
     entity_nodes = get_entity_nodes_from_xml(instance.xml)
+
+    if not can_create:
+        entity_nodes = [
+            node for node in entity_nodes if node.getAttribute("update") in _ENABLED
+        ]
 
     if not entity_nodes:
         return
@@ -516,7 +524,7 @@ def create_or_update_entity_from_instance(instance: Instance) -> None:
             logger.warning("Invalid entity ID for submission %s", instance.pk)
             raise InvalidEntityID(InvalidEntityID.default_message) from exc
         except Entity.DoesNotExist:
-            if entity_node.getAttribute("create") in _ENABLED:
+            if can_create and entity_node.getAttribute("create") in _ENABLED:
                 # Create Entity
                 _create_entity_from_instance(instance, registration_form, entity_node)
 

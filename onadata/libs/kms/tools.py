@@ -6,7 +6,7 @@ import importlib
 import logging
 import mimetypes
 import os
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
@@ -35,6 +35,7 @@ from valigetta.kms import AWSKMSClient as BaseAWSClient
 
 from onadata.apps.api.models import OrganizationProfile
 from onadata.apps.logger.models import (
+    Attachment,
     Instance,
     InstanceHistory,
     KMSKey,
@@ -503,6 +504,33 @@ def decrypt_instance(instance: Instance) -> None:
         raise
 
 
+@contextmanager
+def _delete_media_on_error(attachments: list[Attachment]):
+    """Delete the media files of Attachments if the block fails
+
+    A database rollback removes the rows but leaves the files in storage. Use
+    this inside the transaction, so an error raised after the commit does not
+    delete files that are in use.
+
+    :param attachments: Attachments saved, or being saved, in the block
+    """
+    try:
+        yield
+    except Exception:
+        for attachment in attachments:
+            media_file = attachment.media_file
+
+            # Until the file is written, its name is not a storage path
+            if not media_file._committed:  # pylint: disable=protected-access
+                continue
+
+            try:
+                media_file.storage.delete(media_file.name)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception("Failed to delete file %s", media_file.name)
+        raise
+
+
 # pylint: disable=too-many-locals,too-many-statements,too-many-branches
 def _decrypt_instance(instance: Instance) -> None:
     """Decrypt an Instance the caller has claimed for decryption.
@@ -514,6 +542,7 @@ def _decrypt_instance(instance: Instance) -> None:
     """
     # Avoid cyclic dependency errors
     logger_tasks = importlib.import_module("onadata.apps.logger.tasks")
+    entities_utils = importlib.import_module("onadata.libs.utils.entities_utils")
     incr_task = logger_tasks.adjust_xform_num_of_decrypted_submissions_async
 
     def get_encrypted_files(attachment_qs):
@@ -589,10 +618,10 @@ def _decrypt_instance(instance: Instance) -> None:
         geom=instance.geom,
         submission_date=instance.last_edited or instance.date_created,
     )
-    decrypted_attachment_ids = []
+    decrypted_attachments = []
 
     try:
-        with transaction.atomic():
+        with transaction.atomic(), _delete_media_on_error(decrypted_attachments):
             # Lock the submission so an edit saved meanwhile is not overwritten
             unchanged = (
                 Instance.objects.select_for_update()
@@ -629,7 +658,8 @@ def _decrypt_instance(instance: Instance) -> None:
                     media_file = File(decrypted_file, name=original_name)
                     mimetype, _ = mimetypes.guess_type(original_name)
                     _, extension = os.path.splitext(original_name)
-                    attachment = instance.attachments.create(
+                    attachment = instance.attachments.model(
+                        instance=instance,
                         xform=instance.xform,
                         user=instance.user,
                         media_file=media_file,
@@ -638,14 +668,15 @@ def _decrypt_instance(instance: Instance) -> None:
                         extension=extension.lstrip("."),
                         file_size=len(decrypted_file.getbuffer()),
                     )
-                    decrypted_attachment_ids.append(attachment.id)
+                    decrypted_attachments.append(attachment)
+                    attachment.save()
 
             # Commit history after saving decrypted files
             history.save()
             # Soft delete encrypted attachments
-            attachment_qs.exclude(id__in=decrypted_attachment_ids).update(
-                deleted_at=timezone.now()
-            )
+            attachment_qs.exclude(
+                id__in=[attachment.id for attachment in decrypted_attachments]
+            ).update(deleted_at=timezone.now())
             # Increment XForm num_of_decrypted_submissions only for new
             # submissions
             if not is_edit:
@@ -662,6 +693,14 @@ def _decrypt_instance(instance: Instance) -> None:
         raise DecryptionError(
             DECRYPTION_FAILURE_MESSAGES[DECRYPTION_FAILURE_INVALID_SUBMISSION]
         ) from exc
+
+    except entities_utils.InvalidEntityID as exc:
+        # The rollback leaves the decrypted checksum and status on the Instance.
+        # save_decryption_error matches on both, so set them back first.
+        instance.checksum = history.checksum
+        instance.decryption_status = Instance.DecryptionStatus.IN_PROGRESS
+        save_decryption_error(instance, DECRYPTION_FAILURE_INVALID_SUBMISSION)
+        raise DecryptionError(str(exc)) from exc
 
     if validation_status is ValidationStatus.NOT_VALID:
         logger.warning(

@@ -165,14 +165,55 @@ class TestSubmissionReview(TestBase):
 
         self.assertEqual(Entity.objects.count(), 1)
 
-    def test_entity_updated_once_on_approval(self):
-        """Approving a submission updates the Entity once"""
+    def test_rejecting_keeps_entity_update(self):
+        """Rejecting a submission keeps the Entity update it already applied"""
         self._simulate_existing_entity()
         xform = self._publish_entity_update_form(self.user)
         MetaData.submission_review(xform, "true")
         instance = self._create_entity_update_instance(
             xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
         )
+
+        SubmissionReview.objects.create(
+            instance=instance, status=SubmissionReview.REJECTED
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.history.count(), 1)
+
+    def test_approving_does_not_overwrite_newer_update(self):
+        """Approving an older submission keeps a newer Entity update"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        older_instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+        self._create_entity_update_instance(
+            xform, 32, "2024-06-19", "fa6bcdce-e344-4dbd-9227-0f1cbdddb09c"
+        )
+
+        SubmissionReview.objects.create(
+            instance=older_instance, status=SubmissionReview.APPROVED
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 32)
+        self.assertEqual(self.entity.history.count(), 2)
+
+    def test_approving_does_not_repeat_entity_update(self):
+        """Approving a submission does not apply its update again"""
+        self._simulate_existing_entity()
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        instance = self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.history.count(), 1)
 
         SubmissionReview.objects.create(
             instance=instance, status=SubmissionReview.APPROVED
@@ -184,12 +225,12 @@ class TestSubmissionReview(TestBase):
 
     def test_approving_deleted_submission(self):
         """Approving a submission deleted after it was loaded keeps it deleted"""
-        self._simulate_existing_entity()
         xform = self._publish_entity_update_form(self.user)
         MetaData.submission_review(xform, "true")
         instance = self._create_entity_update_instance(
             xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
         )
+        self._simulate_existing_entity()
         Instance.objects.filter(pk=instance.pk).update(deleted_at=timezone.now())
 
         SubmissionReview.objects.create(

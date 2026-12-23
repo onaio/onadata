@@ -566,8 +566,18 @@ class TestEntityApproval(TestBase):
         self.xform = self._publish_entity_update_form(self.user, self.project)
         MetaData.submission_review(self.xform, "true")
 
+    def _pending_entities(self):
+        """Store submissions without processing their entities.
+
+        This recreates updates received when review still held them back. They
+        are waiting for approval.
+        """
+        return patch(
+            "onadata.libs.utils.entities_utils.create_or_update_entity_from_instance"
+        )
+
     def _submit(self, entity_id, *, dataset="trees", update="1"):
-        """Submit an update and verify that the tree remains unchanged."""
+        """Submit an update that waits for approval."""
         trees = list(Entity.objects.filter(entity_list=self.entity_list))
         instance_uuid = get_uuid(hex_only=False)
         attribute = "" if entity_id is None else f'id="{entity_id}"'
@@ -583,7 +593,8 @@ class TestEntityApproval(TestBase):
             HTTP_AUTHORIZATION=f"Token {self.user.auth_token}",
         )
         view = XFormSubmissionViewSet.as_view({"post": "create"})
-        response = view(request, xform_pk=self.xform.pk)
+        with self._pending_entities():
+            response = view(request, xform_pk=self.xform.pk)
         self.assertEqual(response.status_code, 201)
         for tree in trees:
             tree.refresh_from_db()
@@ -905,7 +916,8 @@ class TestEntityApproval(TestBase):
                 f'<entity dataset="{entity.entity_list.name}" id="{entity.uuid}" '
                 'update="1"/></meta></data>'
             )
-            instance = Instance.objects.create(user=self.user, xform=xform, xml=xml)
+            with self._pending_entities():
+                instance = Instance.objects.create(user=self.user, xform=xform, xml=xml)
             return {"instance": instance.pk, "status": "1", "note": "OK"}
 
         first = [item(*later), item(*earlier)]
@@ -999,7 +1011,8 @@ class TestEntityApproval(TestBase):
             MetaData.submission_review(form, "true")
 
         def approval(xform, xml):
-            instance = Instance.objects.create(user=self.user, xform=xform, xml=xml)
+            with self._pending_entities():
+                instance = Instance.objects.create(user=self.user, xform=xform, xml=xml)
             return {"instance": instance.pk, "status": "1", "note": "OK"}
 
         if create:

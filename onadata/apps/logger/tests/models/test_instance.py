@@ -31,6 +31,7 @@ from onadata.apps.logger.models.instance import (
     numeric_checker,
     save_full_json,
 )
+from onadata.apps.logger.xform_instance_parser import InstanceFormatError
 from onadata.apps.main.models.meta_data import MetaData
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.apps.viewer.models.parsed_instance import (
@@ -1247,15 +1248,32 @@ class TestInstance(TestBase):
         self.assertEqual(Entity.objects.count(), 0)
 
     def test_submission_review_enabled_entity_update(self):
-        """Submission review disables automatic update of an Entity
-
-        Only an approved Instance will update an Entity
-        """
+        """Submission review does not hold back an update of an Entity"""
         self._simulate_existing_entity()
         xform = self._publish_entity_update_form(self.user)
         MetaData.submission_review(xform, "true")
 
-        # Try to update Entity via Instance creation
+        self._create_entity_update_instance(
+            xform, 30, "2024-05-28", "45d27780-48fd-4035-8655-9332649385bd"
+        )
+
+        self.entity.refresh_from_db()
+        self.assertDictEqual(
+            self.entity.json,
+            {
+                "species": "purpleheart",
+                "geometry": "-1.286905 36.772845 0 0",
+                "latest_visit": "2024-05-28",
+                "circumference_cm": 30,
+                "label": "300cm purpleheart",
+            },
+        )
+        self.assertEqual(self.entity.history.count(), 1)
+
+    def test_submission_review_enabled_entity_upsert(self):
+        """With review on, an upsert updates an Entity but waits to create one"""
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
         xml = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
@@ -1266,64 +1284,68 @@ class TestInstance(TestBase):
             "<today>2024-05-28</today>"
             "<meta>"
             "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
-            "<instanceName>30cm dbee4c32-a922-451c-9df7-42f40bf78f48</instanceName>"
-            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48" update="1" baseVersion=""/>'
-            "</meta>"
-            "</data>"
-        )
-        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
-        entity = Entity.objects.first()
-        expected_json = {
-            "label": "300cm purpleheart",
-            "species": "purpleheart",
-            "geometry": "-1.286905 36.772845 0 0",
-            "circumference_cm": 300,
-        }
-        # Entity not updated
-        self.assertDictEqual(entity.json, expected_json)
-        # Approve submission
-        SubmissionReview.objects.create(
-            instance=instance, status=SubmissionReview.APPROVED
-        )
-        entity.refresh_from_db()
-        expected_json = {
-            "species": "purpleheart",
-            "geometry": "-1.286905 36.772845 0 0",
-            "latest_visit": "2024-05-28",
-            "circumference_cm": 30,
-            "label": "300cm purpleheart",
-        }
-        self.assertDictEqual(entity.json, expected_json)
-
-        # Update Entity via Instance update
-        instance = Instance.objects.get(
-            pk=instance.pk
-        )  # Get anew from DB to update Instance._parser
-        xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>'
-            '<data xmlns:jr="http://openrosa.org/javarosa" xmlns:orx='
-            '"http://openrosa.org/xforms" id="trees_update" version="2024050801">'
-            "<formhub><uuid>a9caf13e366b44a68f173bbb6746e3d4</uuid></formhub>"
-            "<tree>dbee4c32-a922-451c-9df7-42f40bf78f48</tree>"
-            "<circumference>32</circumference>"  # Update to 32
-            "<today>2024-06-19</today>"
-            "<meta>"
-            "<instanceID>uuid:fa6bcdce-e344-4dbd-9227-0f1cbdddb09c</instanceID>"
-            "<instanceName>32cm dbee4c32-a922-451c-9df7-42f40bf78f48</instanceName>"
-            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48" update="1" baseVersion="">'
-            "<label>32cm purpleheart</label>"
+            '<entity dataset="trees" id="dbee4c32-a922-451c-9df7-42f40bf78f48" '
+            'create="1" update="1" baseVersion="">'
+            "<label>30cm purpleheart</label>"
             "</entity>"
-            "<deprecatedID>uuid:45d27780-48fd-4035-8655-9332649385bd</deprecatedID>"
             "</meta>"
             "</data>"
         )
-        instance.xml = xml
-        instance.uuid = "fa6bcdce-e344-4dbd-9227-0f1cbdddb09c"
-        instance.save()
-        entity.refresh_from_db()
-        # The approved submission already updated the Entity
-        self.assertDictEqual(entity.json, expected_json)
-        self.assertEqual(entity.history.count(), 1)
+        Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
+        self.assertEqual(Entity.objects.count(), 0)
+
+        self._simulate_existing_entity()
+        Instance.objects.create(
+            xml=xml.replace(
+                "uuid:45d27780-48fd-4035-8655-9332649385bd",
+                "uuid:fa6bcdce-e344-4dbd-9227-0f1cbdddb09c",
+            ),
+            user=self.user,
+            xform=xform,
+        )
+
+        self.entity.refresh_from_db()
+        self.assertEqual(self.entity.json["circumference_cm"], 30)
+        self.assertEqual(self.entity.history.count(), 1)
+
+    def test_submission_review_enabled_invalid_entity_id(self):
+        """With review on, the server still refuses an update with an invalid ID"""
+        xform = self._publish_entity_update_form(self.user)
+        MetaData.submission_review(xform, "true")
+        xml = (
+            '<data id="trees_update" version="2024050801">'
+            "<circumference>30</circumference>"
+            "<meta>"
+            "<instanceID>uuid:45d27780-48fd-4035-8655-9332649385bd</instanceID>"
+            '<entity dataset="trees" id="12345" update="1"/>'
+            "</meta>"
+            "</data>"
+        )
+
+        with self.assertRaises(InstanceFormatError):
+            Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
+    def test_submission_review_enabled_create_invalid_entity_id(self):
+        """With review on, the server accepts a create with an invalid ID on receipt"""
+        xform = self._publish_registration_form(self.user)
+        MetaData.submission_review(xform, "true")
+        xml = (
+            '<data id="trees_registration" version="2022110901">'
+            "<species>purpleheart</species>"
+            "<meta>"
+            "<instanceID>uuid:9d3f042e-cfec-4d2a-8b5b-212e3b04802b</instanceID>"
+            '<entity create="1" dataset="trees" id="12345">'
+            "<label>300cm purpleheart</label>"
+            "</entity>"
+            "</meta>"
+            "</data>"
+        )
+
+        instance = Instance.objects.create(xml=xml, user=self.user, xform=xform)
+
+        self.assertTrue(Instance.objects.filter(pk=instance.pk).exists())
+        self.assertEqual(Entity.objects.count(), 0)
 
     def test_parse_numbers(self):
         """Integers and decimals are parsed correctly"""

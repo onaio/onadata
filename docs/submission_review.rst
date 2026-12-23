@@ -16,6 +16,8 @@ Where:
 
 Note must be provided incase the status in '2' (rejected)
 
+On a form with submission review turned on that creates `Entities <entities.html>`_, a submission creates them only once it is approved. Review does not hold back updates to existing Entities. They apply when the submission is received, and rejecting the submission does not undo them.
+
 Make a Submission Review
 ------------------------
 .. raw:: html
