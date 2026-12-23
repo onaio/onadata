@@ -3,6 +3,7 @@
 CSV data import module.
 """
 
+import codecs
 import csv
 import functools
 import sys
@@ -62,6 +63,7 @@ PROGRESS_BATCH_UPDATE = getattr(
 )
 IGNORED_COLUMNS = ["formhub/uuid", "meta/instanceID"]
 SUPPORTED_CSV_DELIMITERS = ",;\t|"
+CSV_DELIMITER_SAMPLE_SIZE = 1024
 
 # pylint: disable=invalid-name
 User = get_user_model()
@@ -70,11 +72,12 @@ User = get_user_model()
 def get_csv_delimiter(csv_file):
     """Return the delimiter used by a CSV file, defaulting to a comma."""
     csv_file.seek(0)
-    header = csv_file.readline()
+    header = csv_file.readline(CSV_DELIMITER_SAMPLE_SIZE)
     csv_file.seek(0)
 
     if isinstance(header, bytes):
-        header = header.decode("utf-8-sig")
+        # The sample can end partway through a multi-byte character
+        header = codecs.getincrementaldecoder("utf-8-sig")().decode(header)
 
     try:
         return (
