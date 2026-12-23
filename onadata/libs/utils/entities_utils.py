@@ -625,6 +625,17 @@ def import_entities_from_csv(
     for row_index, raw_row in enumerate(
         reader, start=2
     ):  # start=2 accounts for header row
+        # DictReader puts cells beyond the header under None
+        extra_cells = raw_row.pop(None, [])
+
+        if any(cell.strip() for cell in extra_cells):
+            yield RowResult(
+                index=row_index,
+                status="error",
+                error=_("Row has more values than the header."),
+            )
+            continue
+
         # Build normalized row dict
         row = {header_key(k): v for k, v in raw_row.items()}
 

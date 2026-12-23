@@ -3222,6 +3222,37 @@ class ImportEntitiesFromCSVTestCase(TestBase):
                     "At least 1 property is required to create Entity",
                 )
 
+    def test_empty_extra_cells_ignored(self):
+        """Empty cells beyond the header are ignored"""
+        csv_file = self._create_csv_file("label,species\na,oak\nb,elm,, \nc,fir\n")
+
+        results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(
+            [(result.index, result.status) for result in results],
+            [(2, "created"), (3, "created"), (4, "created")],
+        )
+
+    def test_extra_cells_with_values(self):
+        """A row with values beyond the header fails and the others are imported"""
+        csv_file = self._create_csv_file("label,species\na,oak\nb,elm,x\nc,fir\n")
+
+        results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(
+            [(result.index, result.status) for result in results],
+            [(2, "created"), (3, "error"), (4, "created")],
+        )
+        self.assertEqual(results[1].error, "Row has more values than the header.")
+        self.assertEqual(
+            list(
+                self.entity_list.entities.order_by("pk").values_list(
+                    "json__label", flat=True
+                )
+            ),
+            ["a", "c"],
+        )
+
     def test_dataset_must_have_properties(self):
         """Entity List must have properties defined prior to import."""
         entity_list = EntityList.objects.create(name="hospitals", project=self.project)

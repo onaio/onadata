@@ -2,9 +2,9 @@
 
 import json
 import sys
-from io import StringIO
+from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
@@ -32,6 +32,7 @@ from onadata.apps.logger.tasks import (
 from onadata.apps.main.tests.test_base import TestBase
 from onadata.libs.exceptions import NotAllMediaReceivedError
 from onadata.libs.utils.cache_tools import PROJECT_DATE_MODIFIED_CACHE
+from onadata.libs.utils.entities_utils import import_entities_from_csv
 from onadata.libs.utils.user_auth import get_user_default_project
 
 
@@ -458,21 +459,29 @@ class ImportEntitiesFromCSVAsyncTestCase(TestBase):
         super().setUp()
         self.project = get_user_default_project(self.user)
         self.entity_list = EntityList.objects.create(name="trees", project=self.project)
-        self.csv_file = StringIO(
+        self.csv_content = (
             "label,species,circumference_cm\n300cm purpleheart,purpleheart,300"
         )
+        self.csv_file = BytesIO(self.csv_content.encode())
+        self.imported_content = None
+
+    def _fake_import(self, *results):
+        """Return a fake import that records the CSV content it is given"""
+
+        def _import(_entity_list, csv_file, **_kwargs):
+            self.imported_content = csv_file.read()
+            return iter(results)
+
+        return _import
 
     def test_import_entities_from_csv(self, mock_import, mock_open):
         """Import entities from CSV"""
         mock_open.return_value = self.csv_file
-        fake_results = iter(
-            [
-                SimpleNamespace(index=2, status="created", error=None),
-                SimpleNamespace(index=3, status="updated", error=None),
-                SimpleNamespace(index=4, status="error", error="boom"),
-            ]
+        mock_import.side_effect = self._fake_import(
+            SimpleNamespace(index=2, status="created", error=None),
+            SimpleNamespace(index=3, status="updated", error=None),
+            SimpleNamespace(index=4, status="error", error="boom"),
         )
-        mock_import.return_value = fake_results
 
         result = import_entities_from_csv_async.delay(
             "csv_file.csv",
@@ -484,16 +493,49 @@ class ImportEntitiesFromCSVAsyncTestCase(TestBase):
         out = result.get()
         mock_import.assert_called_once_with(
             self.entity_list,
-            self.csv_file,
+            ANY,
             user=self.user,
             label_column="tree_name",
             uuid_column="tree_id",
         )
 
+        self.assertEqual(self.imported_content, self.csv_content)
         self.assertEqual(out["processed"], 3)
         self.assertEqual(out["created"], 1)
         self.assertEqual(out["updated"], 1)
         self.assertEqual(out["errors"], [(4, "boom")])
+
+    def test_storage_returns_bytes(self, mock_import, mock_open):
+        """A CSV imports from storage that returns bytes in text mode, as Azure does"""
+        self.entity_list.props.create(name="species")
+        mock_import.side_effect = import_entities_from_csv
+        mock_open.return_value = BytesIO("label,species\nMûre,mûrier\n".encode())
+
+        result = import_entities_from_csv_async.delay(
+            "csv_file.csv", self.entity_list.pk, user_id=self.user.pk
+        )
+
+        self.assertEqual(result.get()["created"], 1)
+        entity = self.entity_list.entities.get()
+        self.assertEqual(entity.json, {"label": "Mûre", "species": "mûrier"})
+
+    def test_byte_order_mark(self, mock_import, mock_open):
+        """A CSV saved by Excel as UTF-8 updates the Entities its uuids name"""
+        self.entity_list.props.create(name="species")
+        entity = self.entity_list.entities.create(
+            json={"label": "Old", "species": "pine"}
+        )
+        mock_import.side_effect = import_entities_from_csv
+        content = f"uuid,label,species\r\n{entity.uuid},New,oak\r\n"
+        mock_open.return_value = BytesIO(b"\xef\xbb\xbf" + content.encode())
+
+        result = import_entities_from_csv_async.delay(
+            "csv_file.csv", self.entity_list.pk, user_id=self.user.pk
+        )
+
+        self.assertEqual(result.get()["updated"], 1)
+        entity = self.entity_list.entities.get()
+        self.assertEqual(entity.json, {"label": "New", "species": "oak"})
 
     @patch("onadata.apps.logger.tasks.import_entities_from_csv_async.retry")
     def test_retry_connection_error(self, mock_retry, mock_import, mock_open):
@@ -560,6 +602,7 @@ class ImportEntitiesFromCSVAsyncTestCase(TestBase):
 
     def test_default_label_column(self, mock_import, mock_open):
         """Default label column is 'label' if not provided"""
+        mock_import.side_effect = self._fake_import()
         mock_open.return_value = self.csv_file
         import_entities_from_csv_async.delay(
             "csv_file.csv",
@@ -569,14 +612,16 @@ class ImportEntitiesFromCSVAsyncTestCase(TestBase):
         )
         mock_import.assert_called_once_with(
             self.entity_list,
-            self.csv_file,
+            ANY,
             user=self.user,
             label_column="label",
             uuid_column="tree_id",
         )
+        self.assertEqual(self.imported_content, self.csv_content)
 
     def test_default_uuid_column(self, mock_import, mock_open):
         """Default uuid column is 'uuid' if not provided"""
+        mock_import.side_effect = self._fake_import()
         mock_open.return_value = self.csv_file
         import_entities_from_csv_async.delay(
             "csv_file.csv",
@@ -586,11 +631,12 @@ class ImportEntitiesFromCSVAsyncTestCase(TestBase):
         )
         mock_import.assert_called_once_with(
             self.entity_list,
-            self.csv_file,
+            ANY,
             user=self.user,
             label_column="tree_name",
             uuid_column="uuid",
         )
+        self.assertEqual(self.imported_content, self.csv_content)
 
     def test_audit_log_created(self, mock_import, mock_open):
         """Creates an audit log when entities are imported"""

@@ -1,5 +1,6 @@
 """Asynchronous tasks for the logger app"""
 
+import io
 import logging
 
 from django.contrib.auth import get_user_model
@@ -324,7 +325,11 @@ def import_entities_from_csv_async(
     entity_list = EntityList.objects.get(pk=entity_list_id)
     user = User.objects.get(pk=user_id) if user_id else None
 
-    with default_storage.open(file_path, mode="r") as csv_file:
+    # Azure storage returns bytes even in text mode, so decode here
+    with (
+        default_storage.open(file_path, mode="rb") as raw_file,
+        io.TextIOWrapper(raw_file, encoding="utf-8-sig", newline="") as csv_file,
+    ):
         for row_result in import_entities_from_csv(
             entity_list,
             csv_file,

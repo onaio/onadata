@@ -731,6 +731,7 @@ The CSV file must contain columns that match the properties defined in the Entit
 - A new Entity's UUID must be version 4
 - A row with an existing Entity's UUID updates that Entity
 - Label column values must be non-empty strings
+- A row must not have more values than the header. The import ignores extra cells that are empty
 
 .. note::
 
