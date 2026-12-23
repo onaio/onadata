@@ -656,9 +656,10 @@ def import_entities_from_csv(
             if k not in valid_properties:
                 continue
 
-            value = None if v is None else str(v).strip()
+            # DictReader sets cells missing from a short row to None
+            value = (v or "").strip()
 
-            if value == "":
+            if not value:
                 # Skip empty values; create() will drop falsy values anyway
                 continue
 

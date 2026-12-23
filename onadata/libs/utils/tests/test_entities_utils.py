@@ -3260,6 +3260,34 @@ class ImportEntitiesFromCSVTestCase(TestBase):
             [(2, "created"), (3, "created"), (4, "created")],
         )
 
+    def test_missing_cells_ignored(self):
+        """Cells missing from the end of a row are treated as empty"""
+        self.entity_list.props.get_or_create(name="species")
+        self.entity_list.props.get_or_create(name="circumference_cm")
+        entity = self.entity_list.entities.create(
+            json={"label": "Old", "species": "pine", "circumference_cm": "10"}
+        )
+        csv_file = self._create_csv_file(
+            "uuid,label,species,circumference_cm\n"
+            f"{entity.uuid},New,oak\n"
+            ",Elm,elm\n"
+        )
+
+        results = list(import_entities_from_csv(self.entity_list, csv_file))
+
+        self.assertEqual(
+            [(result.status, result.error) for result in results],
+            [("updated", None), ("created", None)],
+        )
+        entity.refresh_from_db()
+        self.assertEqual(
+            entity.json, {"label": "New", "species": "oak", "circumference_cm": "10"}
+        )
+        self.assertEqual(
+            self.entity_list.entities.exclude(pk=entity.pk).get().json,
+            {"label": "Elm", "species": "elm"},
+        )
+
     def test_extra_cells_with_values(self):
         """A row with values beyond the header fails and the others are imported"""
         csv_file = self._create_csv_file("label,species\na,oak\nb,elm,x\nc,fir\n")
