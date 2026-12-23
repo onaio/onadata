@@ -143,6 +143,7 @@ def get_entity_list_dataset(entity_list: EntityList) -> Iterator[dict]:
         data = {
             "name": entity.uuid,
             "label": entity.json.get("label", ""),
+            "__version": entity.version,
         }
         for prop in dataset_properties:
             data[prop] = entity.json.get(prop, "")

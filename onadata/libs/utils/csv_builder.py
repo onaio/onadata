@@ -921,7 +921,7 @@ class CSVDataFrameBuilder(AbstractDataFrameBuilder):
             )
 
         else:
-            columns = ["name", "label"] + self.entity_list.properties
+            columns = ["name", "label", "__version"] + self.entity_list.properties
             # Unpack xform columns and data
             data = self._format_for_dataframe(cursor)
 

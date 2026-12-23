@@ -2123,6 +2123,7 @@ class TestCSVDataFrameBuilder(TestBase):
             {
                 "name": 1,
                 "label": "300cm purpleheart",
+                "__version": 2,
                 "geometry": "-1.286905 36.772845 0 0",
                 "species": "purpleheart",
                 "circumference_cm": 300,
@@ -2142,6 +2143,7 @@ class TestCSVDataFrameBuilder(TestBase):
         expected_header = [
             "name",
             "label",
+            "__version",
             "geometry",
             "species",
             "circumference_cm",
@@ -2150,6 +2152,7 @@ class TestCSVDataFrameBuilder(TestBase):
         expected_row = [
             "1",
             "300cm purpleheart",
+            "2",
             "-1.286905 36.772845 0 0",
             "purpleheart",
             "300",
