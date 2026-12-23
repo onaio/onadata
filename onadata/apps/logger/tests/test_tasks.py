@@ -1,10 +1,11 @@
 """Tests for module onadata.apps.logger.tasks"""
 
+import gc
 import json
 import sys
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, patch
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
@@ -13,6 +14,7 @@ from django.utils import timezone
 
 from actstream.models import Action
 from celery.exceptions import MaxRetriesExceededError
+from storages.backends.azure_storage import AzureStorage, AzureStorageFile
 from valigetta.exceptions import ConnectionException as ValigettaConnectionException
 
 from onadata.apps.logger.models import EntityList, Instance
@@ -536,6 +538,36 @@ class ImportEntitiesFromCSVAsyncTestCase(TestBase):
         self.assertEqual(result.get()["updated"], 1)
         entity = self.entity_list.entities.get()
         self.assertEqual(entity.json, {"label": "New", "species": "oak"})
+
+    def test_azure_downloads_once(self, mock_import, mock_open):
+        """The CSV is downloaded from Azure once, even if the import fails"""
+        self.entity_list.props.create(name="species")
+        mock_import.side_effect = import_entities_from_csv
+
+        for content, fails in (
+            (b"label,species\na,oak\n", False),
+            (b"species\n", True),
+        ):
+            with self.subTest(fails=fails):
+                client = Mock()
+                client.download_blob.return_value.readinto.side_effect = (
+                    lambda file, content=content: file.write(content)
+                )
+                storage = AzureStorage(account_name="test", azure_container="test")
+                storage._client = client  # pylint: disable=protected-access
+                mock_open.return_value = AzureStorageFile("a.csv", "rb", storage)
+
+                result = import_entities_from_csv_async.delay(
+                    "a.csv", self.entity_list.pk, user_id=self.user.pk
+                )
+                self.assertEqual(result.failed(), fails)
+
+                # Release the file so that its cleanup runs
+                del result
+                mock_import.reset_mock()
+                gc.collect()
+
+                client.download_blob.assert_called_once()
 
     @patch("onadata.apps.logger.tasks.import_entities_from_csv_async.retry")
     def test_retry_connection_error(self, mock_retry, mock_import, mock_open):
