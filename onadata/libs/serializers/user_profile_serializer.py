@@ -416,7 +416,7 @@ class UserProfileSerializer(serializers.HyperlinkedModelSerializer):
         """
         Checks if user with the same email has already been registered.
         """
-        users = User.objects.filter(email=value)
+        users = User.objects.filter(email__iexact=value)
         if self.instance:
             users = users.exclude(pk=self.instance.user.pk)
 

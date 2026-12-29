@@ -562,6 +562,32 @@ class TestUserProfileViewSet(TestAbstractViewSet):
         self.assertEqual(response.data, data)
         self.assertNotIn("email", response.data)
 
+    def test_profile_create_rejects_email_case_variant(self):
+        """An email that differs only in case from an existing one is refused."""
+        data = _profile_data()
+        request = self.factory.post(
+            "/api/v1/profiles",
+            data=json.dumps(data),
+            content_type="application/json",
+        )
+        response = self.view(request)
+        self.assertEqual(response.status_code, 201)
+
+        duplicate = _profile_data()
+        duplicate["username"] = "deno2"
+        duplicate["email"] = duplicate["email"].upper()
+        request = self.factory.post(
+            "/api/v1/profiles",
+            data=json.dumps(duplicate),
+            content_type="application/json",
+        )
+        response = self.view(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data["email"],
+            ["This email address is already in use. "],
+        )
+
     def test_profile_create_missing_name_field(self):
         request = self.factory.get("/", **self.extra)
         response = self.view(request)
@@ -1512,6 +1538,36 @@ class TestUserProfileViewSet(TestAbstractViewSet):
         request = self.factory.patch("/", data=data, **self.extra)
         response = self.view(request, user=self.user.username)
         self.assertEqual(response.status_code, 400)
+
+    @patch(
+        (
+            "onadata.libs.serializers.user_profile_serializer."
+            "send_verification_email.delay"
+        )
+    )
+    def test_profile_update_rejects_email_case_variant(
+        self, mock_send_verification_email
+    ):
+        """Changing an email to a case variant of another user's email fails."""
+        profile_data = _profile_data()
+        self._create_user_using_profiles_endpoint(profile_data)
+
+        rp = RegistrationProfile.objects.get(
+            user__username=profile_data.get("username")
+        )
+        deno_extra = {"HTTP_AUTHORIZATION": "Token %s" % rp.user.auth_token}
+
+        data = {
+            "email": self.user.email.upper(),
+            "password": profile_data.get("password"),
+        }
+        request = self.factory.patch("/", data=data, **deno_extra)
+        response = self.view(request, user=profile_data.get("username"))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data["email"],
+            ["This email address is already in use. "],
+        )
 
     @patch(
         (
